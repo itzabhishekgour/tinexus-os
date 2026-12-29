@@ -68,13 +68,15 @@ target_link_libraries(tinexus-app-installer PRIVATE
 set_target_properties(tinexus-app-installer PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-add_custom_command(TARGET tinexus-app-installer POST_BUILD
+set(INSTALLER_STAGED_QML_OUT "${CMAKE_BINARY_DIR}/bin/qml/app-installer/InstallerWindow.qml")
+add_custom_command(
+    OUTPUT "${INSTALLER_STAGED_QML_OUT}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/qml/app-installer"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/qml/portal-chooser"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/common/qml"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/qml/InstallerWindow.qml"
-        "${CMAKE_BINARY_DIR}/bin/qml/app-installer/InstallerWindow.qml"
+        "${INSTALLER_STAGED_QML_OUT}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/src/portal-chooser/qml/TinexusFileChooser.qml"
         "${CMAKE_SOURCE_DIR}/src/portal-chooser/qml/PortalChooserWindow.qml"
@@ -88,7 +90,14 @@ add_custom_command(TARGET tinexus-app-installer POST_BUILD
         "${CMAKE_SOURCE_DIR}/src/common/qml/BaseModal.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
         "${CMAKE_BINARY_DIR}/bin/common/qml/"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml/InstallerWindow.qml"
+        "${CMAKE_SOURCE_DIR}/src/portal-chooser/qml/TinexusFileChooser.qml"
+        "${CMAKE_SOURCE_DIR}/src/portal-chooser/qml/PortalChooserWindow.qml"
+    VERBATIM
 )
+add_custom_target(stage_installer_qml ALL DEPENDS "${INSTALLER_STAGED_QML_OUT}")
+add_dependencies(tinexus-app-installer stage_installer_qml)
 
 install(TARGETS tinexus-app-installer RUNTIME DESTINATION bin)
 install(FILES qml/InstallerWindow.qml DESTINATION share/tinexus/app-installer/qml)

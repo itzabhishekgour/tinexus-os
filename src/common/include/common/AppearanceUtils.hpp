@@ -148,6 +148,7 @@ struct AppearanceState {
     std::string wallpaper_dark_path;
     std::string wallpaper_mode{"fill"};
     bool        wallpaper_dynamic{false};
+    bool        reduced_motion{false};
 };
 
 inline std::string toml_escape(std::string_view input) {
@@ -376,6 +377,13 @@ inline AppearanceState load_appearance_settings() {
                 parsed_wall_mode = val;
             } else if (key == "mode" && (section == "wallpaper" || section == "personalization") && !val.empty()) {
                 parsed_wall_section_mode = val;
+            } else if (key == "reduced_motion") {
+                const std::string low = detail::lower_copy(val);
+                if (low == "true" || low == "1") {
+                    st.reduced_motion = true;
+                } else if (low == "false" || low == "0") {
+                    st.reduced_motion = false;
+                }
             }
         }
     }

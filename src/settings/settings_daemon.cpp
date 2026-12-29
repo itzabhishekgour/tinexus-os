@@ -115,6 +115,8 @@ static int method_get_value(sd_bus_message* m, void*, sd_bus_error*) {
         r = sd_bus_message_append(reply, "v", "i", settings.font_size_idx);
     } else if (k == "alttab_style") {
         r = sd_bus_message_append(reply, "v", "s", settings.alttab_style.c_str());
+    } else if (k == "reduced_motion") {
+        r = sd_bus_message_append(reply, "v", "b", settings.reduced_motion ? 1 : 0);
     } else if (k == "num_lock_startup") {
         r = sd_bus_message_append(reply, "v", "s", settings.num_lock_startup.c_str());
     } else if (k == "scale" || k == "display_scale" || k == "displayscale") {
@@ -293,6 +295,7 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
         else if (k == "vrr_enabled") settings.vrr_enabled = b;
         else if (k == "lock_on_sleep") settings.lock_on_sleep = b;
         else if (k == "clock_24h") settings.clock_24h = b;
+        else if (k == "reduced_motion") settings.reduced_motion = b;
         else if (k == "pam_auth") settings.pam_auth = b;
         else if (k == "guard_enabled") settings.guard_enabled = b;
         else if (k == "sandbox_enabled") settings.sandbox_enabled = b;
@@ -579,6 +582,8 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.clock_24h ? 1 : 0);
         } else if (category == "alttab_style") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.alttab_style.c_str());
+        } else if (category == "reduced_motion") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.reduced_motion ? 1 : 0);
         } else if (category == "num_lock_startup") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.num_lock_startup.c_str());
         } else if (category == "power_profile_idx") {

@@ -53,6 +53,7 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("polkiticon"), new tinexus::polkit::PolkitIconProvider());
+    engine.addImageProvider(QStringLiteral("polkitapp"), new tinexus::polkit::PolkitAppIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;
@@ -87,7 +88,12 @@ int main(int argc, char* argv[]) {
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
         if (auto* lsWin = LayerShellQt::Window::get(window)) {
             lsWin->setLayer(LayerShellQt::Window::LayerOverlay);
-            lsWin->setAnchors(LayerShellQt::Window::Anchors{});
+            lsWin->setAnchors(LayerShellQt::Window::Anchors{
+                LayerShellQt::Window::AnchorTop |
+                LayerShellQt::Window::AnchorBottom |
+                LayerShellQt::Window::AnchorLeft |
+                LayerShellQt::Window::AnchorRight
+            });
             lsWin->setExclusiveZone(-1);
             lsWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
             lsWin->setScope(QStringLiteral("tinexus-polkit"));

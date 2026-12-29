@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
-// PolkitIconProvider.hpp — Monochrome SVG Status Icon Provider for Polkit Agent
+// PolkitIconProvider.hpp — Status SVG + Verified System App Icon Providers
 // ============================================================================
 #pragma once
 
@@ -13,11 +13,11 @@
 #include <QtCore/QUrl>
 #include <QtCore/QUrlQuery>
 #include <QtGui/QColor>
+#include <QtGui/QIcon>
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
 #include <QtQuick/QQuickImageProvider>
 #include <QtSvg/QSvgRenderer>
-#include <algorithm>
 #include <mutex>
 
 namespace tinexus::polkit {
@@ -35,8 +35,7 @@ public:
         m_searchDirs << QDir::currentPath() + QStringLiteral("/assets/icons/status")
                      << QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/icons/status")
                      << QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/icons/status")
-                     << QCoreApplication::applicationDirPath() + QStringLiteral("/../../../assets/icons/status")
-                     << QStringLiteral("/workspace/assets/icons/status");
+                     << QCoreApplication::applicationDirPath() + QStringLiteral("/../../../assets/icons/status");
     }
 
     QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override {
@@ -122,6 +121,93 @@ private:
     QHash<QString, QPixmap> m_cache;
     QSet<QString> m_missing;
     std::mutex m_mutex;
+};
+
+// Loads icons for VERIFIED system apps only (never reads user home icon dirs directly).
+class PolkitAppIconProvider final : public QQuickImageProvider {
+public:
+    PolkitAppIconProvider()
+        : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
+
+    QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override {
+        const QString name = QUrl::fromPercentEncoding(id.toUtf8()).trimmed();
+        if (name.isEmpty() || name.contains(QStringLiteral(".."))) return {};
+
+        const QSize targetSize = (requestedSize.isValid() && requestedSize.width() > 0 && requestedSize.height() > 0)
+                                     ? requestedSize
+                                     : QSize(32, 32);
+        if (size) {
+            *size = targetSize;
+        }
+
+        // Only allow absolute paths under /usr/share/ (never user-writable locations).
+        if (name.startsWith(QLatin1Char('/'))) {
+            if (!name.startsWith(QStringLiteral("/usr/share/"))) return {};
+            QPixmap pm(name);
+            if (pm.isNull()) return {};
+            return pm.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+
+        static const QStringList kSystemIconPaths = {
+            QStringLiteral("/usr/share/pixmaps"),
+            QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
+            QStringLiteral("/usr/share/tinexus/icons"),
+        };
+        for (const QString& dir : kSystemIconPaths) {
+            for (const char* ext : {".svg", ".png", ""}) {
+                const QString cand = dir + QLatin1Char('/') + name + QLatin1String(ext);
+                if (QFileInfo::exists(cand)) {
+                    if (cand.endsWith(QStringLiteral(".svg"))) {
+                        QSvgRenderer r(cand);
+                        if (r.isValid()) {
+                            QPixmap pm(targetSize);
+                            pm.fill(Qt::transparent);
+                            QPainter p(&pm);
+                            p.setRenderHint(QPainter::Antialiasing);
+                            r.render(&p);
+                            p.end();
+                            return pm;
+                        }
+                    } else {
+                        QPixmap pm(cand);
+                        if (!pm.isNull()) {
+                            return pm.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                        }
+                    }
+                }
+            }
+        }
+
+        static const QStringList kStatusIconPaths = {
+            QStringLiteral("/usr/share/tinexus/icons/status"),
+#ifdef TINEXUS_STATUS_ICONS_DIR
+            QStringLiteral(TINEXUS_STATUS_ICONS_DIR),
+#endif
+        };
+        for (const QString& dir : kStatusIconPaths) {
+            const QString cand = dir + QLatin1Char('/') + name + QStringLiteral(".svg");
+            if (QFileInfo::exists(cand)) {
+                QSvgRenderer r(cand);
+                if (r.isValid()) {
+                    QPixmap pm(targetSize);
+                    pm.fill(Qt::transparent);
+                    QPainter p(&pm);
+                    p.setRenderHint(QPainter::Antialiasing);
+                    r.render(&p);
+                    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                    p.fillRect(pm.rect(), QColor(QStringLiteral("#FFFFFF")));
+                    p.end();
+                    return pm;
+                }
+            }
+        }
+
+        return {};
+    }
 };
 
 } // namespace tinexus::polkit

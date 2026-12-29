@@ -20,6 +20,7 @@ class PersonalizationController : public QObject {
     Q_PROPERTY(int fontSizeIndex READ fontSizeIndex WRITE setFontSizeIndex NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(double fontScale READ fontScale NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(QString alttabStyle READ alttabStyle WRITE setAlttabStyle NOTIFY alttabStyleChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(QString wallpaperMode READ wallpaperMode WRITE setWallpaperMode NOTIFY wallpaperModeChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QString wallpaperLightPath READ wallpaperLightPath NOTIFY wallpapersChanged)
@@ -44,6 +45,7 @@ public:
     int fontSizeIndex() const { return m_fontSizeIndex; }
     double fontScale() const;
     QString alttabStyle() const { return m_alttabStyle; }
+    bool reducedMotion() const { return m_reducedMotion; }
     int selectedWallpaperIndex() const { return m_selectedWallpaperIndex; }
     QString wallpaperLightPath() const { return m_wallpaperLightPath; }
     QString wallpaperDarkPath() const { return m_wallpaperDarkPath; }
@@ -64,6 +66,8 @@ public slots:
     void setFontSizeIndexSilent(int index);
     void setAlttabStyle(const QString& style);
     void setAlttabStyleSilent(const QString& style);
+    void setReducedMotion(bool enabled);
+    void setReducedMotionSilent(bool enabled);
     QString wallpaperMode() const { return m_wallpaperMode; }
     void setWallpaperMode(const QString& mode);
     void setWallpaperModeSilent(const QString& mode);
@@ -86,6 +90,7 @@ signals:
     void themeModeChanged();
     void fontSizeIndexChanged();
     void alttabStyleChanged();
+    void reducedMotionChanged();
     void wallpaperModeChanged();
     void selectedWallpaperIndexChanged();
     void wallpapersChanged();
@@ -100,6 +105,7 @@ private:
     QString m_themeMode{"Dark"};
     int m_fontSizeIndex{1};
     QString m_alttabStyle{QStringLiteral("grid")};
+    bool m_reducedMotion{false};
     QString m_wallpaperMode{QStringLiteral("fill")};
     int m_selectedWallpaperIndex{0};
     QString m_wallpaperLightPath;

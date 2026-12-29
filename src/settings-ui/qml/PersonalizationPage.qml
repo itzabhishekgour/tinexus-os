@@ -427,7 +427,7 @@ ScrollView {
                         if (root.curFontIdx === 3) return "Maximum reading size (125%)"
                         return "Standard reading size (100%)"
                     }
-                    showSeparator: false
+                    showSeparator: true
 
                     Row {
                         spacing: 3
@@ -470,6 +470,19 @@ ScrollView {
                                 }
                             }
                         }
+                    }
+                }
+
+                // Row 3: Reduce Motion Toggle (writes `reduced_motion` live for comp & shell)
+                TinexusSettingRow {
+                    title: "Reduce Motion"
+                    subtitle: "Use short fades instead of window and UI animations"
+                    showSeparator: false
+
+                    TinexusSwitch {
+                        id: reduceMotionSwitch
+                        checked: (typeof bridge !== "undefined" && bridge) ? bridge.reducedMotion : false
+                        onToggled: (next) => { if (typeof bridge !== "undefined" && bridge) bridge.setReducedMotion(next) }
                     }
                 }
             }

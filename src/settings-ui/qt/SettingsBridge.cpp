@@ -69,6 +69,7 @@ void SettingsBridge::initControllers() {
     connect(m_personalization.get(), &PersonalizationController::themeModeChanged, this, &SettingsBridge::themeModeChanged);
     connect(m_personalization.get(), &PersonalizationController::fontSizeIndexChanged, this, &SettingsBridge::fontSizeIndexChanged);
     connect(m_personalization.get(), &PersonalizationController::alttabStyleChanged, this, &SettingsBridge::alttabStyleChanged);
+    connect(m_personalization.get(), &PersonalizationController::reducedMotionChanged, this, &SettingsBridge::reducedMotionChanged);
     connect(m_personalization.get(), &PersonalizationController::wallpaperModeChanged, this, &SettingsBridge::wallpaperModeChanged);
     connect(m_personalization.get(), &PersonalizationController::selectedWallpaperIndexChanged, this, &SettingsBridge::selectedWallpaperIndexChanged);
     connect(m_personalization.get(), &PersonalizationController::wallpapersChanged, this, &SettingsBridge::wallpapersChanged);
@@ -306,6 +307,8 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         m_dateTime->setClock24hSilent(val.toBool());
     } else if (lower == QStringLiteral("alttab_style")) {
         m_personalization->setAlttabStyleSilent(val.toString());
+    } else if (lower == QStringLiteral("reduced_motion") && val.typeId() == QMetaType::Bool) {
+        m_personalization->setReducedMotionSilent(val.toBool());
     } else if (lower == QStringLiteral("wallpaper_mode") || lower == QStringLiteral("mode")) {
         m_personalization->setWallpaperModeSilent(val.toString());
     } else if (lower == QStringLiteral("num_lock_startup")) {
@@ -417,6 +420,9 @@ void SettingsBridge::loadConfig() {
         } else if (line.starts_with("alttab_style")) {
             const bool isStage = (line.find("stage") != std::string::npos);
             m_personalization->setAlttabStyleSilent(isStage ? QStringLiteral("stage") : QStringLiteral("grid"));
+        } else if (line.starts_with("reduced_motion")) {
+            const bool rm = (line.find("true") != std::string::npos || line.find("= 1") != std::string::npos || line.find("=1") != std::string::npos);
+            m_personalization->setReducedMotionSilent(rm);
         } else if (line.starts_with("num_lock_startup")) {
             if (line.find("\"on\"") != std::string::npos || line.find("= on") != std::string::npos) {
                 m_shortcuts->setNumLockStartupSilent(QStringLiteral("on"));
@@ -519,6 +525,7 @@ void SettingsBridge::saveConfig() {
         out << "battery_pct_mode = " << m_system->batteryPctMode() << "\n";
         out << "clock_24h = " << (m_dateTime->clock24h() ? "true" : "false") << "\n";
         out << "alttab_style = \"" << m_personalization->alttabStyle().toStdString() << "\"\n";
+        out << "reduced_motion = " << (m_personalization->reducedMotion() ? "true" : "false") << "\n";
         out << "num_lock_startup = \"" << m_shortcuts->numLockStartup().toStdString() << "\"\n";
         out << "lock_on_sleep = " << (m_system->lockOnSleep() ? "true" : "false") << "\n";
         out << "pam_auth = " << (m_system->pamAuth() ? "true" : "false") << "\n";

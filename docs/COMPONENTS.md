@@ -37,7 +37,7 @@ All targets below reflect the actual CMake definitions and source directories in
 | Files & Desktop Icons | `src/files/` | `tinexus-files`, `tinexus-desktop` |
 | Terminal Emulator | `src/terminal/` | `tinexus-terminal` (`libvterm`) |
 | System & Process Monitor | `src/monitor/` | `tinexus-monitor` |
-| Settings UI & Users Admin | `src/settings-ui/` | `tinexus-settings-ui`, `tinexus-user-admin` |
+| Settings UI & Users Admin | `src/settings-ui/` | `tinexus-settings-ui`, `tinexus-user-admin`, `tinexus-apt-refresh`, `tinexus-apt-upgrade` |
 | About System | `src/about/` | `tinexus-about` |
 | Text Editor | `src/editor/` | `tinexus-edit` |
 | Image Viewer | `src/photos/` | `tinexus-photos` |

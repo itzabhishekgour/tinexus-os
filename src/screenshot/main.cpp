@@ -22,6 +22,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
+#if defined(TINEXUS_HAVE_SDBUS) && TINEXUS_HAVE_SDBUS
+#include <systemd/sd-bus.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -233,6 +236,111 @@ void send_desktop_notification(const std::string& title, const std::string& body
     run_exec_with_stdin_file(args, "");
 }
 
+struct CaptureRect {
+    int x{0};
+    int y{0};
+    int w{0};
+    int h{0};
+    bool valid{false};
+};
+
+// Parses slurp output format: "X,Y WxH" (e.g. "120,240 640x360")
+CaptureRect parse_slurp_geometry(const std::string& raw) {
+    CaptureRect r;
+    const size_t sp = raw.find(' ');
+    if (sp == std::string::npos) return r;
+    const std::string pos = raw.substr(0, sp);
+    const std::string size = raw.substr(sp + 1);
+    const size_t comma = pos.find(',');
+    const size_t x_sep = size.find('x');
+    if (comma == std::string::npos || x_sep == std::string::npos) return r;
+
+    auto parse_nonneg = [](const std::string& s, int& out) -> bool {
+        if (s.empty()) return false;
+        char* end = nullptr;
+        errno = 0;
+        const long v = std::strtol(s.c_str(), &end, 10);
+        if (errno != 0 || end == s.c_str() || *end != '\0' || v < 0 || v > 100000) {
+            return false;
+        }
+        out = static_cast<int>(v);
+        return true;
+    };
+
+    int x = 0, y = 0, w = 0, h = 0;
+    if (!parse_nonneg(pos.substr(0, comma), x) ||
+        !parse_nonneg(pos.substr(comma + 1), y) ||
+        !parse_nonneg(size.substr(0, x_sep), w) ||
+        !parse_nonneg(size.substr(x_sep + 1), h) ||
+        w <= 0 || h <= 0) {
+        return r;
+    }
+    r.x = x;
+    r.y = y;
+    r.w = w;
+    r.h = h;
+    r.valid = true;
+    return r;
+}
+
+bool notify_shell_screenshot_preview(const std::string& file_path,
+                                     const CaptureRect& rect,
+                                     bool is_area,
+                                     bool copied) {
+#if defined(TINEXUS_HAVE_SDBUS) && TINEXUS_HAVE_SDBUS
+    sd_bus* bus = nullptr;
+    int rc = ::sd_bus_open_user(&bus);
+    if (rc < 0 || !bus) {
+        if (bus) ::sd_bus_unref(bus);
+        return false;
+    }
+
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    sd_bus_message* reply = nullptr;
+    std::error_code ec;
+    const std::string abs_path = fs::absolute(fs::path(file_path), ec).string();
+    const char* path_c = (!ec && !abs_path.empty()) ? abs_path.c_str() : file_path.c_str();
+
+    rc = ::sd_bus_call_method(
+        bus,
+        "io.tinexus.shell",
+        "/io/tinexus/shell",
+        "io.tinexus.shell",
+        "ShowScreenshotPreview",
+        &err,
+        &reply,
+        "siiiibb",
+        path_c,
+        rect.valid ? rect.x : 0,
+        rect.valid ? rect.y : 0,
+        rect.valid ? rect.w : 0,
+        rect.valid ? rect.h : 0,
+        is_area ? 1 : 0,
+        copied ? 1 : 0);
+
+    bool accepted = false;
+    if (rc >= 0 && reply) {
+        int b = 0;
+        if (::sd_bus_message_read(reply, "b", &b) >= 0) {
+            accepted = (b != 0);
+        }
+    } else if (err.message) {
+        tinexus::log::debug("[Screenshot] Shell preview D-Bus unavailable: {}", err.message);
+    }
+
+    ::sd_bus_error_free(&err);
+    if (reply) ::sd_bus_message_unref(reply);
+    ::sd_bus_unref(bus);
+    return accepted;
+#else
+    (void)file_path;
+    (void)rect;
+    (void)is_area;
+    (void)copied;
+    return false;
+#endif
+}
+
 void print_usage() {
     std::cout << "Usage: tinexus-screenshot [--full | --area] [--output <path.png>]\n"
               << "  --full            Capture full screen (default)\n"
@@ -322,15 +430,29 @@ int main(int argc, char* argv[]) {
     // Play shutter/chime sound asynchronously
     tinexus::hardware::AudioUtils::play_chime();
 
-    std::string file_name = fs::path(out_path).filename().string();
-    std::string body = copied_clipboard
-        ? ("Saved " + file_name + " and copied to clipboard")
-        : ("Saved to " + out_path);
-    send_desktop_notification("Screenshot Captured", body, false);
+    // Prefer tinexus-shell shutter flash + mini Fluid Diffusion preview card;
+    // fall back to plain notify-send if the shell D-Bus service is unavailable.
+    const CaptureRect cap_rect = (mode == CaptureMode::Area)
+        ? parse_slurp_geometry(region_geometry)
+        : CaptureRect{};
+    const bool preview_shown = notify_shell_screenshot_preview(
+        out_path,
+        cap_rect,
+        mode == CaptureMode::Area && cap_rect.valid,
+        copied_clipboard);
 
-    tinexus::log::info("[Screenshot] Captured {} -> '{}' (clipboard={})",
+    if (!preview_shown) {
+        std::string file_name = fs::path(out_path).filename().string();
+        std::string body = copied_clipboard
+            ? ("Saved " + file_name + " and copied to clipboard")
+            : ("Saved to " + out_path);
+        send_desktop_notification("Screenshot Captured", body, false);
+    }
+
+    tinexus::log::info("[Screenshot] Captured {} -> '{}' (clipboard={}, preview={})",
                        mode == CaptureMode::Area ? "area" : "full",
                        out_path,
-                       copied_clipboard ? "yes" : "no");
+                       copied_clipboard ? "yes" : "no",
+                       preview_shown ? "yes" : "no");
     return 0;
 }

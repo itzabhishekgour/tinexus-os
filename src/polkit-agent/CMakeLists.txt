@@ -27,6 +27,8 @@ add_executable(tinexus-polkit-agent
     main.cpp
     PolkitAgentBridge.cpp
     PolkitAgentBridge.hpp
+    PolkitCallerVerifier.cpp
+    PolkitCallerVerifier.hpp
     PolkitIconProvider.hpp
 )
 

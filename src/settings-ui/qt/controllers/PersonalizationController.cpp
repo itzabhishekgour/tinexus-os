@@ -208,6 +208,25 @@ void PersonalizationController::setAlttabStyle(const QString& style) {
     }
 }
 
+void PersonalizationController::setReducedMotionSilent(bool enabled) {
+    if (m_reducedMotion != enabled) {
+        m_reducedMotion = enabled;
+        emit reducedMotionChanged();
+    }
+}
+
+void PersonalizationController::setReducedMotion(bool enabled) {
+    if (m_reducedMotion != enabled) {
+        m_reducedMotion = enabled;
+        emit reducedMotionChanged();
+        emit toastRequested(
+            enabled ? QStringLiteral("Reduce Motion enabled")
+                    : QStringLiteral("Reduce Motion disabled"),
+            false);
+        emit settingModified(QStringLiteral("reduced_motion"), enabled);
+    }
+}
+
 void PersonalizationController::setWallpaperModeSilent(const QString& mode) {
     const QString norm = QString::fromStdString(
         tinexus::common::normalize_wallpaper_mode(mode.toStdString()));

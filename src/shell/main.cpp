@@ -435,11 +435,12 @@ int main(int argc, char* argv[]) {
                                   (bridge.shutdownPhase() == QLatin1String("closing") || bridge.shutdownPhase() == QLatin1String("blocked")));
                 addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());
                 addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 76),   bridge.toastVisible());
+                addFlyoutItemMask("screenshotPreviewCard", QRect(w - 318, bounds.height() - 232, 300, 204), bridge.screenshotPreviewVisible());
             }
             if (shutdownExecuting) {
                 mask = QRegion(bounds);
             }
-            maskState->lastHadOverlay = sawVisibleOverlay || anyFlyoutActive || bridge.toastVisible();
+            maskState->lastHadOverlay = sawVisibleOverlay || anyFlyoutActive || bridge.toastVisible() || bridge.screenshotPreviewVisible();
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
             bool wantExclusiveKb = false;
@@ -570,6 +571,10 @@ int main(int argc, char* argv[]) {
 
         // Re-apply whenever toast visibility changes
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::toastVisibleChanged,
+                         window, scheduleInputMask);
+
+        // Re-apply whenever screenshot preview card appears or dismisses
+        QObject::connect(&bridge, &tinexus::shell::ShellBridge::screenshotPreviewChanged,
                          window, scheduleInputMask);
 
         // Re-apply whenever AuraStatusCapsule popover expands or collapses

@@ -73,15 +73,26 @@ Item {
     readonly property string wallpaperSource: (typeof bridge !== "undefined" && bridge && bridge.wallpaperPath && bridge.wallpaperPath.length > 0)
                                             ? ("file://" + bridge.wallpaperPath) : ""
 
-    // Unified Drag-and-Drop State (App -> Workspace Card or Mini-Window -> Workspace Card)
+    // Unified Drag-and-Drop State (App -> Workspace Card, App -> App/Folder, or Mini-Window -> Workspace/Trash)
     property string dragKind: ""
     property string dragLabel: ""
     property string dragIcon: ""
     property string dragExec: ""
+    property string dragDesktopId: ""
+    property string dragFromFolder: ""
     property string dragWindowId: ""
     property int dragSourceWsId: 0
     property int hoveredDropWsId: -1
     property bool hoveredDropTrash: false
+    property string hoveredDropAppId: ""
+    property string hoveredDropAppType: ""
+    property string hoveredDropFolderName: ""
+    property bool hoveredDropOutOfFolder: false
+    property string hoveredReorderKey: ""
+    property bool hoveredReorderAfter: false
+    property bool hoveredReorderInFolder: false
+    property var pendingLaunchByWs: ({})
+    property bool folderRenameMode: false
     property bool trashDropping: false
     property string pendingCloseWinId: ""
     property real trashSwallowScale: 1.0
@@ -91,6 +102,65 @@ Item {
     property real dragGhostX: 0
     property real dragGhostY: 0
 
+    function windowCountForWs(wsId) {
+        for (var i = 0; i < workspaceCards.length; ++i) {
+            if (workspaceCards[i] && workspaceCards[i].wsId === wsId) {
+                return workspaceCards[i].windowCount !== undefined
+                    ? workspaceCards[i].windowCount
+                    : (workspaceCards[i].windows ? workspaceCards[i].windows.length : 0);
+            }
+        }
+        return 0;
+    }
+
+    function reconcilePendingLaunches() {
+        var keys = Object.keys(pendingLaunchByWs);
+        if (keys.length === 0) return;
+        var now = Date.now();
+        var next = {};
+        var changed = false;
+        for (var i = 0; i < keys.length; ++i) {
+            var k = keys[i];
+            var entry = pendingLaunchByWs[k];
+            if (!entry) { changed = true; continue; }
+            var wsId = parseInt(k, 10);
+            var curCount = windowCountForWs(wsId);
+            if (curCount > entry.countBefore || (now - entry.ts) > 12000) {
+                changed = true;
+            } else {
+                next[k] = entry;
+            }
+        }
+        if (changed) {
+            pendingLaunchByWs = next;
+        }
+    }
+
+    function syncActiveFolderFromModel() {
+        if (!activeFolder || !activeFolder.name) return;
+        var targetName = activeFolder.name;
+        for (var i = 0; i < rootModel.length; ++i) {
+            var it = rootModel[i];
+            if (it && it.type === "folder" && it.name === targetName) {
+                activeFolder = it;
+                return;
+            }
+        }
+        folderRenameMode = false;
+        activeFolder = null;
+    }
+
+    onRootModelChanged: syncActiveFolderFromModel()
+    onFolderOpenChanged: if (!folderOpen) folderRenameMode = false
+
+    Timer {
+        id: pendingLaunchTimer
+        interval: 800
+        repeat: true
+        running: Object.keys(root.pendingLaunchByWs).length > 0
+        onTriggered: root.reconcilePendingLaunches()
+    }
+
     function flushPendingClose() {
         if (pendingCloseWinId.length > 0 && typeof bridge !== "undefined" && bridge) {
             const closeId = pendingCloseWinId;
@@ -99,11 +169,18 @@ Item {
         }
     }
 
-    function startAppDrag(name, icon, exec, gx, gy) {
+    function startAppDrag(name, icon, exec, gx, gy, desktopId, fromFolder) {
         flushPendingClose();
         trashSwallowAnim.stop();
         trashDropping = false;
         hoveredDropTrash = false;
+        hoveredDropAppId = "";
+        hoveredDropAppType = "";
+        hoveredDropFolderName = "";
+        hoveredDropOutOfFolder = false;
+        hoveredReorderKey = "";
+        hoveredReorderAfter = false;
+        hoveredReorderInFolder = false;
         trashSwallowScale = 1.0;
         trashSwallowOpacity = 1.0;
         trashSwallowRotation = 0.0;
@@ -111,6 +188,34 @@ Item {
         dragLabel = name || "";
         dragIcon = icon || "application-x-executable";
         dragExec = exec || "";
+        dragDesktopId = desktopId || "";
+        dragFromFolder = fromFolder || "";
+        dragWindowId = "";
+        dragSourceWsId = 0;
+        updateDragPosition(gx, gy);
+    }
+
+    function startFolderDrag(name, icon, gx, gy) {
+        flushPendingClose();
+        trashSwallowAnim.stop();
+        trashDropping = false;
+        hoveredDropTrash = false;
+        hoveredDropAppId = "";
+        hoveredDropAppType = "";
+        hoveredDropFolderName = "";
+        hoveredDropOutOfFolder = false;
+        hoveredReorderKey = "";
+        hoveredReorderAfter = false;
+        hoveredReorderInFolder = false;
+        trashSwallowScale = 1.0;
+        trashSwallowOpacity = 1.0;
+        trashSwallowRotation = 0.0;
+        dragKind = "folder";
+        dragLabel = name || "Folder";
+        dragIcon = icon || "folder";
+        dragExec = "";
+        dragDesktopId = "folder:" + (name || "");
+        dragFromFolder = "";
         dragWindowId = "";
         dragSourceWsId = 0;
         updateDragPosition(gx, gy);
@@ -128,8 +233,14 @@ Item {
         dragLabel = title || "";
         dragIcon = icon || "application-x-executable";
         dragExec = "";
+        dragDesktopId = "";
+        dragFromFolder = "";
         dragWindowId = windowId || "";
         dragSourceWsId = srcWsId || 0;
+        hoveredDropAppId = "";
+        hoveredDropAppType = "";
+        hoveredDropFolderName = "";
+        hoveredDropOutOfFolder = false;
         dragMorphActive = false;
         updateDragPosition(gx, gy);
         dragMorphTimer.restart();
@@ -138,6 +249,13 @@ Item {
     function updateDragPosition(gx, gy) {
         dragGhostX = gx;
         dragGhostY = gy;
+        hoveredDropAppId = "";
+        hoveredDropAppType = "";
+        hoveredDropFolderName = "";
+        hoveredDropOutOfFolder = false;
+        hoveredReorderKey = "";
+        hoveredReorderAfter = false;
+        hoveredReorderInFolder = false;
 
         if (dragKind === "window" && trashDropZone.visible) {
             var tPt = trashDropZone.mapFromItem(root, gx, gy);
@@ -150,28 +268,99 @@ Item {
         }
         hoveredDropTrash = false;
 
-        var hitWs = -1;
-        var bestZ = -1e9;
-        for (var i = 0; i < spacesRepeater.count; ++i) {
-            var item = spacesRepeater.itemAt(i);
-            if (!item || !item.visible) continue;
-            var local = item.mapFromItem(root, gx, gy);
-            if (local.x >= -8 && local.x <= item.width + 8 &&
-                local.y >= -8 && local.y <= item.height + 8 &&
-                !item.isFullscreenSpace &&
-                item.z > bestZ) {
-                bestZ = item.z;
-                hitWs = item.wsId;
+        if (dragKind !== "folder") {
+            var hitWs = -1;
+            var bestZ = -1e9;
+            for (var i = 0; i < spacesRepeater.count; ++i) {
+                var item = spacesRepeater.itemAt(i);
+                if (!item || !item.visible) continue;
+                var local = item.mapFromItem(root, gx, gy);
+                if (local.x >= -8 && local.x <= item.width + 8 &&
+                    local.y >= -8 && local.y <= item.height + 8 &&
+                    !item.isFullscreenSpace &&
+                    item.z > bestZ) {
+                    bestZ = item.z;
+                    hitWs = item.wsId;
+                }
+            }
+            hoveredDropWsId = hitWs;
+            if (hitWs > 0) return;
+        } else {
+            hoveredDropWsId = -1;
+        }
+
+        if (dragKind !== "app" && dragKind !== "folder") {
+            return;
+        }
+
+        if (root.folderOpen && dragKind === "app" && dragFromFolder.length > 0) {
+            var fPt = folderCard.mapFromItem(root, gx, gy);
+            if (fPt.x < -12 || fPt.x > folderCard.width + 12 ||
+                fPt.y < -12 || fPt.y > folderCard.height + 12) {
+                hoveredDropOutOfFolder = true;
+                return;
+            }
+            for (var k = 0; k < folderRepeater.count; ++k) {
+                var fTile = folderRepeater.itemAt(k);
+                if (!fTile || !fTile.visible || !fTile.modelData) continue;
+                var ftPt = fTile.mapFromItem(root, gx, gy);
+                if (ftPt.x >= 0 && ftPt.x <= fTile.width && ftPt.y >= 0 && ftPt.y <= fTile.height) {
+                    var fid = fTile.modelData.desktopId || "";
+                    if (fid.length > 0 && fid !== dragDesktopId) {
+                        hoveredReorderKey = fid;
+                        hoveredReorderAfter = (ftPt.x >= fTile.width * 0.5);
+                        hoveredReorderInFolder = true;
+                    }
+                    break;
+                }
+            }
+            return;
+        }
+
+        if (!root.folderOpen && root.searchText.trim().length === 0 && dragDesktopId.length > 0) {
+            for (var j = 0; j < appsRepeater.count; ++j) {
+                var tile = appsRepeater.itemAt(j);
+                if (!tile || !tile.visible || !tile.modelData) continue;
+                var aPt = tile.mapFromItem(root, gx, gy);
+                if (aPt.x >= 0 && aPt.x <= tile.width && aPt.y >= 0 && aPt.y <= tile.height) {
+                    var tKey = tile.tileDropKey || "";
+                    if (tKey.length === 0 || tKey === dragDesktopId) break;
+                    var fracX = tile.width > 0 ? (aPt.x / tile.width) : 0.5;
+                    var edgeZone = (dragKind === "folder") || (fracX < 0.28 || fracX > 0.72);
+                    if (edgeZone) {
+                        hoveredReorderKey = tKey;
+                        hoveredReorderAfter = (fracX >= 0.5);
+                        hoveredReorderInFolder = false;
+                    } else if (tile.isFolder) {
+                        hoveredDropAppType = "folder";
+                        hoveredDropFolderName = tile.modelData.name || "";
+                        hoveredDropAppId = "folder:" + hoveredDropFolderName;
+                    } else {
+                        hoveredDropAppType = "app";
+                        hoveredDropAppId = tile.modelData.desktopId || "";
+                        hoveredDropFolderName = "";
+                    }
+                    break;
+                }
             }
         }
-        hoveredDropWsId = hitWs;
     }
 
     function finishDrag() {
         var kind = dragKind;
+        var label = dragLabel;
         var targetWs = hoveredDropWsId;
         var droppedOnTrash = hoveredDropTrash;
         var execCmd = dragExec;
+        var srcDesktopId = dragDesktopId;
+        var fromFolder = dragFromFolder;
+        var dropType = hoveredDropAppType;
+        var dropAppId = hoveredDropAppId;
+        var dropFolder = hoveredDropFolderName;
+        var outOfFolder = hoveredDropOutOfFolder;
+        var reorderKey = hoveredReorderKey;
+        var reorderAfter = hoveredReorderAfter;
+        var reorderInFolder = hoveredReorderInFolder;
         var winId = dragWindowId;
         var srcWs = dragSourceWsId;
         dragMorphTimer.stop();
@@ -182,7 +371,12 @@ Item {
             hoveredDropTrash = false;
             hoveredDropWsId = -1;
             dragExec = "";
+            dragDesktopId = "";
+            dragFromFolder = "";
             dragSourceWsId = 0;
+            hoveredReorderKey = "";
+            hoveredReorderAfter = false;
+            hoveredReorderInFolder = false;
             trashDropping = true;
             trashSwallowToX.to = targetPt.x;
             trashSwallowToY.to = targetPt.y;
@@ -196,17 +390,59 @@ Item {
         dragLabel = "";
         dragIcon = "";
         dragExec = "";
+        dragDesktopId = "";
+        dragFromFolder = "";
         dragWindowId = "";
         dragSourceWsId = 0;
         hoveredDropWsId = -1;
         hoveredDropTrash = false;
+        hoveredDropAppId = "";
+        hoveredDropAppType = "";
+        hoveredDropFolderName = "";
+        hoveredDropOutOfFolder = false;
+        hoveredReorderKey = "";
+        hoveredReorderAfter = false;
+        hoveredReorderInFolder = false;
 
-        if (targetWs > 0 && typeof bridge !== "undefined" && bridge) {
+        if (typeof bridge === "undefined" || !bridge) return;
+
+        if (targetWs > 0) {
             if (kind === "app" && execCmd.length > 0) {
-                bridge.launchAppInWorkspace(execCmd, targetWs);
-                bridge.closeAllFlyouts();
+                var nextPending = Object.assign({}, pendingLaunchByWs);
+                nextPending[String(targetWs)] = {
+                    name: label,
+                    countBefore: windowCountForWs(targetWs),
+                    ts: Date.now()
+                };
+                pendingLaunchByWs = nextPending;
+                if (typeof bridge.launchAppInWorkspaceWithId === "function") {
+                    bridge.launchAppInWorkspaceWithId(execCmd, srcDesktopId, targetWs);
+                } else {
+                    bridge.launchAppInWorkspace(execCmd, targetWs);
+                }
             } else if (kind === "window" && winId.length > 0 && targetWs !== srcWs) {
                 bridge.moveWindowToWorkspace(winId, targetWs);
+            }
+            return;
+        }
+
+        if ((kind === "app" || kind === "folder") && srcDesktopId.length > 0) {
+            if (reorderKey.length > 0) {
+                if (reorderInFolder && fromFolder.length > 0 &&
+                    typeof bridge.reorderFolderApp === "function") {
+                    bridge.reorderFolderApp(fromFolder, srcDesktopId, reorderKey, reorderAfter);
+                } else if (!reorderInFolder && typeof bridge.reorderAppGridItem === "function") {
+                    bridge.reorderAppGridItem(srcDesktopId, reorderKey, reorderAfter);
+                }
+            } else if (kind === "app" && dropType === "folder" && dropFolder.length > 0 &&
+                       typeof bridge.moveAppIntoFolder === "function") {
+                bridge.moveAppIntoFolder(srcDesktopId, dropFolder);
+            } else if (kind === "app" && dropType === "app" && dropAppId.length > 0 &&
+                       typeof bridge.createFolderFromApps === "function") {
+                bridge.createFolderFromApps(srcDesktopId, dropAppId);
+            } else if (kind === "app" && fromFolder.length > 0 && outOfFolder &&
+                       typeof bridge.removeAppFromFolder === "function") {
+                bridge.removeAppFromFolder(srcDesktopId);
             }
         }
     }
@@ -220,10 +456,19 @@ Item {
         dragLabel = "";
         dragIcon = "";
         dragExec = "";
+        dragDesktopId = "";
+        dragFromFolder = "";
         dragWindowId = "";
         dragSourceWsId = 0;
         hoveredDropWsId = -1;
         hoveredDropTrash = false;
+        hoveredDropAppId = "";
+        hoveredDropAppType = "";
+        hoveredDropFolderName = "";
+        hoveredDropOutOfFolder = false;
+        hoveredReorderKey = "";
+        hoveredReorderAfter = false;
+        hoveredReorderInFolder = false;
         trashDropping = false;
         pendingCloseWinId = "";
         trashSwallowScale = 1.0;
@@ -310,6 +555,7 @@ Item {
 
     onCurrentWorkspaceIdChanged: syncStageToWorkspace()
     onWorkspaceCardsChanged: {
+        reconcilePendingLaunches();
         spacesRev += 1;
         if (workspaceCards.length === 0) {
             stageIndex = 0;
@@ -1484,6 +1730,35 @@ Item {
                             }
                         }
 
+                        // Pending app launch badge (stays inside Overview until window maps)
+                        Rectangle {
+                            readonly property var launchInfo: root.pendingLaunchByWs[String(spaceCard.wsId)]
+                            visible: launchInfo !== undefined && !spaceCard.dropValid
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: thumbFrame.cardInset + 12
+                            height: 28
+                            width: Math.min(parent.width - 28, pendingLaunchTxt.implicitWidth + 24)
+                            radius: 14
+                            color: root.isDark ? Qt.rgba(24/255, 24/255, 27/255, 0.88) : Qt.rgba(255/255, 255/255, 255/255, 0.92)
+                            border.color: root.acc.primary
+                            border.width: 1
+                            z: 5
+
+                            Text {
+                                id: pendingLaunchTxt
+                                anchors.centerIn: parent
+                                width: Math.min(implicitWidth, parent.width - 18)
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                                text: parent.launchInfo ? (qsTr("Opening %1…").arg(parent.launchInfo.name)) : ""
+                                color: root.pal.textPrimary
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
                         // Drop Highlight Overlay when Dragging App or Mini-Window
                         Rectangle {
                             anchors.fill: parent
@@ -1845,6 +2120,7 @@ Item {
                     rowSpacing: contentArea.stripRowSpacing
 
                     Repeater {
+                        id: appsRepeater
                         model: root.activeSourceList
 
                         delegate: Item {
@@ -1852,6 +2128,12 @@ Item {
                             required property var modelData
                             required property int index
                             readonly property bool isFolder: modelData.type === "folder"
+                            readonly property string tileDropKey: isFolder
+                                ? ("folder:" + (modelData.name || ""))
+                                : (modelData.desktopId || "")
+                            readonly property bool isDropTarget: root.dragKind === "app" &&
+                                root.hoveredDropAppId.length > 0 &&
+                                root.hoveredDropAppId === tileDropKey
 
                             width: contentArea.tileW
                             height: contentArea.tileH
@@ -1872,14 +2154,20 @@ Item {
                                     draggingApp = false;
                                 }
                                 onPositionChanged: (mouse) => {
-                                    if (tileRoot.isFolder || !(mouse.buttons & Qt.LeftButton)) return;
+                                    if (!(mouse.buttons & Qt.LeftButton)) return;
                                     var pt = tileMouse.mapToItem(root, mouse.x, mouse.y);
                                     if (!draggingApp && (Math.abs(pt.x - pressRootX) > 8 || Math.abs(pt.y - pressRootY) > 8)) {
                                         draggingApp = true;
-                                        root.startAppDrag(tileRoot.modelData.name,
-                                                          tileRoot.modelData.icon,
-                                                          tileRoot.modelData.exec,
-                                                          pt.x, pt.y);
+                                        if (tileRoot.isFolder) {
+                                            root.startFolderDrag(tileRoot.modelData.name, "folder", pt.x, pt.y);
+                                        } else {
+                                            root.startAppDrag(tileRoot.modelData.name,
+                                                              tileRoot.modelData.icon,
+                                                              tileRoot.modelData.exec,
+                                                              pt.x, pt.y,
+                                                              tileRoot.modelData.desktopId || "",
+                                                              "");
+                                        }
                                     } else if (draggingApp) {
                                         root.updateDragPosition(pt.x, pt.y);
                                     }
@@ -1903,6 +2191,22 @@ Item {
                                 }
                             }
 
+                            // Vertical insertion line for edge reorder
+                            Rectangle {
+                                readonly property bool showHere: (root.dragKind === "app" || root.dragKind === "folder") &&
+                                    !root.hoveredReorderInFolder &&
+                                    root.hoveredReorderKey.length > 0 &&
+                                    root.hoveredReorderKey === tileRoot.tileDropKey
+                                visible: showHere
+                                x: root.hoveredReorderAfter ? (parent.width - 2) : -1
+                                y: 8
+                                width: 3
+                                height: Math.max(24, contentArea.squircleSize + 4)
+                                radius: 1.5
+                                color: root.acc.primary
+                                z: 12
+                            }
+
                             Column {
                                 anchors.centerIn: parent
                                 width: parent.width
@@ -1915,14 +2219,19 @@ Item {
                                     width: contentArea.squircleSize
                                     height: contentArea.squircleSize
                                     radius: contentArea.stripCompact ? 13 : 16
-                                    scale: tileMouse.pressed ? 0.94 : (tileMouse.containsMouse ? 1.07 : 1.0)
-                                    color: tileRoot.isFolder
-                                           ? (root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(255, 255, 255, 0.72))
-                                           : (tileMouse.containsMouse
-                                              ? (root.isDark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(255, 255, 255, 0.84))
-                                              : (root.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(255, 255, 255, 0.48)))
-                                    border.color: tileMouse.containsMouse ? root.acc.primary : root.pal.borderHairline
-                                    border.width: tileMouse.containsMouse ? 1.5 : 1
+                                    scale: tileRoot.isDropTarget
+                                           ? 1.12
+                                           : (tileMouse.pressed ? 0.94 : (tileMouse.containsMouse ? 1.07 : 1.0))
+                                    color: tileRoot.isDropTarget
+                                           ? root.acc.selected_tint
+                                           : (tileRoot.isFolder
+                                              ? (root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(255, 255, 255, 0.72))
+                                              : (tileMouse.containsMouse
+                                                 ? (root.isDark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(255, 255, 255, 0.84))
+                                                 : (root.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(255, 255, 255, 0.48))))
+                                    border.color: (tileRoot.isDropTarget || tileMouse.containsMouse)
+                                                  ? root.acc.primary : root.pal.borderHairline
+                                    border.width: tileRoot.isDropTarget ? 2.5 : (tileMouse.containsMouse ? 1.5 : 1)
 
                                     Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
                                     Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
@@ -2175,22 +2484,102 @@ Item {
                 anchors.margins: 20
                 spacing: 14
 
-                // Folder Header
+                // Folder Header (click name to rename)
                 Item {
                     width: parent.width
                     height: 28
 
-                    Text {
+                    Rectangle {
+                        id: folderTitlePill
+                        visible: !root.folderRenameMode
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
-                        text: (root.activeFolder && root.activeFolder.name) ? root.activeFolder.name : "Folder"
+                        height: 28
+                        width: Math.min(parent.width - 36, folderTitleRow.implicitWidth + 16)
+                        radius: 8
+                        color: folderTitleMouse.containsMouse ? root.pal.hoverFill : "transparent"
+
+                        Row {
+                            id: folderTitleRow
+                            anchors.left: parent.left
+                            anchors.leftMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
+
+                            Text {
+                                id: folderTitleLbl
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(implicitWidth, Math.max(40, folderTitlePill.parent.width - 78))
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                                text: (root.activeFolder && root.activeFolder.name) ? root.activeFolder.name : "Folder"
+                                color: root.pal.textPrimary
+                                font.family: "Inter"
+                                font.pixelSize: 16
+                                font.weight: Font.DemiBold
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "✎"
+                                color: folderTitleMouse.containsMouse ? root.acc.primary : root.pal.glassTextSecondary
+                                opacity: folderTitleMouse.containsMouse ? 1.0 : 0.6
+                                font.pixelSize: 13
+                            }
+                        }
+
+                        MouseArea {
+                            id: folderTitleMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Rename folder")
+                            onClicked: {
+                                folderRenameInput.text = folderTitleLbl.text;
+                                root.folderRenameMode = true;
+                                folderRenameInput.forceActiveFocus();
+                                folderRenameInput.selectAll();
+                            }
+                        }
+                    }
+
+                    TextInput {
+                        id: folderRenameInput
+                        visible: root.folderRenameMode
+                        anchors.left: parent.left
+                        anchors.right: fCloseBtn.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
                         color: root.pal.textPrimary
+                        selectionColor: root.acc.primary
+                        selectedTextColor: root.acc.btn_text
                         font.family: "Inter"
                         font.pixelSize: 16
                         font.weight: Font.DemiBold
+                        maximumLength: 40
+                        clip: true
+                        onAccepted: {
+                            var oldName = (root.activeFolder && root.activeFolder.name) ? root.activeFolder.name : "";
+                            var nextName = text.trim();
+                            root.folderRenameMode = false;
+                            if (oldName.length > 0 && nextName.length > 0 && nextName !== oldName &&
+                                typeof bridge !== "undefined" && typeof bridge.renameAppGridFolder === "function") {
+                                if (bridge.renameAppGridFolder(oldName, nextName)) {
+                                    root.activeFolder = Object.assign({}, root.activeFolder, { name: nextName });
+                                    root.syncActiveFolderFromModel();
+                                }
+                            }
+                            searchInput.forceActiveFocus();
+                        }
+                        Keys.onEscapePressed: {
+                            root.folderRenameMode = false;
+                            searchInput.forceActiveFocus();
+                        }
                     }
 
                     Rectangle {
+                        id: fCloseBtn
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         width: 26
@@ -2212,6 +2601,7 @@ Item {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
+                                root.folderRenameMode = false;
                                 root.activeFolder = null;
                                 searchInput.forceActiveFocus();
                             }
@@ -2242,6 +2632,7 @@ Item {
                         rowSpacing: 14
 
                         Repeater {
+                        id: folderRepeater
                         model: folderCard.folderApps
 
                         delegate: Item {
@@ -2249,6 +2640,21 @@ Item {
                             required property var modelData
                             width: 108
                             height: 98
+
+                            Rectangle {
+                                readonly property bool showHere: root.dragKind === "app" &&
+                                    root.hoveredReorderInFolder &&
+                                    root.hoveredReorderKey.length > 0 &&
+                                    root.hoveredReorderKey === (fAppTile.modelData.desktopId || "")
+                                visible: showHere
+                                x: root.hoveredReorderAfter ? (parent.width + 5) : -8
+                                y: 8
+                                width: 3
+                                height: 58
+                                radius: 1.5
+                                color: root.acc.primary
+                                z: 12
+                            }
 
                             MouseArea {
                                 id: fAppMouse
@@ -2273,7 +2679,9 @@ Item {
                                         root.startAppDrag(fAppTile.modelData.name,
                                                           fAppTile.modelData.icon,
                                                           fAppTile.modelData.exec,
-                                                          pt.x, pt.y);
+                                                          pt.x, pt.y,
+                                                          fAppTile.modelData.desktopId || "",
+                                                          (root.activeFolder && root.activeFolder.name) ? root.activeFolder.name : "");
                                     } else if (draggingApp) {
                                         root.updateDragPosition(pt.x, pt.y);
                                     }
@@ -2291,6 +2699,22 @@ Item {
                                     draggingApp = false;
                                     root.cancelDrag();
                                 }
+                            }
+
+                            // Vertical insertion line for edge reorder
+                            Rectangle {
+                                readonly property bool showHere: (root.dragKind === "app" || root.dragKind === "folder") &&
+                                    !root.hoveredReorderInFolder &&
+                                    root.hoveredReorderKey.length > 0 &&
+                                    root.hoveredReorderKey === tileRoot.tileDropKey
+                                visible: showHere
+                                x: root.hoveredReorderAfter ? (parent.width - 2) : -1
+                                y: 8
+                                width: 3
+                                height: Math.max(24, contentArea.squircleSize + 4)
+                                radius: 1.5
+                                color: root.acc.primary
+                                z: 12
                             }
 
                             Column {
@@ -2496,7 +2920,7 @@ Item {
     Item {
         id: dragGhostOverlay
         readonly property bool isWindowDrag: root.dragKind === "window"
-        readonly property bool showAsSquircle: root.dragKind === "app" || (isWindowDrag && root.dragMorphActive)
+        readonly property bool showAsSquircle: root.dragKind === "app" || root.dragKind === "folder" || (isWindowDrag && root.dragMorphActive)
         visible: root.dragKind.length > 0
         x: Math.round(root.dragGhostX - width / 2)
         y: Math.round(root.dragGhostY - height / 2)
@@ -2560,6 +2984,34 @@ Item {
                 visible: opacity > 0.01
                 Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
                 source: "image://icon/" + (root.dragIcon.length > 0 ? root.dragIcon : "application-x-executable")
+            }
+        }
+
+        // Action hint pill under drag ghost (New folder / Add to folder / Move out)
+        Rectangle {
+            readonly property string hintText: root.hoveredDropAppType === "folder"
+                ? qsTr("Add to %1").arg(root.hoveredDropFolderName)
+                : (root.hoveredDropAppType === "app"
+                   ? qsTr("New folder")
+                   : (root.hoveredDropOutOfFolder ? qsTr("Move out") : ""))
+            visible: root.dragKind === "app" && hintText.length > 0
+            anchors.top: parent.bottom
+            anchors.topMargin: 6
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: 22
+            width: dragHintTxt.implicitWidth + 16
+            radius: 11
+            color: root.acc.primary
+
+            Text {
+                id: dragHintTxt
+                anchors.centerIn: parent
+                text: parent.hintText
+                textFormat: Text.PlainText
+                color: root.acc.btn_text
+                font.family: "Inter"
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
             }
         }
     }

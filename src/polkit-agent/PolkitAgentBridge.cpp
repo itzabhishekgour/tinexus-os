@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "PolkitAgentBridge.hpp"
+#include "PolkitCallerVerifier.hpp"
 #include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
 #include <common/logger.hpp>
 #include <polkitqt1-subject.h>
 #include <QtCore/QCoreApplication>
+#include <QtCore/QMap>
 #include <QtDBus/QDBusConnection>
 #include <QtQuick/QQuickWindow>
 #include <systemd/sd-login.h>
@@ -75,6 +77,18 @@ PolkitAgentBridge::~PolkitAgentBridge() {
 void PolkitAgentBridge::setWindow(QQuickWindow* win) {
     m_window = win;
     setWindowInteractive(false);
+}
+
+void PolkitAgentBridge::setDetailsExpanded(bool expanded) {
+    if (m_detailsExpanded != expanded) {
+        m_detailsExpanded = expanded;
+        emit detailsExpandedChanged();
+        emit stateChanged();
+    }
+}
+
+void PolkitAgentBridge::toggleDetails() {
+    setDetailsExpanded(!m_detailsExpanded);
 }
 
 void PolkitAgentBridge::startRegistration() {
@@ -171,47 +185,120 @@ void PolkitAgentBridge::handleInitiate(const QString& actionId,
     }
 
     const uid_t myUid = ::getuid();
-    PolkitQt1::Identity chosen = identities.first();
-    for (const auto& id : identities) {
-        const QString idStr = id.toString();
-        struct passwd* pw = ::getpwuid(myUid);
-        if (pw && idStr == QStringLiteral("unix-user:%1").arg(QString::fromUtf8(pw->pw_name))) {
-            chosen = id;
-            break;
+    QString myUserName;
+    QString myGecos;
+    {
+        // Use getpwuid_r and copy into owned QStrings: PolkitQt1::Identity::toString()
+        // calls getpwuid() internally and overwrites glibc's static passwd buffer.
+        struct passwd pwd{};
+        struct passwd* res = nullptr;
+        char buf[4096]{};
+        if (::getpwuid_r(myUid, &pwd, buf, sizeof(buf), &res) == 0 && res) {
+            myUserName = QString::fromUtf8(res->pw_name);
+            if (res->pw_gecos && res->pw_gecos[0] != '\0') {
+                myGecos = QString::fromUtf8(res->pw_gecos).section(QLatin1Char(','), 0, 0).trimmed();
+            }
         }
     }
 
-    QString displayUser = chosen.toString();
+    QStringList identityStrings;
+    identityStrings.reserve(identities.size());
+    for (const auto& id : identities) {
+        identityStrings.push_back(id.toString());
+    }
+    const qsizetype chosenIdx = choosePolkitIdentityIndex(identityStrings, myUserName, myUid);
+    const PolkitQt1::Identity chosen = (chosenIdx >= 0) ? identities[chosenIdx] : identities.first();
+
+    QString displayUser = (chosenIdx >= 0) ? identityStrings[chosenIdx] : chosen.toString();
     if (displayUser.startsWith(QStringLiteral("unix-user:"))) {
         displayUser = displayUser.mid(10);
     }
+    if (!myUserName.isEmpty() &&
+        (displayUser == myUserName || displayUser == QString::number(myUid)) &&
+        !myGecos.isEmpty()) {
+        displayUser = myGecos;
+    } else if (!displayUser.isEmpty()) {
+        displayUser[0] = displayUser[0].toUpper();
+    }
 
-    QString detailSummary = details.lookup(QStringLiteral("command_line"));
-    if (detailSummary.isEmpty()) {
-        detailSummary = details.lookup(QStringLiteral("program"));
+    // Log ONLY action ID, detail key names, and subject/caller PIDs.
+    // Never log passwords, cookies, or arbitrary detail values.
+    const QStringList detailKeys = details.keys();
+    const QString subjectPidStr = details.lookup(QStringLiteral("polkit.subject-pid"));
+    const QString callerPidStr = details.lookup(QStringLiteral("polkit.caller-pid"));
+
+    bool pidOk = false;
+    const qint64 subjectPid = subjectPidStr.toLongLong(&pidOk);
+    const CallerInfo caller = verifyCallerPid(pidOk ? subjectPid : 0);
+
+    bool callerPidOk = false;
+    const qint64 callerPid = callerPidStr.toLongLong(&callerPidOk);
+    PkexecCmdlineInfo pkexecCmd;
+    const PkexecCmdlineInfo* pkexecPtr = nullptr;
+    if (actionId == QStringLiteral("org.freedesktop.policykit.exec") && callerPidOk) {
+        pkexecCmd = readPkexecCmdline(callerPid);
+        pkexecPtr = &pkexecCmd;
     }
-    if (detailSummary.isEmpty()) {
-        detailSummary = actionId;
+
+    tinexus::log::info(
+        "[PolkitAgent] initiate action='{}' detail_keys=[{}] subject_pid='{}' caller_pid='{}' verified={} cmd_valid={} reason='{}'",
+        actionId.toStdString(),
+        detailKeys.join(QStringLiteral(",")).toStdString(),
+        subjectPidStr.toStdString(),
+        callerPidStr.toStdString(),
+        caller.isVerifiedApp() ? "true" : "false",
+        pkexecCmd.valid ? "true" : "false",
+        caller.rejectReason.toStdString());
+
+    QMap<QString, QString> detailValues;
+    for (const char* key : {"command_line", "program", "package", "package_name"}) {
+        const QString qk = QString::fromLatin1(key);
+        const QString v = details.lookup(qk);
+        if (!v.isEmpty()) {
+            detailValues.insert(qk, v);
+        }
     }
+
+    const ActionDisplay display = buildActionDisplay(actionId, message, detailValues, caller, pkexecPtr);
 
     m_identity = chosen;
     m_cookie = cookie;
     m_result = result;
     m_actionId = actionId;
-    m_message = message.isEmpty()
-        ? QStringLiteral("Authentication is required to perform a privileged system action.")
-        : message;
-    m_detailText = detailSummary;
+    m_headerTitle = display.headerTitle;
+    m_subtitle = display.subtitle;
+    m_message = message.isEmpty() ? display.subtitle : message;
+    m_detailText = display.commandText.isEmpty() ? actionId : display.commandText;
+    m_isCommandPrompt = display.isCommandPrompt;
+    m_appVerified = caller.isVerifiedApp();
+    m_appName = caller.isVerifiedApp() ? caller.appName : QString();
+    m_appStatusText = display.appStatusText;
+    m_appIconName = caller.isVerifiedApp() ? caller.appIcon : QString();
+    m_categoryIcon = display.categoryIcon;
+    m_categoryTint = display.categoryTint;
+    m_commandText = display.commandText;
+    m_commandArgs = display.commandArgs;
+    m_commandFailReason = display.commandFailReason;
+    m_targetUserText = display.targetUserText;
+    m_commandMissing = display.commandMissing;
+    m_programText = display.programText;
+    m_targetPackageText = display.targetPackageText;
+    m_callerPidText = pidOk ? subjectPidStr : QString();
     m_userName = displayUser;
+    m_userInitial = displayUser.isEmpty() ? QStringLiteral("U") : displayUser.left(1).toUpper();
+    m_allowButtonText = display.allowButtonText;
     m_promptLabel = QStringLiteral("Password");
     m_errorMessage.clear();
     m_echoInput = false;
     m_cancelled = false;
     m_busy = false;
     m_authAttempts = 0;
+    // Keep Details CLOSED when command cannot be read so Run stays disabled until user opens Details.
+    m_detailsExpanded = false;
     m_active = true;
 
     setWindowInteractive(true);
+    emit detailsExpandedChanged();
     emit stateChanged();
     emit activeChanged();
     emit clearPasswordInput();
@@ -245,6 +332,7 @@ void PolkitAgentBridge::startSession() {
     connect(m_session, &PolkitQt1::Agent::Session::showError, this,
             [this](const QString& text) {
         m_errorMessage = text.trimmed();
+        setDetailsExpanded(true);
         emit stateChanged();
     });
 
@@ -271,7 +359,8 @@ void PolkitAgentBridge::startSession() {
         ++m_authAttempts;
         if (m_authAttempts < 3) {
             m_busy = false;
-            m_errorMessage = QStringLiteral("Incorrect password. Please try again.");
+            m_errorMessage = QStringLiteral("Wrong password. Try again.");
+            setDetailsExpanded(true);
             emit stateChanged();
             emit clearPasswordInput();
             emit authFailedShake();
@@ -297,7 +386,7 @@ void PolkitAgentBridge::handleCancelFromDaemon() {
 }
 
 void PolkitAgentBridge::submitPassword(const QString& password) {
-    if (!m_active || !m_session || m_busy) return;
+    if (!m_active || !m_session || !canSubmit()) return;
     m_busy = true;
     m_errorMessage.clear();
     emit stateChanged();
@@ -333,8 +422,10 @@ void PolkitAgentBridge::finishPrompt(bool completeResult, const QString& errorTe
     m_active = false;
     m_busy = false;
     m_errorMessage.clear();
+    m_detailsExpanded = false;
     setWindowInteractive(false);
     emit clearPasswordInput();
+    emit detailsExpandedChanged();
     emit stateChanged();
     emit activeChanged();
 }

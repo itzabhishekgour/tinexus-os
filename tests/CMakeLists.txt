@@ -600,6 +600,71 @@ target_link_libraries(integration_test_settings PRIVATE
 
 add_test(NAME integration_test_settings COMMAND integration_test_settings)
 
+add_executable(unit_test_settings_roundtrip
+    unit/test_settings_roundtrip.cpp
+    ${CMAKE_SOURCE_DIR}/src/settings/config_store.cpp
+)
+
+target_include_directories(unit_test_settings_roundtrip PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/settings/include
+)
+
+target_compile_definitions(unit_test_settings_roundtrip PRIVATE
+    TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+
+target_link_libraries(unit_test_settings_roundtrip PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_settings_roundtrip COMMAND unit_test_settings_roundtrip)
+
+add_executable(unit_test_polkit_caller_verifier
+    unit/test_polkit_caller_verifier.cpp
+    ${CMAKE_SOURCE_DIR}/src/polkit-agent/PolkitCallerVerifier.cpp
+)
+
+target_include_directories(unit_test_polkit_caller_verifier PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/polkit-agent
+)
+
+target_link_libraries(unit_test_polkit_caller_verifier PRIVATE
+    Qt6::Core
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_polkit_caller_verifier COMMAND unit_test_polkit_caller_verifier)
+
+add_executable(test_polkit_dialog_render
+    unit/test_polkit_dialog_render.cpp
+)
+
+set_target_properties(test_polkit_dialog_render PROPERTIES AUTOMOC ON)
+
+target_include_directories(test_polkit_dialog_render PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/polkit-agent
+)
+
+target_compile_definitions(test_polkit_dialog_render PRIVATE
+    TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    TINEXUS_STATUS_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/status"
+)
+
+target_link_libraries(test_polkit_dialog_render PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME test_polkit_dialog_render COMMAND test_polkit_dialog_render)
+
 add_executable(integration_test_notifications
     integration/test_notifications.cpp
     ${CMAKE_SOURCE_DIR}/src/notifications/notification_item.cpp
@@ -1260,6 +1325,19 @@ target_include_directories(unit_test_animation_manager PRIVATE
 )
 target_link_libraries(unit_test_animation_manager PRIVATE tinexus_common tinexus_warnings)
 add_test(NAME unit_test_animation_manager COMMAND unit_test_animation_manager)
+
+add_executable(unit_test_diffusion_geometry
+    unit/test_diffusion_geometry.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/animation_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/animation.cpp
+)
+target_include_directories(unit_test_diffusion_geometry PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
+    ${CMAKE_SOURCE_DIR}/src/comp/window/include
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+target_link_libraries(unit_test_diffusion_geometry PRIVATE tinexus_common tinexus_warnings)
+add_test(NAME unit_test_diffusion_geometry COMMAND unit_test_diffusion_geometry)
 
 add_executable(unit_test_clipd
     unit/test_clipd.cpp

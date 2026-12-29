@@ -52,6 +52,7 @@ Window {
     property bool canDismiss: false
     property bool rowMenuOpen: false
     property int rowMenuIndex: -1
+    property int pressedIndex: -1
     property real rowMenuX: 0
     property real rowMenuY: 0
 
@@ -195,6 +196,7 @@ Window {
         liquidDropCloseSeq.stop();
         liquidDropOpenSeq.stop();
         dismissTimer.stop();
+        pressedIndex = -1;
         isOpen = true;
         visible = true;
         hasBeenActive = false;
@@ -739,7 +741,30 @@ Window {
                 spacing: 4
                 model: typeof bridge !== "undefined" ? bridge.results : []
                 currentIndex: typeof bridge !== "undefined" ? bridge.selectedIndex : 0
-                onCountChanged: container.scheduleBlurSync()
+                highlightFollowsCurrentItem: true
+                highlightMoveDuration: rootWindow.useReducedMotion ? 0 : 110
+                highlightMoveVelocity: -1
+                highlight: Item {
+                    width: resultsList.width
+                    height: 52
+                    z: -1
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 10
+                        color: rootWindow.acc.primary
+                    }
+                }
+                add: Transition {
+                    enabled: !rootWindow.useReducedMotion
+                    ParallelAnimation {
+                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 90; easing.type: Easing.OutCubic }
+                        NumberAnimation { property: "x"; from: 6; to: 0; duration: 90; easing.type: Easing.OutCubic }
+                    }
+                }
+                onCountChanged: {
+                    rootWindow.pressedIndex = -1;
+                    container.scheduleBlurSync();
+                }
 
                 ScrollBar.vertical: ScrollBar {
                     policy: resultsList.contentHeight > resultsList.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
@@ -766,8 +791,10 @@ Window {
                     width: resultsList.width
                     height: 52
                     radius: 10
-                    color: isSelected ? rootWindow.acc.primary : (rowMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                    color: (!isSelected && rowMouse.containsMouse) ? rootWindow.pal.hoverFill : "transparent"
+                    scale: (rootWindow.pressedIndex === index && !rootWindow.useReducedMotion) ? 0.96 : 1.0
                     Behavior on color { ColorAnimation { duration: 90; easing.type: Easing.OutCubic } }
+                    Behavior on scale { enabled: !rootWindow.useReducedMotion; NumberAnimation { duration: 80; easing.type: Easing.OutCubic } }
 
                     Row {
                         anchors.fill: parent
@@ -971,9 +998,12 @@ Window {
                                 }
                             } else {
                                 if (typeof bridge !== "undefined") {
+                                    rootWindow.pressedIndex = index;
                                     bridge.launchIndex(index);
                                     if (!bridge.confirmOpen) {
                                         rootWindow.dismissLauncher();
+                                    } else {
+                                        rootWindow.pressedIndex = -1;
                                     }
                                 }
                             }

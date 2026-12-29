@@ -33,7 +33,14 @@
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
 #include <QtCore/QThread>
+#include <QtCore/QMimeData>
+#include <QtGui/QDrag>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
+#include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <QtGui/QPen>
+#include <QtGui/QPixmap>
 #include <QtQuick/QQuickWindow>
 #include <QtNetwork/QLocalSocket>
 #include <QtDBus/QDBusInterface>
@@ -163,6 +170,21 @@ std::vector<std::string> split_nmcli_line(const std::string& line) {
     return cols;
 }
 
+constexpr qint64 kMaxScreenshotPreviewBytes = 200LL * 1024LL * 1024LL; // 200 MiB safety cap
+constexpr int kScreenshotPreviewTimeoutMs = 5500;
+
+bool isValidScreenshotPngPath(const QString& rawPath, QString* canonicalOut = nullptr) {
+    if (rawPath.isEmpty()) return false;
+    QFileInfo fi(rawPath);
+    if (!fi.isAbsolute() || !fi.exists() || !fi.isFile() || !fi.isReadable()) return false;
+    const QString canonical = fi.canonicalFilePath();
+    if (canonical.isEmpty() || !canonical.endsWith(QLatin1String(".png"), Qt::CaseInsensitive)) return false;
+    const qint64 sz = fi.size();
+    if (sz <= 0 || sz > kMaxScreenshotPreviewBytes) return false;
+    if (canonicalOut) *canonicalOut = canonical;
+    return true;
+}
+
 std::string trim_shell_str(std::string s) {
     auto b = s.find_first_not_of(" \t\r\n");
     if (b == std::string::npos) return {};
@@ -221,6 +243,16 @@ ShellBridge::ShellBridge(QObject* parent)
             tinexus::log::warn("[Shell] Failed to connect to org.freedesktop.Notifications NotificationAdded signal");
         } else {
             tinexus::log::info("[Shell] Connected to org.freedesktop.Notifications signals");
+        }
+
+        if (bus.isConnected()) {
+            new ShellDBusAdaptor(this);
+            if (!bus.registerService(QStringLiteral("io.tinexus.shell"))) {
+                tinexus::log::warn("[Shell] Could not register D-Bus service io.tinexus.shell");
+            }
+            if (!bus.registerObject(QStringLiteral("/io/tinexus/shell"), this)) {
+                tinexus::log::warn("[Shell] Could not register D-Bus object /io/tinexus/shell");
+            }
         }
 
         syncActiveNotifications();
@@ -428,6 +460,9 @@ ShellBridge::ShellBridge(QObject* parent)
 
     m_toastTimer.setSingleShot(true);
     connect(&m_toastTimer, &QTimer::timeout, this, &ShellBridge::dismissToast);
+
+    m_screenshotTimer.setSingleShot(true);
+    connect(&m_screenshotTimer, &QTimer::timeout, this, &ShellBridge::dismissScreenshotPreview);
 
     m_appWatchDebounceTimer.setSingleShot(true);
     m_appWatchDebounceTimer.setInterval(250);
@@ -743,10 +778,12 @@ void ShellBridge::reloadAppearance() {
         updateClock();
     }
     const QString nextWall = QString::fromStdString(st.wallpaper_path);
+    const bool nextReducedMotion = st.reduced_motion;
     if (m_accentColor != nextAccent || m_accentIndex != nextAccentIdx ||
         m_accentBtnText != nextAccentBtnText || m_themeMode != nextThemeMode ||
         m_darkMode != nextDark || m_batteryPctMode != nextPctMode ||
-        m_wallpaperPath != nextWall || m_alttabStyle != nextAlttabStyle) {
+        m_wallpaperPath != nextWall || m_alttabStyle != nextAlttabStyle ||
+        m_reducedMotion != nextReducedMotion) {
         m_accentColor = nextAccent;
         m_accentIndex = nextAccentIdx;
         m_accentBtnText = nextAccentBtnText;
@@ -755,6 +792,7 @@ void ShellBridge::reloadAppearance() {
         m_batteryPctMode = nextPctMode;
         m_wallpaperPath = nextWall;
         m_alttabStyle = nextAlttabStyle;
+        m_reducedMotion = nextReducedMotion;
         emit appearanceChanged();
     }
 }
@@ -3368,8 +3406,8 @@ void ShellBridge::requestAptUpdate() {
                 return;
             }
 
-            self->m_aptUpdateStatus = QStringLiteral("Authenticating and running apt-get update...");
-            self->m_aptUpdateLog = QStringLiteral("$ pkexec apt-get update\n");
+            self->m_aptUpdateStatus = QStringLiteral("Authenticating to check for updates...");
+            self->m_aptUpdateLog = QStringLiteral("$ pkexec /usr/bin/tinexus-apt-refresh\n");
             emit self->aptUpdateChanged();
 
             if (self->m_aptProcess) {
@@ -3434,17 +3472,31 @@ void ShellBridge::requestAptUpdate() {
                 if (!self || self->m_aptUpdateCancelled) return;
                 self->m_aptUpdateRunning = false;
                 self->m_aptUpdateSuccess = false;
-                self->m_aptUpdateStatus = QStringLiteral("Failed to launch pkexec / apt-get");
+                self->m_aptUpdateStatus = QStringLiteral("Failed to launch update check helper");
                 emit self->aptUpdateChanged();
             });
 
-            if (fs::exists("/usr/bin/pkexec")) {
-                self->m_aptProcess->start(QStringLiteral("/usr/bin/pkexec"),
-                                          {QStringLiteral("/usr/bin/apt-get"), QStringLiteral("-o"), QStringLiteral("APT::Color=0"), QStringLiteral("update")});
-            } else {
-                self->m_aptProcess->start(QStringLiteral("/usr/bin/sudo"),
-                                          {QStringLiteral("-n"), QStringLiteral("/usr/bin/apt-get"), QStringLiteral("-o"), QStringLiteral("APT::Color=0"), QStringLiteral("update")});
+            if (!fs::exists("/usr/bin/pkexec") || !fs::exists("/usr/bin/tinexus-apt-refresh")) {
+                self->m_aptUpdateRunning = false;
+                self->m_aptUpdateSuccess = false;
+                self->m_aptUpdateOpen = true;
+                self->m_aptUpdateStatus = !fs::exists("/usr/bin/pkexec")
+                    ? QStringLiteral("Update check unavailable: /usr/bin/pkexec is missing")
+                    : QStringLiteral("Update check unavailable: /usr/bin/tinexus-apt-refresh is missing");
+                self->m_aptUpdateLog = self->m_aptUpdateStatus + QLatin1Char('\n');
+                emit self->aptUpdateChanged();
+                emit self->flyoutStateChanged();
+
+                self->m_toastTitle = QStringLiteral("APT Update Failed");
+                self->m_toastMessage = self->m_aptUpdateStatus;
+                self->m_toastIcon = QStringLiteral("dialog-warning-symbolic");
+                emit self->toastContentChanged();
+                self->setToastVisible(true);
+                self->m_toastTimer.start(5000);
+                return;
             }
+            self->m_aptProcess->start(QStringLiteral("/usr/bin/pkexec"),
+                                      {QStringLiteral("/usr/bin/tinexus-apt-refresh")});
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -3560,6 +3612,252 @@ void ShellBridge::setToastVisible(bool visible) {
 
 void ShellBridge::dismissToast() {
     setToastVisible(false);
+}
+
+ShellDBusAdaptor::ShellDBusAdaptor(ShellBridge* bridge)
+    : QDBusAbstractAdaptor(bridge), m_bridge(bridge) {}
+
+bool ShellDBusAdaptor::ShowScreenshotPreview(const QString& filePath,
+                                             int x,
+                                             int y,
+                                             int w,
+                                             int h,
+                                             bool isArea,
+                                             bool copied) {
+    return m_bridge && m_bridge->showScreenshotPreview(filePath, x, y, w, h, isArea, copied);
+}
+
+bool ShellBridge::showScreenshotPreview(const QString& filePath,
+                                        int x,
+                                        int y,
+                                        int w,
+                                        int h,
+                                        bool isArea,
+                                        bool copied) {
+    QString canonical;
+    if (!isValidScreenshotPngPath(filePath, &canonical)) {
+        tinexus::log::warn("[Shell] Rejected invalid screenshot preview path: '{}'", filePath.toStdString());
+        return false;
+    }
+
+    const int screenW = (m_shellWindow && m_shellWindow->width() > 0)
+        ? m_shellWindow->width()
+        : (QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->size().width() : 1920);
+    const int screenH = (m_shellWindow && m_shellWindow->height() > 0)
+        ? m_shellWindow->height()
+        : (QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->size().height() : 1080);
+
+    int capX = 0;
+    int capY = 0;
+    int capW = std::max(1, screenW);
+    int capH = std::max(1, screenH);
+    bool area = false;
+    if (isArea && w > 0 && h > 0) {
+        capX = std::clamp(x, 0, std::max(0, screenW - 1));
+        capY = std::clamp(y, 0, std::max(0, screenH - 1));
+        capW = std::clamp(w, 1, std::max(1, screenW - capX));
+        capH = std::clamp(h, 1, std::max(1, screenH - capY));
+        area = true;
+    }
+
+    ++m_screenshotPreviewSeq;
+    m_screenshotPreviewPath = canonical;
+    m_screenshotPreviewUrl = QUrl::fromLocalFile(canonical).toString() +
+                             QStringLiteral("?rev=%1").arg(m_screenshotPreviewSeq);
+    m_screenshotCaptureX = capX;
+    m_screenshotCaptureY = capY;
+    m_screenshotCaptureW = capW;
+    m_screenshotCaptureH = capH;
+    m_screenshotIsArea = area;
+    m_screenshotCopied = copied;
+    m_screenshotHovered = false;
+    m_screenshotPreviewVisible = true;
+    emit screenshotPreviewChanged();
+
+    // Hide any overlapping text toast so screenshot feedback stays clean.
+    if (m_toastVisible) {
+        dismissToast();
+    }
+
+    m_screenshotTimer.start(kScreenshotPreviewTimeoutMs);
+    tinexus::log::info("[Shell] Showing screenshot preview seq={} area={} rect=({},{} {}x{}) copied={}",
+                       m_screenshotPreviewSeq, area ? 1 : 0, capX, capY, capW, capH, copied ? 1 : 0);
+    return true;
+}
+
+void ShellBridge::dismissScreenshotPreview() {
+    m_screenshotTimer.stop();
+    m_screenshotHovered = false;
+    if (m_screenshotPreviewVisible) {
+        m_screenshotPreviewVisible = false;
+        emit screenshotPreviewChanged();
+    }
+}
+
+void ShellBridge::setScreenshotPreviewHovered(bool hovered) {
+    if (m_screenshotHovered == hovered) return;
+    m_screenshotHovered = hovered;
+    if (!m_screenshotPreviewVisible) return;
+    if (hovered) {
+        m_screenshotTimer.stop();
+    } else if (!m_screenshotDragActive) {
+        m_screenshotTimer.start(2500);
+    }
+}
+
+void ShellBridge::openScreenshot() {
+    QString canonical;
+    if (!isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        dismissScreenshotPreview();
+        return;
+    }
+    QProcess::startDetached(QStringLiteral("xdg-open"), {canonical});
+    dismissScreenshotPreview();
+}
+
+void ShellBridge::showScreenshotInFiles() {
+    QString canonical;
+    if (!isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        dismissScreenshotPreview();
+        return;
+    }
+    const QString parentDir = QFileInfo(canonical).absolutePath();
+    if (QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-files"))) {
+        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-files"), {parentDir});
+    } else {
+        QProcess::startDetached(QStringLiteral("xdg-open"), {parentDir});
+    }
+    dismissScreenshotPreview();
+}
+
+void ShellBridge::copyScreenshot() {
+    QString canonical;
+    if (!isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        dismissScreenshotPreview();
+        return;
+    }
+    const QString wlCopyBin = QFileInfo::exists(QStringLiteral("/usr/bin/wl-copy"))
+        ? QStringLiteral("/usr/bin/wl-copy")
+        : QStringLiteral("wl-copy");
+    auto* proc = new QProcess(this);
+    proc->setStandardInputFile(canonical);
+    proc->setStandardOutputFile(QProcess::nullDevice());
+    proc->setStandardErrorFile(QProcess::nullDevice());
+    QPointer<ShellBridge> self(this);
+    const int seq = m_screenshotPreviewSeq;
+    connect(proc, &QProcess::errorOccurred, this, [self, proc, seq](QProcess::ProcessError) {
+        if (!self || self->m_screenshotPreviewSeq != seq) {
+            proc->deleteLater();
+            return;
+        }
+        tinexus::log::warn("[Shell] wl-copy failed to launch for screenshot copy");
+        proc->deleteLater();
+    });
+    connect(proc, &QProcess::finished, this, [self, proc, seq](int exitCode, QProcess::ExitStatus status) {
+        proc->deleteLater();
+        if (!self || self->m_screenshotPreviewSeq != seq) return;
+        if (status == QProcess::NormalExit && exitCode == 0) {
+            if (!self->m_screenshotCopied) {
+                self->m_screenshotCopied = true;
+                emit self->screenshotPreviewChanged();
+            }
+            self->dismissScreenshotPreview();
+        }
+    });
+    proc->start(wlCopyBin, {QStringLiteral("--type"), QStringLiteral("image/png")});
+}
+
+void ShellBridge::startScreenshotDrag() {
+    if (m_screenshotDragActive || !m_screenshotPreviewVisible) return;
+    QString canonical;
+    if (!isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        dismissScreenshotPreview();
+        return;
+    }
+
+    m_screenshotDragActive = true;
+    m_screenshotTimer.stop();
+    const int seq = m_screenshotPreviewSeq;
+    QPointer<ShellBridge> self(this);
+
+    // Defer QDrag::exec() out of QML's MouseArea onPositionChanged handler so a
+    // nested event loop cannot destroy the emitting MouseArea while its signal
+    // handler is still on the stack.
+    QMetaObject::invokeMethod(this, [self, seq, canonical]() {
+        if (!self) return;
+        if (self->m_screenshotPreviewSeq != seq || !self->m_screenshotPreviewVisible) {
+            self->m_screenshotDragActive = false;
+            return;
+        }
+        if (!(QGuiApplication::mouseButtons() & Qt::LeftButton)) {
+            self->m_screenshotDragActive = false;
+            if (!self->m_screenshotHovered) {
+                self->m_screenshotTimer.start(2500);
+            }
+            return;
+        }
+
+        constexpr qint64 kMaxDragInlineBytes = 32LL * 1024LL * 1024LL;
+        auto mime = std::make_unique<QMimeData>();
+        mime->setUrls({QUrl::fromLocalFile(canonical)});
+
+        QImage img;
+        QFile f(canonical);
+        if (f.size() > 0 && f.size() <= kMaxDragInlineBytes && f.open(QIODevice::ReadOnly)) {
+            const QByteArray pngBytes = f.readAll();
+            f.close();
+            if (!pngBytes.isEmpty()) {
+                mime->setData(QStringLiteral("image/png"), pngBytes);
+                img.loadFromData(pngBytes, "PNG");
+                if (!img.isNull()) {
+                    mime->setImageData(img);
+                }
+            }
+        }
+
+        QPointer<QDrag> drag(new QDrag(self.data()));
+        drag->setMimeData(mime.release());
+        if (!img.isNull()) {
+            const QSize targetSize = img.size().scaled(220, 140, Qt::KeepAspectRatio);
+            QPixmap dragPm(targetSize);
+            dragPm.fill(Qt::transparent);
+            QPainter p(&dragPm);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            QPainterPath clipPath;
+            clipPath.addRoundedRect(QRectF(0, 0, targetSize.width(), targetSize.height()), 12, 12);
+            p.setClipPath(clipPath);
+            p.drawImage(QRectF(0, 0, targetSize.width(), targetSize.height()), img);
+            p.setClipping(false);
+            p.setPen(QPen(QColor(255, 255, 255, 90), 1.5));
+            p.drawRoundedRect(QRectF(0.75, 0.75, targetSize.width() - 1.5, targetSize.height() - 1.5), 11.5, 11.5);
+            p.end();
+            drag->setPixmap(dragPm);
+            drag->setHotSpot(dragPm.rect().center());
+        }
+
+        const Qt::DropAction action = drag->exec(Qt::CopyAction);
+        if (drag) drag->deleteLater();
+        if (!self) return;
+
+        self->m_screenshotDragActive = false;
+        if (self->m_screenshotPreviewSeq != seq) return;
+        if (action != Qt::IgnoreAction) {
+            self->dismissScreenshotPreview();
+        } else if (self->m_screenshotPreviewVisible && !self->m_screenshotHovered) {
+            self->m_screenshotTimer.start(2500);
+        }
+    }, Qt::QueuedConnection);
+}
+
+void ShellBridge::deleteScreenshot() {
+    QString canonical;
+    if (isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        if (!QFile::remove(canonical)) {
+            tinexus::log::warn("[Shell] Failed to delete screenshot '{}'", canonical.toStdString());
+        }
+    }
+    dismissScreenshotPreview();
 }
 
 void ShellBridge::onNotificationAdded(uint id, const QString& appName, const QString& appIcon,
@@ -4489,15 +4787,319 @@ void ShellBridge::focusWindow(const QString& windowIdStr) {
                  &pld, sizeof(pld));
 }
 
+namespace {
+QString sanitizeFolderTitle(const QString& raw) {
+    QString t = raw.trimmed();
+    if (t.isEmpty()) return {};
+    if (t.contains(QLatin1Char(':')) || t.contains(QLatin1Char('\n')) || t.contains(QLatin1Char('\r'))) {
+        return {};
+    }
+    for (const QChar ch : t) {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7F) return {};
+    }
+    if (t.size() > 40) t.truncate(40);
+    return t.trimmed();
+}
+
+void removeDesktopIdFromOrder(QStringList& rootOrder,
+                              QHash<QString, QStringList>& folderOrders,
+                              const QString& desktopId) {
+    rootOrder.removeAll(desktopId);
+    QStringList emptyOrSingle;
+    for (auto it = folderOrders.begin(); it != folderOrders.end(); ++it) {
+        it.value().removeAll(desktopId);
+        if (it.value().size() <= 1) {
+            emptyOrSingle.append(it.key());
+        }
+    }
+    for (const QString& title : emptyOrSingle) {
+        const QStringList rem = folderOrders.take(title);
+        const QString folderKey = QStringLiteral("folder:") + title;
+        const qsizetype idx = rootOrder.indexOf(folderKey);
+        if (idx >= 0) {
+            rootOrder.removeAt(idx);
+            for (qsizetype i = rem.size() - 1; i >= 0; --i) {
+                if (!rootOrder.contains(rem[i])) rootOrder.insert(idx, rem[i]);
+            }
+        } else {
+            for (const QString& id : rem) {
+                if (!rootOrder.contains(id)) rootOrder.append(id);
+            }
+        }
+    }
+}
+} // namespace
+
+void ShellBridge::persistAppGridOrderAndRebuild() {
+    const QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+    if (!cfgDir.isEmpty()) {
+        const std::filesystem::path orderPath =
+            std::filesystem::path(cfgDir.toStdString()) / "tinexus" / "app-grid-order.toml";
+        tinexus::common::appgrid::AppGridOrder outOrder;
+        outOrder.root_order.reserve(static_cast<size_t>(m_appGridRootOrder.size()));
+        for (const QString& key : std::as_const(m_appGridRootOrder)) {
+            outOrder.root_order.push_back(key.toStdString());
+        }
+        for (auto it = m_appGridFolderOrders.cbegin(); it != m_appGridFolderOrders.cend(); ++it) {
+            std::vector<std::string> ids;
+            ids.reserve(static_cast<size_t>(it.value().size()));
+            for (const QString& id : it.value()) {
+                ids.push_back(id.toStdString());
+            }
+            outOrder.folder_orders.emplace(it.key().toStdString(), std::move(ids));
+        }
+        std::string err;
+        if (!tinexus::common::appgrid::save_order_atomic(orderPath, outOrder, &err)) {
+            tinexus::log::warn("[Shell] Failed to persist app grid order: {}", err);
+        }
+    }
+
+    QHash<QString, QVariantMap> byId;
+    for (const QVariant& entryVar : std::as_const(m_applicationsList)) {
+        const QVariantMap entry = entryVar.toMap();
+        const QString did = entry.value(QStringLiteral("desktopId")).toString();
+        if (!did.isEmpty()) byId.insert(did, entry);
+    }
+
+    QVariantList gridList;
+    for (const QString& key : std::as_const(m_appGridRootOrder)) {
+        if (key.startsWith(QLatin1String("folder:"))) {
+            const QString title = key.mid(7);
+            const QStringList fOrder = m_appGridFolderOrders.value(title);
+            QVariantList bucketApps;
+            for (const QString& did : fOrder) {
+                if (byId.contains(did)) bucketApps.append(byId.value(did));
+            }
+            if (!bucketApps.isEmpty()) {
+                QVariantMap folder;
+                folder[QStringLiteral("type")] = QStringLiteral("folder");
+                folder[QStringLiteral("name")] = title;
+                folder[QStringLiteral("apps")] = bucketApps;
+                QStringList previewIcons;
+                for (qsizetype i = 0; i < std::min<qsizetype>(4, bucketApps.size()); ++i) {
+                    previewIcons.append(bucketApps[i].toMap().value(QStringLiteral("icon")).toString());
+                }
+                folder[QStringLiteral("previewIcons")] = previewIcons;
+                gridList.append(folder);
+            }
+        } else if (byId.contains(key)) {
+            gridList.append(byId.value(key));
+        }
+    }
+
+    m_appGridModel = std::move(gridList);
+    emit applicationsListChanged();
+}
+
+bool ShellBridge::createFolderFromApps(const QString& sourceDesktopId, const QString& targetDesktopId) {
+    if (sourceDesktopId.isEmpty() || targetDesktopId.isEmpty() || sourceDesktopId == targetDesktopId) {
+        return false;
+    }
+    auto hasAppId = [this](const QString& id) {
+        for (const QVariant& v : std::as_const(m_applicationsList)) {
+            if (v.toMap().value(QStringLiteral("desktopId")).toString() == id) return true;
+        }
+        return false;
+    };
+    if (!hasAppId(sourceDesktopId) || !hasAppId(targetDesktopId)) {
+        return false;
+    }
+
+    QString title = QStringLiteral("New Folder");
+    int suffix = 2;
+    while (m_appGridFolderOrders.contains(title)) {
+        title = QStringLiteral("New Folder %1").arg(suffix++);
+    }
+    const QString folderKey = QStringLiteral("folder:") + title;
+
+    removeDesktopIdFromOrder(m_appGridRootOrder, m_appGridFolderOrders, sourceDesktopId);
+    const qsizetype targetIdx = m_appGridRootOrder.indexOf(targetDesktopId);
+    if (targetIdx >= 0) {
+        m_appGridRootOrder[targetIdx] = folderKey;
+    } else {
+        removeDesktopIdFromOrder(m_appGridRootOrder, m_appGridFolderOrders, targetDesktopId);
+        m_appGridRootOrder.append(folderKey);
+    }
+    m_appGridFolderOrders.insert(title, {targetDesktopId, sourceDesktopId});
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Created app grid folder '{}' with '{}' + '{}'",
+                       title.toStdString(), targetDesktopId.toStdString(), sourceDesktopId.toStdString());
+    return true;
+}
+
+bool ShellBridge::moveAppIntoFolder(const QString& sourceDesktopId, const QString& targetFolderTitle) {
+    if (sourceDesktopId.isEmpty() || !m_appGridFolderOrders.contains(targetFolderTitle)) {
+        return false;
+    }
+    bool exists = false;
+    for (const QVariant& v : std::as_const(m_applicationsList)) {
+        if (v.toMap().value(QStringLiteral("desktopId")).toString() == sourceDesktopId) {
+            exists = true;
+            break;
+        }
+    }
+    if (!exists) return false;
+    if (m_appGridFolderOrders.value(targetFolderTitle).contains(sourceDesktopId)) {
+        return true;
+    }
+
+    removeDesktopIdFromOrder(m_appGridRootOrder, m_appGridFolderOrders, sourceDesktopId);
+    if (!m_appGridFolderOrders.contains(targetFolderTitle)) {
+        return false;
+    }
+    m_appGridFolderOrders[targetFolderTitle].append(sourceDesktopId);
+    const QString folderKey = QStringLiteral("folder:") + targetFolderTitle;
+    if (!m_appGridRootOrder.contains(folderKey)) {
+        m_appGridRootOrder.append(folderKey);
+    }
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Moved '{}' into app grid folder '{}'",
+                       sourceDesktopId.toStdString(), targetFolderTitle.toStdString());
+    return true;
+}
+
+bool ShellBridge::removeAppFromFolder(const QString& desktopId) {
+    if (desktopId.isEmpty()) return false;
+    QString foundFolder;
+    for (auto it = m_appGridFolderOrders.cbegin(); it != m_appGridFolderOrders.cend(); ++it) {
+        if (it.value().contains(desktopId)) {
+            foundFolder = it.key();
+            break;
+        }
+    }
+    if (foundFolder.isEmpty()) return false;
+
+    const QString folderKey = QStringLiteral("folder:") + foundFolder;
+    const qsizetype folderIdx = m_appGridRootOrder.indexOf(folderKey);
+    m_appGridFolderOrders[foundFolder].removeAll(desktopId);
+
+    const qsizetype insertAt = (folderIdx >= 0) ? (folderIdx + 1) : m_appGridRootOrder.size();
+    if (!m_appGridRootOrder.contains(desktopId)) {
+        m_appGridRootOrder.insert(std::min<qsizetype>(insertAt, m_appGridRootOrder.size()), desktopId);
+    }
+
+    if (m_appGridFolderOrders[foundFolder].size() <= 1) {
+        const QStringList rem = m_appGridFolderOrders.take(foundFolder);
+        const qsizetype curIdx = m_appGridRootOrder.indexOf(folderKey);
+        if (curIdx >= 0) {
+            m_appGridRootOrder.removeAt(curIdx);
+            for (qsizetype i = rem.size() - 1; i >= 0; --i) {
+                if (!m_appGridRootOrder.contains(rem[i])) m_appGridRootOrder.insert(curIdx, rem[i]);
+            }
+        } else {
+            for (const QString& id : rem) {
+                if (!m_appGridRootOrder.contains(id)) m_appGridRootOrder.append(id);
+            }
+        }
+    }
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Removed '{}' from app grid folder '{}'",
+                       desktopId.toStdString(), foundFolder.toStdString());
+    return true;
+}
+
+bool ShellBridge::renameAppGridFolder(const QString& oldTitle, const QString& newTitle) {
+    const QString clean = sanitizeFolderTitle(newTitle);
+    if (clean.isEmpty() || clean == oldTitle || !m_appGridFolderOrders.contains(oldTitle)) {
+        return false;
+    }
+    if (m_appGridFolderOrders.contains(clean)) {
+        return false;
+    }
+    const QStringList ids = m_appGridFolderOrders.take(oldTitle);
+    m_appGridFolderOrders.insert(clean, ids);
+    const QString oldKey = QStringLiteral("folder:") + oldTitle;
+    const QString newKey = QStringLiteral("folder:") + clean;
+    const qsizetype idx = m_appGridRootOrder.indexOf(oldKey);
+    if (idx >= 0) {
+        m_appGridRootOrder[idx] = newKey;
+    } else {
+        m_appGridRootOrder.append(newKey);
+    }
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Renamed app grid folder '{}' -> '{}'",
+                       oldTitle.toStdString(), clean.toStdString());
+    return true;
+}
+
+bool ShellBridge::reorderAppGridItem(const QString& sourceKey, const QString& targetKey, bool insertAfter) {
+    if (sourceKey.isEmpty() || targetKey.isEmpty() || sourceKey == targetKey) {
+        return false;
+    }
+    const qsizetype srcIdx = m_appGridRootOrder.indexOf(sourceKey);
+    if (srcIdx < 0 || !m_appGridRootOrder.contains(targetKey)) {
+        return false;
+    }
+    m_appGridRootOrder.removeAt(srcIdx);
+    const qsizetype tgtIdx = m_appGridRootOrder.indexOf(targetKey);
+    if (tgtIdx < 0) {
+        m_appGridRootOrder.insert(std::min<qsizetype>(srcIdx, m_appGridRootOrder.size()), sourceKey);
+        return false;
+    }
+    const qsizetype insertAt = std::min<qsizetype>(insertAfter ? (tgtIdx + 1) : tgtIdx, m_appGridRootOrder.size());
+    m_appGridRootOrder.insert(insertAt, sourceKey);
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Reordered app grid item '{}' {} '{}'",
+                       sourceKey.toStdString(), insertAfter ? "after" : "before", targetKey.toStdString());
+    return true;
+}
+
+bool ShellBridge::reorderFolderApp(const QString& folderTitle,
+                                   const QString& sourceDesktopId,
+                                   const QString& targetDesktopId,
+                                   bool insertAfter) {
+    if (folderTitle.isEmpty() || sourceDesktopId.isEmpty() || targetDesktopId.isEmpty() ||
+        sourceDesktopId == targetDesktopId || !m_appGridFolderOrders.contains(folderTitle)) {
+        return false;
+    }
+    QStringList& list = m_appGridFolderOrders[folderTitle];
+    const qsizetype srcIdx = list.indexOf(sourceDesktopId);
+    if (srcIdx < 0 || !list.contains(targetDesktopId)) {
+        return false;
+    }
+    list.removeAt(srcIdx);
+    const qsizetype tgtIdx = list.indexOf(targetDesktopId);
+    if (tgtIdx < 0) {
+        list.insert(std::min<qsizetype>(srcIdx, list.size()), sourceDesktopId);
+        return false;
+    }
+    const qsizetype insertAt = std::min<qsizetype>(insertAfter ? (tgtIdx + 1) : tgtIdx, list.size());
+    list.insert(insertAt, sourceDesktopId);
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Reordered '{}' {} '{}' inside folder '{}'",
+                       sourceDesktopId.toStdString(), insertAfter ? "after" : "before",
+                       targetDesktopId.toStdString(), folderTitle.toStdString());
+    return true;
+}
+
 void ShellBridge::launchAppInWorkspace(const QString& execCmd, int workspaceId) {
+    launchAppInWorkspaceWithId(execCmd, QString(), workspaceId);
+}
+
+void ShellBridge::launchAppInWorkspaceWithId(const QString& execCmd, const QString& appId, int workspaceId) {
     if (execCmd.trimmed().isEmpty()) return;
     if (workspaceId > 0) {
-        switchWorkspace(workspaceId);
+        QString launchId = appId.trimmed();
+        if (launchId.isEmpty()) {
+            const QStringList parts = QProcess::splitCommand(execCmd);
+            if (!parts.isEmpty()) {
+                launchId = QFileInfo(parts.first()).fileName();
+            }
+        }
+        if (!launchId.isEmpty()) {
+            tinexus::ipcd::protocol::AppLaunchOnWorkspacePayload pld{};
+            const QByteArray utf8 = launchId.toUtf8();
+            std::memcpy(pld.app_id, utf8.constData(),
+                        std::min<size_t>(static_cast<size_t>(utf8.size()), sizeof(pld.app_id) - 1));
+            pld.target_workspace_id = static_cast<uint32_t>(workspaceId);
+            sendIpcFrame(
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_ON_WORKSPACE),
+                &pld, sizeof(pld));
+            tinexus::log::info("[Shell] launchAppInWorkspace: app='{}' target_ws={}",
+                               launchId.toStdString(), workspaceId);
+        }
     }
-    const QString cmdCopy = execCmd;
-    QTimer::singleShot(45, this, [this, cmdCopy]() {
-        launchApp(cmdCopy);
-    });
+    launchApp(execCmd);
 }
 
 void ShellBridge::selectAltTabIndex(int index, bool commit) {
