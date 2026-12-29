@@ -464,7 +464,9 @@ Window {
                                 objectName: "passwordField"
                                 focus: true
                                 activeFocusOnTab: true
-                                KeyNavigation.tab: passwordField
+                                KeyNavigation.tab: eyeButton.visible ? eyeButton : (root.detailsOpen ? detailsHeaderItem : detailsToggleItem)
+                                KeyNavigation.backtab: root.canSubmit ? allowButton : cancelButton
+                                KeyNavigation.down: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
                                 Layout.fillWidth: true
                                 color: root.pal.textPrimary
                                 font.pixelSize: 13
@@ -474,6 +476,23 @@ Window {
                                 selectByMouse: true
                                 verticalAlignment: TextInput.AlignVCenter
                                 enabled: typeof bridge === "undefined" || !bridge.busy
+                                Keys.onLeftPressed: function(event) {
+                                    if (passwordField.text.length === 0) {
+                                        cancelButton.forceActiveFocus()
+                                        event.accepted = true
+                                    } else {
+                                        event.accepted = false
+                                    }
+                                }
+                                Keys.onRightPressed: function(event) {
+                                    if (passwordField.text.length === 0) {
+                                        if (root.canSubmit) allowButton.forceActiveFocus()
+                                        else cancelButton.forceActiveFocus()
+                                        event.accepted = true
+                                    } else {
+                                        event.accepted = false
+                                    }
+                                }
                                 Keys.onReturnPressed: {
                                     if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
                                 }
@@ -495,11 +514,24 @@ Window {
                             }
 
                             Rectangle {
+                                id: eyeButton
+                                objectName: "eyeButton"
                                 width: 30
                                 height: 28
                                 radius: 7
-                                color: eyeMouse.containsMouse ? root.pal.hoverFill : "transparent"
+                                activeFocusOnTab: visible
+                                KeyNavigation.tab: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
+                                KeyNavigation.backtab: passwordField
+                                KeyNavigation.left: passwordField
+                                KeyNavigation.down: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
+                                color: (eyeMouse.containsMouse || activeFocus) ? root.pal.hoverFill : "transparent"
+                                border.color: activeFocus ? root.acc.focus_ring : "transparent"
+                                border.width: activeFocus ? 1.5 : 0
                                 visible: typeof bridge === "undefined" || !bridge.echoInput
+
+                                Keys.onReturnPressed: root.showPassword = !root.showPassword
+                                Keys.onEnterPressed: root.showPassword = !root.showPassword
+                                Keys.onSpacePressed: root.showPassword = !root.showPassword
 
                                 Image {
                                     anchors.centerIn: parent
@@ -540,19 +572,41 @@ Window {
                 }
 
                 // ── Details Toggle (collapsed) ──
-                Text {
+                Rectangle {
+                    id: detailsToggleItem
                     objectName: "detailsToggle"
                     visible: !root.detailsOpen
                     Layout.alignment: Qt.AlignHCenter
-                    text: "Details \u25B8"
-                    color: detailsToggleMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
+                    implicitWidth: detailsToggleLabel.implicitWidth + 14
+                    implicitHeight: detailsToggleLabel.implicitHeight + 8
+                    radius: 6
+                    color: (detailsToggleMouse.containsMouse || activeFocus) ? root.pal.hoverFill : "transparent"
+                    border.color: activeFocus ? root.acc.focus_ring : "transparent"
+                    border.width: activeFocus ? 1.5 : 0
+                    activeFocusOnTab: visible
+                    KeyNavigation.tab: cancelButton
+                    KeyNavigation.backtab: eyeButton.visible ? eyeButton : passwordField
+                    KeyNavigation.up: passwordField
+                    KeyNavigation.down: cancelButton
+                    KeyNavigation.left: cancelButton
+                    KeyNavigation.right: root.canSubmit ? allowButton : cancelButton
+
+                    Keys.onReturnPressed: if (typeof bridge !== "undefined") bridge.toggleDetails()
+                    Keys.onEnterPressed: if (typeof bridge !== "undefined") bridge.toggleDetails()
+                    Keys.onSpacePressed: if (typeof bridge !== "undefined") bridge.toggleDetails()
+
+                    Text {
+                        id: detailsToggleLabel
+                        anchors.centerIn: parent
+                        text: "Details \u25B8"
+                        color: (detailsToggleMouse.containsMouse || detailsToggleItem.activeFocus) ? root.pal.textPrimary : root.pal.textSecondary
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
 
                     MouseArea {
                         id: detailsToggleMouse
                         anchors.fill: parent
-                        anchors.margins: -6
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: if (typeof bridge !== "undefined") bridge.toggleDetails()
@@ -584,16 +638,39 @@ Window {
                             width: parent.width
                             spacing: 4
 
-                            Text {
-                                text: "Details \u25BE"
-                                color: detailsHeaderMouse.containsMouse ? root.pal.textPrimary : root.pal.textPrimary
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
+                            Rectangle {
+                                id: detailsHeaderItem
+                                objectName: "detailsHeader"
+                                implicitWidth: detailsHeaderLabel.implicitWidth + 10
+                                implicitHeight: detailsHeaderLabel.implicitHeight + 6
+                                radius: 5
+                                color: (detailsHeaderMouse.containsMouse || activeFocus) ? root.pal.hoverFill : "transparent"
+                                border.color: activeFocus ? root.acc.focus_ring : "transparent"
+                                border.width: activeFocus ? 1.5 : 0
+                                activeFocusOnTab: root.detailsOpen
+                                KeyNavigation.tab: cancelButton
+                                KeyNavigation.backtab: eyeButton.visible ? eyeButton : passwordField
+                                KeyNavigation.up: passwordField
+                                KeyNavigation.down: cancelButton
+                                KeyNavigation.left: cancelButton
+                                KeyNavigation.right: root.canSubmit ? allowButton : cancelButton
+
+                                Keys.onReturnPressed: if (typeof bridge !== "undefined") bridge.toggleDetails()
+                                Keys.onEnterPressed: if (typeof bridge !== "undefined") bridge.toggleDetails()
+                                Keys.onSpacePressed: if (typeof bridge !== "undefined") bridge.toggleDetails()
+
+                                Text {
+                                    id: detailsHeaderLabel
+                                    anchors.centerIn: parent
+                                    text: "Details \u25BE"
+                                    color: root.pal.textPrimary
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
 
                                 MouseArea {
                                     id: detailsHeaderMouse
                                     anchors.fill: parent
-                                    anchors.margins: -4
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: if (typeof bridge !== "undefined") bridge.toggleDetails()
@@ -680,14 +757,24 @@ Window {
                     spacing: 12
 
                     Rectangle {
+                        id: cancelButton
                         objectName: "cancelButton"
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         height: 42
                         radius: 10
-                        color: cancelMouse.containsMouse ? root.secondaryBtnHover : root.secondaryBtnBg
-                        border.color: root.isDark ? "transparent" : root.pal.borderSubtle
-                        border.width: root.isDark ? 0 : 1
+                        activeFocusOnTab: true
+                        KeyNavigation.tab: root.canSubmit ? allowButton : passwordField
+                        KeyNavigation.backtab: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
+                        KeyNavigation.right: root.canSubmit ? allowButton : cancelButton
+                        KeyNavigation.up: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
+                        color: (cancelMouse.containsMouse || activeFocus) ? root.secondaryBtnHover : root.secondaryBtnBg
+                        border.color: activeFocus ? root.acc.focus_ring : (root.isDark ? "transparent" : root.pal.borderSubtle)
+                        border.width: activeFocus ? 2 : (root.isDark ? 0 : 1)
+
+                        Keys.onReturnPressed: if (typeof bridge !== "undefined") bridge.cancelPrompt()
+                        Keys.onEnterPressed: if (typeof bridge !== "undefined") bridge.cancelPrompt()
+                        Keys.onSpacePressed: if (typeof bridge !== "undefined") bridge.cancelPrompt()
 
                         Text {
                             anchors.centerIn: parent
@@ -707,13 +794,25 @@ Window {
                     }
 
                     Rectangle {
+                        id: allowButton
                         objectName: "allowButton"
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         height: 42
                         radius: 10
+                        activeFocusOnTab: root.canSubmit
+                        KeyNavigation.tab: passwordField
+                        KeyNavigation.backtab: cancelButton
+                        KeyNavigation.left: cancelButton
+                        KeyNavigation.up: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
                         opacity: root.canSubmit ? 1.0 : 0.45
-                        color: authMouse.containsMouse && root.canSubmit ? root.primaryBtnHover : root.primaryBtnColor
+                        color: (authMouse.containsMouse || activeFocus) && root.canSubmit ? root.primaryBtnHover : root.primaryBtnColor
+                        border.color: (activeFocus && root.canSubmit) ? root.pal.textPrimary : "transparent"
+                        border.width: (activeFocus && root.canSubmit) ? 2 : 0
+
+                        Keys.onReturnPressed: if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
+                        Keys.onEnterPressed: if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
+                        Keys.onSpacePressed: if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
 
                         Text {
                             anchors.centerIn: parent

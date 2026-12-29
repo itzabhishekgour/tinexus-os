@@ -6,6 +6,7 @@
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QImage>
+#include <QKeyEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -342,16 +343,74 @@ int main(int argc, char* argv[]) {
     assert(cmdText != nullptr);
     assert(cmdText->property("text").toString() == longCmd);
 
-    // Functional check: Password field starts focused on show, Escape cancels.
+    // Functional check: Password field starts focused, Tab/Shift+Tab/Left/Right navigate cleanly, and Enter cancels.
     setState(0, true);
     auto* pwField = win->findChild<QQuickItem*>(QStringLiteral("passwordField"));
-    assert(pwField != nullptr);
+    auto* eyeBtn = win->findChild<QQuickItem*>(QStringLiteral("eyeButton"));
+    auto* detailsBtn = win->findChild<QQuickItem*>(QStringLiteral("detailsToggle"));
+    auto* cancelBtn = win->findChild<QQuickItem*>(QStringLiteral("cancelButton"));
+    auto* allowBtn = win->findChild<QQuickItem*>(QStringLiteral("allowButton"));
+    assert(pwField && eyeBtn && detailsBtn && cancelBtn && allowBtn);
+
+    auto sendKey = [&](Qt::Key key) {
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+        QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(win, &press);
+        QCoreApplication::sendEvent(win, &release);
+        waitFrames(25);
+    };
+
+    pwField->setProperty("text", QString());
     QMetaObject::invokeMethod(win, "focusPasswordField");
-    waitFrames();
+    waitFrames(25);
     assert(pwField->hasActiveFocus());
 
-    bridge.cancelPrompt();
+    // Tab cycle: password -> eye -> details -> cancel -> allow -> password
+    sendKey(Qt::Key_Tab);
+    assert(eyeBtn->hasActiveFocus());
+    sendKey(Qt::Key_Tab);
+    assert(detailsBtn->hasActiveFocus());
+    sendKey(Qt::Key_Tab);
+    assert(cancelBtn->hasActiveFocus());
+    sendKey(Qt::Key_Tab);
+    assert(allowBtn->hasActiveFocus());
+    sendKey(Qt::Key_Tab);
+    assert(pwField->hasActiveFocus());
+
+    // On empty password field: Left jumps to Cancel, Right jumps to Allow, Left back to Cancel, Enter cancels.
+    sendKey(Qt::Key_Left);
+    assert(cancelBtn->hasActiveFocus());
+    sendKey(Qt::Key_Right);
+    assert(allowBtn->hasActiveFocus());
+    sendKey(Qt::Key_Left);
+    assert(cancelBtn->hasActiveFocus());
+    sendKey(Qt::Key_Return);
     assert(bridge.m_cancelCount == 1);
+
+    // Non-empty password field: Left/Right stay inside passwordField (cursor navigation).
+    pwField->setProperty("text", QStringLiteral("abc"));
+    QMetaObject::invokeMethod(win, "focusPasswordField");
+    waitFrames(25);
+    sendKey(Qt::Key_Left);
+    assert(pwField->hasActiveFocus());
+    sendKey(Qt::Key_Right);
+    assert(pwField->hasActiveFocus());
+
+    // Unreadable pkexec command: Tab/Right skip disabled Run button!
+    setState(2, true);
+    bridge.m_commandText.clear();
+    bridge.m_commandArgs.clear();
+    bridge.m_commandMissing = true;
+    bridge.m_detailsExpanded = false;
+    bridge.notify();
+    waitFrames(25);
+    pwField->setProperty("text", QString());
+    cancelBtn->forceActiveFocus();
+    waitFrames(25);
+    sendKey(Qt::Key_Right);
+    assert(cancelBtn->hasActiveFocus());
+    sendKey(Qt::Key_Tab);
+    assert(pwField->hasActiveFocus());
 
     std::cout << "[PASS] PolkitAuthDialog rendered all 8 screenshots and passed interaction checks.\n";
     return 0;
