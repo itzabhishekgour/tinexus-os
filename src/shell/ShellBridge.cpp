@@ -4787,15 +4787,266 @@ void ShellBridge::focusWindow(const QString& windowIdStr) {
                  &pld, sizeof(pld));
 }
 
+namespace {
+QString sanitizeFolderTitle(const QString& raw) {
+    QString t = raw.trimmed();
+    if (t.isEmpty()) return {};
+    if (t.contains(QLatin1Char(':')) || t.contains(QLatin1Char('\n')) || t.contains(QLatin1Char('\r'))) {
+        return {};
+    }
+    for (const QChar ch : t) {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7F) return {};
+    }
+    if (t.size() > 40) t.truncate(40);
+    return t.trimmed();
+}
+
+void removeDesktopIdFromOrder(QStringList& rootOrder,
+                              QHash<QString, QStringList>& folderOrders,
+                              const QString& desktopId) {
+    rootOrder.removeAll(desktopId);
+    QStringList emptyOrSingle;
+    for (auto it = folderOrders.begin(); it != folderOrders.end(); ++it) {
+        it.value().removeAll(desktopId);
+        if (it.value().size() <= 1) {
+            emptyOrSingle.append(it.key());
+        }
+    }
+    for (const QString& title : emptyOrSingle) {
+        const QStringList rem = folderOrders.take(title);
+        const QString folderKey = QStringLiteral("folder:") + title;
+        const qsizetype idx = rootOrder.indexOf(folderKey);
+        if (idx >= 0) {
+            rootOrder.removeAt(idx);
+            for (qsizetype i = rem.size() - 1; i >= 0; --i) {
+                if (!rootOrder.contains(rem[i])) rootOrder.insert(idx, rem[i]);
+            }
+        } else {
+            for (const QString& id : rem) {
+                if (!rootOrder.contains(id)) rootOrder.append(id);
+            }
+        }
+    }
+}
+} // namespace
+
+void ShellBridge::persistAppGridOrderAndRebuild() {
+    const QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+    if (!cfgDir.isEmpty()) {
+        const std::filesystem::path orderPath =
+            std::filesystem::path(cfgDir.toStdString()) / "tinexus" / "app-grid-order.toml";
+        tinexus::common::appgrid::AppGridOrder outOrder;
+        outOrder.root_order.reserve(static_cast<size_t>(m_appGridRootOrder.size()));
+        for (const QString& key : std::as_const(m_appGridRootOrder)) {
+            outOrder.root_order.push_back(key.toStdString());
+        }
+        for (auto it = m_appGridFolderOrders.cbegin(); it != m_appGridFolderOrders.cend(); ++it) {
+            std::vector<std::string> ids;
+            ids.reserve(static_cast<size_t>(it.value().size()));
+            for (const QString& id : it.value()) {
+                ids.push_back(id.toStdString());
+            }
+            outOrder.folder_orders.emplace(it.key().toStdString(), std::move(ids));
+        }
+        std::string err;
+        if (!tinexus::common::appgrid::save_order_atomic(orderPath, outOrder, &err)) {
+            tinexus::log::warn("[Shell] Failed to persist app grid order: {}", err);
+        }
+    }
+
+    QHash<QString, QVariantMap> byId;
+    for (const QVariant& entryVar : std::as_const(m_applicationsList)) {
+        const QVariantMap entry = entryVar.toMap();
+        const QString did = entry.value(QStringLiteral("desktopId")).toString();
+        if (!did.isEmpty()) byId.insert(did, entry);
+    }
+
+    QVariantList gridList;
+    for (const QString& key : std::as_const(m_appGridRootOrder)) {
+        if (key.startsWith(QLatin1String("folder:"))) {
+            const QString title = key.mid(7);
+            const QStringList fOrder = m_appGridFolderOrders.value(title);
+            QVariantList bucketApps;
+            for (const QString& did : fOrder) {
+                if (byId.contains(did)) bucketApps.append(byId.value(did));
+            }
+            if (!bucketApps.isEmpty()) {
+                QVariantMap folder;
+                folder[QStringLiteral("type")] = QStringLiteral("folder");
+                folder[QStringLiteral("name")] = title;
+                folder[QStringLiteral("apps")] = bucketApps;
+                QStringList previewIcons;
+                for (qsizetype i = 0; i < std::min<qsizetype>(4, bucketApps.size()); ++i) {
+                    previewIcons.append(bucketApps[i].toMap().value(QStringLiteral("icon")).toString());
+                }
+                folder[QStringLiteral("previewIcons")] = previewIcons;
+                gridList.append(folder);
+            }
+        } else if (byId.contains(key)) {
+            gridList.append(byId.value(key));
+        }
+    }
+
+    m_appGridModel = std::move(gridList);
+    emit applicationsListChanged();
+}
+
+bool ShellBridge::createFolderFromApps(const QString& sourceDesktopId, const QString& targetDesktopId) {
+    if (sourceDesktopId.isEmpty() || targetDesktopId.isEmpty() || sourceDesktopId == targetDesktopId) {
+        return false;
+    }
+    auto hasAppId = [this](const QString& id) {
+        for (const QVariant& v : std::as_const(m_applicationsList)) {
+            if (v.toMap().value(QStringLiteral("desktopId")).toString() == id) return true;
+        }
+        return false;
+    };
+    if (!hasAppId(sourceDesktopId) || !hasAppId(targetDesktopId)) {
+        return false;
+    }
+
+    QString title = QStringLiteral("New Folder");
+    int suffix = 2;
+    while (m_appGridFolderOrders.contains(title)) {
+        title = QStringLiteral("New Folder %1").arg(suffix++);
+    }
+    const QString folderKey = QStringLiteral("folder:") + title;
+
+    removeDesktopIdFromOrder(m_appGridRootOrder, m_appGridFolderOrders, sourceDesktopId);
+    const qsizetype targetIdx = m_appGridRootOrder.indexOf(targetDesktopId);
+    if (targetIdx >= 0) {
+        m_appGridRootOrder[targetIdx] = folderKey;
+    } else {
+        removeDesktopIdFromOrder(m_appGridRootOrder, m_appGridFolderOrders, targetDesktopId);
+        m_appGridRootOrder.append(folderKey);
+    }
+    m_appGridFolderOrders.insert(title, {targetDesktopId, sourceDesktopId});
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Created app grid folder '{}' with '{}' + '{}'",
+                       title.toStdString(), targetDesktopId.toStdString(), sourceDesktopId.toStdString());
+    return true;
+}
+
+bool ShellBridge::moveAppIntoFolder(const QString& sourceDesktopId, const QString& targetFolderTitle) {
+    if (sourceDesktopId.isEmpty() || !m_appGridFolderOrders.contains(targetFolderTitle)) {
+        return false;
+    }
+    bool exists = false;
+    for (const QVariant& v : std::as_const(m_applicationsList)) {
+        if (v.toMap().value(QStringLiteral("desktopId")).toString() == sourceDesktopId) {
+            exists = true;
+            break;
+        }
+    }
+    if (!exists) return false;
+    if (m_appGridFolderOrders.value(targetFolderTitle).contains(sourceDesktopId)) {
+        return true;
+    }
+
+    removeDesktopIdFromOrder(m_appGridRootOrder, m_appGridFolderOrders, sourceDesktopId);
+    if (!m_appGridFolderOrders.contains(targetFolderTitle)) {
+        return false;
+    }
+    m_appGridFolderOrders[targetFolderTitle].append(sourceDesktopId);
+    const QString folderKey = QStringLiteral("folder:") + targetFolderTitle;
+    if (!m_appGridRootOrder.contains(folderKey)) {
+        m_appGridRootOrder.append(folderKey);
+    }
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Moved '{}' into app grid folder '{}'",
+                       sourceDesktopId.toStdString(), targetFolderTitle.toStdString());
+    return true;
+}
+
+bool ShellBridge::removeAppFromFolder(const QString& desktopId) {
+    if (desktopId.isEmpty()) return false;
+    QString foundFolder;
+    for (auto it = m_appGridFolderOrders.cbegin(); it != m_appGridFolderOrders.cend(); ++it) {
+        if (it.value().contains(desktopId)) {
+            foundFolder = it.key();
+            break;
+        }
+    }
+    if (foundFolder.isEmpty()) return false;
+
+    const QString folderKey = QStringLiteral("folder:") + foundFolder;
+    const qsizetype folderIdx = m_appGridRootOrder.indexOf(folderKey);
+    m_appGridFolderOrders[foundFolder].removeAll(desktopId);
+
+    const qsizetype insertAt = (folderIdx >= 0) ? (folderIdx + 1) : m_appGridRootOrder.size();
+    if (!m_appGridRootOrder.contains(desktopId)) {
+        m_appGridRootOrder.insert(std::min<qsizetype>(insertAt, m_appGridRootOrder.size()), desktopId);
+    }
+
+    if (m_appGridFolderOrders[foundFolder].size() <= 1) {
+        const QStringList rem = m_appGridFolderOrders.take(foundFolder);
+        const qsizetype curIdx = m_appGridRootOrder.indexOf(folderKey);
+        if (curIdx >= 0) {
+            m_appGridRootOrder.removeAt(curIdx);
+            for (qsizetype i = rem.size() - 1; i >= 0; --i) {
+                if (!m_appGridRootOrder.contains(rem[i])) m_appGridRootOrder.insert(curIdx, rem[i]);
+            }
+        } else {
+            for (const QString& id : rem) {
+                if (!m_appGridRootOrder.contains(id)) m_appGridRootOrder.append(id);
+            }
+        }
+    }
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Removed '{}' from app grid folder '{}'",
+                       desktopId.toStdString(), foundFolder.toStdString());
+    return true;
+}
+
+bool ShellBridge::renameAppGridFolder(const QString& oldTitle, const QString& newTitle) {
+    const QString clean = sanitizeFolderTitle(newTitle);
+    if (clean.isEmpty() || clean == oldTitle || !m_appGridFolderOrders.contains(oldTitle)) {
+        return false;
+    }
+    if (m_appGridFolderOrders.contains(clean)) {
+        return false;
+    }
+    const QStringList ids = m_appGridFolderOrders.take(oldTitle);
+    m_appGridFolderOrders.insert(clean, ids);
+    const QString oldKey = QStringLiteral("folder:") + oldTitle;
+    const QString newKey = QStringLiteral("folder:") + clean;
+    const qsizetype idx = m_appGridRootOrder.indexOf(oldKey);
+    if (idx >= 0) {
+        m_appGridRootOrder[idx] = newKey;
+    } else {
+        m_appGridRootOrder.append(newKey);
+    }
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Renamed app grid folder '{}' -> '{}'",
+                       oldTitle.toStdString(), clean.toStdString());
+    return true;
+}
+
 void ShellBridge::launchAppInWorkspace(const QString& execCmd, int workspaceId) {
+    launchAppInWorkspaceWithId(execCmd, QString(), workspaceId);
+}
+
+void ShellBridge::launchAppInWorkspaceWithId(const QString& execCmd, const QString& appId, int workspaceId) {
     if (execCmd.trimmed().isEmpty()) return;
     if (workspaceId > 0) {
-        switchWorkspace(workspaceId);
+        QString launchId = appId.trimmed();
+        if (launchId.isEmpty()) {
+            const QStringList parts = QProcess::splitCommand(execCmd);
+            if (!parts.isEmpty()) {
+                launchId = QFileInfo(parts.first()).fileName();
+            }
+        }
+        if (!launchId.isEmpty()) {
+            tinexus::ipcd::protocol::AppLaunchOnWorkspacePayload pld{};
+            const QByteArray utf8 = launchId.toUtf8();
+            std::memcpy(pld.app_id, utf8.constData(),
+                        std::min<size_t>(static_cast<size_t>(utf8.size()), sizeof(pld.app_id) - 1));
+            pld.target_workspace_id = static_cast<uint32_t>(workspaceId);
+            sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_ON_WORKSPACE),
+                         &pld, sizeof(pld));
+        }
     }
-    const QString cmdCopy = execCmd;
-    QTimer::singleShot(45, this, [this, cmdCopy]() {
-        launchApp(cmdCopy);
-    });
+    launchApp(execCmd);
 }
 
 void ShellBridge::selectAltTabIndex(int index, bool commit) {

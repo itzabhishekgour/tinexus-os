@@ -3797,6 +3797,7 @@ private:
         std::string canonical_app_id;
         std::vector<std::string> aliases;
         int64_t deadline_ms{0};
+        uint32_t target_workspace_id{0};
     };
     std::vector<PendingLaunch> m_pending_launches;
 
@@ -12449,8 +12450,30 @@ private:
                                     !wrapper->is_fullscreen &&
                                     !wrapper->backend->m_is_locked &&
                                     wrapper->backend->matches_pending_launch(app_id_str);
+        const uint32_t launch_target_ws = (!is_launcher && !is_transient && !wrapper->is_fullscreen && wrapper->backend)
+            ? wrapper->backend->take_pending_launch_workspace(app_id_str)
+            : 0;
         if (!is_launcher && wrapper->backend) {
             wrapper->backend->clear_pending_launch_for_app(app_id_str);
+        }
+        bool launched_in_bg_ws = false;
+        if (launch_target_ws > 0 && wrapper->backend && wrapper->scene_tree) {
+            auto& ws_mgr = WorkspaceManager::instance();
+            const Workspace* target_ws = ws_mgr.get_workspace(launch_target_ws);
+            struct wlr_scene_tree* target_tree = ws_mgr.get_workspace_scene_tree(launch_target_ws);
+            if (target_ws && target_ws->kind == WorkspaceKind::Desktop && target_tree) {
+                if (wrapper->workspace_id != launch_target_ws) {
+                    wrapper->workspace_id = launch_target_ws;
+                    wrapper->restore_workspace_id = launch_target_ws;
+                    ws_mgr.add_window_to_workspace(launch_target_ws, reinterpret_cast<uint64_t>(wrapper));
+                    wrapper->backend->restore_window_node(wrapper->scene_tree, launch_target_ws);
+                    wlr_scene_node_set_enabled(&target_tree->node,
+                                               target_ws->is_active || ws_mgr.has_active_animation());
+                    log::info("[Workspace] Routed newly mapped native toplevel '{}' directly to workspace {}",
+                              app_id_str, launch_target_ws);
+                }
+                launched_in_bg_ws = (launch_target_ws != ws_mgr.active_workspace_id());
+            }
         }
         if (!app_id_str.empty() && TinexusServer::instance()) {
             TinexusServer::instance()->notify_app_started(app_id_str);
@@ -12472,6 +12495,13 @@ private:
                 ? wrapper->toplevel->base->current.geometry.x : 0;
             const int32_t geom_y = (!wrapper->frame && wrapper->toplevel->base->current.geometry.width > 0)
                 ? wrapper->toplevel->base->current.geometry.y : 0;
+            if (launched_in_bg_ws) {
+                if (wrapper->frame) {
+                    wrapper->frame->update_geometry(init_w, init_h);
+                }
+                apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
+                wrapper->opacity = 1.0;
+            } else {
             bool started_diffusion = false;
             bool deferred_max_diffusion = false;
             if (diffusion_eligible && out && wrapper->backend) {
@@ -12575,6 +12605,7 @@ private:
                     }
                 });
             }
+            }
         }
 
         if (!is_launcher && wrapper->backend && wrapper->backend->m_foreign_toplevel_mgr && !wrapper->foreign_handle) {
@@ -12587,13 +12618,24 @@ private:
                       wrapper->toplevel->parent->app_id ? wrapper->toplevel->parent->app_id : "unknown",
                       is_toplevel_modal(wrapper));
             wrapper->backend->maybe_focus_pending_close_dialog(wrapper, wrapper->toplevel->parent, nullptr);
-            if (is_toplevel_mapped_live(wrapper)) {
+            if (!launched_in_bg_ws && is_toplevel_mapped_live(wrapper)) {
                 wrapper->backend->raise_family_above(wrapper);
             }
         }
-        wrapper->backend->focus_toplevel(wrapper);
-        if (TinexusServer::instance()) {
-            TinexusServer::instance()->notify_workspace_windows_state();
+        if (launched_in_bg_ws) {
+            wrapper->backend->capture_window_thumbnail(wrapper, true);
+            wrapper->backend->schedule_workspace_windows_notify();
+            wrapper->backend->mark_all_outputs_overlay_dirty(true);
+            wrapper->backend->schedule_all_outputs_frame();
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_workspace_state();
+                TinexusServer::instance()->notify_workspace_windows_state();
+            }
+        } else {
+            wrapper->backend->focus_toplevel(wrapper);
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_workspace_windows_state();
+            }
         }
     }
 
@@ -13085,8 +13127,30 @@ private:
         const bool diffusion_eligible = !is_transient && !wrapper->is_fullscreen &&
                                     !wrapper->backend->m_is_locked &&
                                     wrapper->backend->matches_pending_launch(app_id_str);
+        const uint32_t launch_target_ws = (!is_transient && !wrapper->is_fullscreen && wrapper->backend)
+            ? wrapper->backend->take_pending_launch_workspace(app_id_str)
+            : 0;
         if (wrapper->backend) {
             wrapper->backend->clear_pending_launch_for_app(app_id_str);
+        }
+        bool launched_in_bg_ws = false;
+        if (launch_target_ws > 0 && wrapper->backend && wrapper->scene_tree) {
+            auto& ws_mgr = WorkspaceManager::instance();
+            const Workspace* target_ws = ws_mgr.get_workspace(launch_target_ws);
+            struct wlr_scene_tree* target_tree = ws_mgr.get_workspace_scene_tree(launch_target_ws);
+            if (target_ws && target_ws->kind == WorkspaceKind::Desktop && target_tree) {
+                if (wrapper->workspace_id != launch_target_ws) {
+                    wrapper->workspace_id = launch_target_ws;
+                    wrapper->restore_workspace_id = launch_target_ws;
+                    ws_mgr.add_window_to_workspace(launch_target_ws, reinterpret_cast<uint64_t>(wrapper));
+                    wrapper->backend->restore_window_node(wrapper->scene_tree, launch_target_ws);
+                    wlr_scene_node_set_enabled(&target_tree->node,
+                                               target_ws->is_active || ws_mgr.has_active_animation());
+                    log::info("[Workspace] Routed newly mapped XWayland window '{}' directly to workspace {}",
+                              app_id_str, launch_target_ws);
+                }
+                launched_in_bg_ws = (launch_target_ws != ws_mgr.active_workspace_id());
+            }
         }
         if (!app_id_str.empty() && TinexusServer::instance()) {
             TinexusServer::instance()->notify_app_started(app_id_str);
@@ -13096,6 +13160,13 @@ private:
             const uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
             const int32_t total_w = init_w + (wrapper->frame ? 2 : 0);
             const int32_t total_h = init_h + (wrapper->frame ? 30 : 0);
+            if (launched_in_bg_ws) {
+                if (wrapper->frame) {
+                    wrapper->frame->update_geometry(init_w, init_h);
+                }
+                apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
+                wrapper->opacity = 1.0;
+            } else {
             bool started_diffusion = false;
             if (diffusion_eligible && out && wrapper->backend) {
                 if (wrapper->is_maximized) {
@@ -13190,11 +13261,12 @@ private:
                     .on_complete = [wrapper, target_x, target_y](const WindowAnimation&) {
                         if (wrapper && wrapper->scene_tree) {
                             wlr_scene_node_set_position(&wrapper->scene_tree->node, target_x, target_y);
-                            apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, 1.0, 1.0);
+                            apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
                             wrapper->opacity = 1.0;
                         }
                     }
                 });
+            }
             }
         }
 
@@ -13205,9 +13277,20 @@ private:
         if (wrapper->backend && wrapper->xsurface && wrapper->xsurface->parent) {
             wrapper->backend->maybe_focus_pending_close_dialog(wrapper, nullptr, wrapper->xsurface->parent);
         }
-        wrapper->backend->focus_xwayland(wrapper);
-        if (TinexusServer::instance()) {
-            TinexusServer::instance()->notify_workspace_windows_state();
+        if (launched_in_bg_ws) {
+            wrapper->backend->capture_window_thumbnail(wrapper, true);
+            wrapper->backend->schedule_workspace_windows_notify();
+            wrapper->backend->mark_all_outputs_overlay_dirty(true);
+            wrapper->backend->schedule_all_outputs_frame();
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_workspace_state();
+                TinexusServer::instance()->notify_workspace_windows_state();
+            }
+        } else {
+            wrapper->backend->focus_xwayland(wrapper);
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_workspace_windows_state();
+            }
         }
     }
 
@@ -14394,30 +14477,52 @@ private:
         return 0;
     }
 
-    void notify_app_launching(const std::string& app_id) noexcept override {
+    void notify_app_launching_impl(const std::string& app_id, uint32_t target_workspace_id) noexcept {
         if (m_shutting_down) return;
         const int64_t now_ms = monotonic_ms();
         prune_expired_launches_locked(now_ms);
         const std::string canon = extract_canonical_launch_id_impl(app_id);
         if (canon.empty()) return;
+        uint32_t valid_ws = 0;
+        if (target_workspace_id > 0) {
+            const Workspace* ws = WorkspaceManager::instance().get_workspace(target_workspace_id);
+            if (ws && ws->kind == WorkspaceKind::Desktop) {
+                valid_ws = target_workspace_id;
+            } else {
+                log::warn("[Workspace] Ignoring invalid target_workspace_id={} for launching app '{}'",
+                          target_workspace_id, canon);
+            }
+        }
+        const int64_t ttl_ms = (valid_ws > 0) ? 12000 : 8000;
         const std::vector<std::string> aliases = resolve_desktop_startup_wm_classes(
             canon, default_desktop_application_dirs());
         bool found = false;
         for (auto& p : m_pending_launches) {
             if (p.canonical_app_id == canon) {
                 p.aliases = aliases;
-                p.deadline_ms = now_ms + 8000;
+                p.deadline_ms = now_ms + ttl_ms;
+                p.target_workspace_id = valid_ws;
                 found = true;
                 break;
             }
         }
         if (!found) {
-            m_pending_launches.push_back({canon, aliases, now_ms + 8000});
+            m_pending_launches.push_back({canon, aliases, now_ms + ttl_ms, valid_ws});
         }
         if (m_launch_cursor_timer) {
-            wl_event_source_timer_update(m_launch_cursor_timer, 8000);
+            wl_event_source_timer_update(m_launch_cursor_timer, static_cast<int>(ttl_ms));
         }
         apply_active_cursor_visual();
+    }
+
+    void notify_app_launching(const std::string& app_id) noexcept override {
+        notify_app_launching_impl(app_id, 0);
+    }
+
+    void notify_app_launching_on_workspace(const std::string& app_id, uint32_t target_workspace_id) noexcept override {
+        log::info("[Workspace] Registering pending launch for app='{}' -> target_workspace={}",
+                  app_id, target_workspace_id);
+        notify_app_launching_impl(app_id, target_workspace_id);
     }
 
     [[nodiscard]] bool has_active_diffusion(uint64_t window_id) const noexcept {
@@ -14562,6 +14667,28 @@ private:
                 window_id, pm.real_scene_tree, pm.out, max_rect, DiffusionPadding{}, geom_x, geom_y, pm.is_xwayland, true)) {
             wlr_scene_node_set_enabled(&pm.real_scene_tree->node, true);
         }
+    }
+
+    [[nodiscard]] uint32_t take_pending_launch_workspace(const std::string& mapped_app_id) noexcept {
+        if (m_pending_launches.empty()) return 0;
+        const int64_t now_ms = monotonic_ms();
+        prune_expired_launches_locked(now_ms);
+        if (m_pending_launches.empty()) return 0;
+        const std::string canon = get_canonical_app_id(mapped_app_id);
+        if (!canon.empty()) {
+            for (const auto& p : m_pending_launches) {
+                if (now_ms >= p.deadline_ms || p.target_workspace_id == 0) continue;
+                if (pending_launch_matches_exact(p.canonical_app_id, p.aliases, canon)) {
+                    return p.target_workspace_id;
+                }
+            }
+        }
+        // Fallback when only one workspace-targeted launch is pending (same rule as clear_pending_launch_for_app).
+        if (m_pending_launches.size() == 1 && m_pending_launches[0].target_workspace_id > 0 &&
+            now_ms < m_pending_launches[0].deadline_ms) {
+            return m_pending_launches[0].target_workspace_id;
+        }
+        return 0;
     }
 
     [[nodiscard]] bool matches_pending_launch(const std::string& mapped_app_id) noexcept {

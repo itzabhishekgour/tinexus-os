@@ -363,6 +363,11 @@ public:
     Q_INVOKABLE void closeWindow(const QString& windowIdStr);
     Q_INVOKABLE void focusWindow(const QString& windowIdStr);
     Q_INVOKABLE void launchAppInWorkspace(const QString& execCmd, int workspaceId);
+    Q_INVOKABLE void launchAppInWorkspaceWithId(const QString& execCmd, const QString& appId, int workspaceId);
+    Q_INVOKABLE bool createFolderFromApps(const QString& sourceDesktopId, const QString& targetDesktopId);
+    Q_INVOKABLE bool moveAppIntoFolder(const QString& sourceDesktopId, const QString& targetFolderTitle);
+    Q_INVOKABLE bool removeAppFromFolder(const QString& desktopId);
+    Q_INVOKABLE bool renameAppGridFolder(const QString& oldTitle, const QString& newTitle);
     Q_INVOKABLE void requestWorkspaceSnapshot();
     Q_INVOKABLE void setOverviewCardMetrics(double cardWidth, double cardHeight);
     Q_INVOKABLE void syncAppGridBlurOpacity(double opacity, bool active);
@@ -699,6 +704,7 @@ private:
     double m_ovCardW{1040.0};
     double m_ovCardH{650.0};
     bool   m_appGridOrderSeeded{false};
+    void persistAppGridOrderAndRebuild();
     QStringList m_appGridRootOrder;
     QHash<QString, QStringList> m_appGridFolderOrders;
     bool m_livePreviewGpuActive{false};

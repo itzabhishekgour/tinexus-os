@@ -251,6 +251,37 @@ if(Qt6Test_FOUND)
     set_target_properties(test-screenshot-preview PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME shell-screenshot-preview COMMAND test-screenshot-preview "${CMAKE_SOURCE_DIR}")
+
+    add_executable(test-appgrid-overview
+        test_appgrid_overview.cpp
+        ShellBridge.cpp
+        ShellBridge.hpp
+        WindowThumbnailProvider.hpp
+    )
+    target_include_directories(test-appgrid-overview PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/src/common/include
+        ${CMAKE_SOURCE_DIR}/src/ipcd/include
+    )
+    target_link_libraries(test-appgrid-overview PRIVATE
+        tinexus_common
+        tinexus_protocols_client
+        Qt6::Core
+        Qt6::Gui
+        Qt6::GuiPrivate
+        Qt6::Quick
+        Qt6::Qml
+        Qt6::DBus
+        Qt6::Svg
+        Qt6::Test
+        wayland-client
+        tinexus_warnings
+    )
+    set_target_properties(test-appgrid-overview PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME shell-appgrid-overview COMMAND test-appgrid-overview "${CMAKE_SOURCE_DIR}")
 endif()
 
 # ── Live Functional Verification Test ─────────────────────────────────────────

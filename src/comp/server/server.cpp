@@ -835,6 +835,7 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_INHIBIT),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SETTINGS_RELOAD),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_STARTED),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_ON_WORKSPACE),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_SELECT_INDEX),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::MOVE_WINDOW_TO_WORKSPACE),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SNAPSHOT_REQUEST),
@@ -1094,6 +1095,16 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         std::memcpy(safe_app, p->app_id, sizeof(p->app_id));
         if (m_backend && safe_app[0] != '\0') {
             m_backend->notify_app_launching(safe_app);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::APP_LAUNCH_ON_WORKSPACE) &&
+        payload_len >= sizeof(AppLaunchOnWorkspacePayload)) {
+        const auto* p = static_cast<const AppLaunchOnWorkspacePayload*>(payload);
+        char safe_app[129]{};
+        std::memcpy(safe_app, p->app_id, sizeof(p->app_id));
+        if (m_backend && safe_app[0] != '\0') {
+            m_backend->notify_app_launching_on_workspace(safe_app, p->target_workspace_id);
         }
         return;
     }

@@ -45,9 +45,10 @@ enum class DisplayMessageType : uint16_t {
     SHELL_CLIENT_DISCONNECTED  = 0x0094, // ipcd -> comp: shell/inhibitor client disconnected; reset owned state
     FOCUS_WINDOW_REQUEST       = 0x0095, // shell -> comp: switch workspace, unminimize, and focus window_id
     POWER_ACTION_REQUEST       = 0x0096, // launcher/session -> shell: shared graceful power action entry point
+    APP_LAUNCH_ON_WORKSPACE    = 0x0097, // shell -> comp: route matching newly mapped window to target workspace
 
     DISPLAY_MSG_FIRST          = DISPLAY_SET_CONFIG,
-    DISPLAY_MSG_LAST           = POWER_ACTION_REQUEST,
+    DISPLAY_MSG_LAST           = APP_LAUNCH_ON_WORKSPACE,
 };
 
 [[nodiscard]] constexpr bool is_routed_display_message(uint16_t msg_type) noexcept {
@@ -90,6 +91,8 @@ static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType
               "FOCUS_WINDOW_REQUEST must be inside ipcd routed display range");
 static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::POWER_ACTION_REQUEST)),
               "POWER_ACTION_REQUEST must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::APP_LAUNCH_ON_WORKSPACE)),
+              "APP_LAUNCH_ON_WORKSPACE must be inside ipcd routed display range");
 
 struct __attribute__((packed)) ShellClientDisconnectedPayload {
     uint32_t owner_fd;
@@ -275,6 +278,13 @@ struct __attribute__((packed)) AppLaunchStartedPayload {
 };
 
 static_assert(sizeof(AppLaunchStartedPayload) == 128, "AppLaunchStartedPayload size mismatch");
+
+struct __attribute__((packed)) AppLaunchOnWorkspacePayload {
+    char     app_id[128];
+    uint32_t target_workspace_id;
+};
+
+static_assert(sizeof(AppLaunchOnWorkspacePayload) == 132, "AppLaunchOnWorkspacePayload size mismatch");
 
 struct __attribute__((packed)) ShortcutInhibitPayload {
     uint8_t inhibited;
