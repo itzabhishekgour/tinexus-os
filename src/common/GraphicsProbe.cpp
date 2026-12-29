@@ -382,7 +382,20 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
         return false;
     }
     ScopedEglContext scoped_ctx(egl_display, context);
-    capture_active_gl_renderer();
+    EGLDisplay prev_dpy = eglGetCurrentDisplay();
+    EGLSurface prev_draw = eglGetCurrentSurface(EGL_DRAW);
+    EGLSurface prev_read = eglGetCurrentSurface(EGL_READ);
+    EGLContext prev_ctx = eglGetCurrentContext();
+    if (eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, context)) {
+        capture_active_gl_renderer();
+        if (prev_dpy != EGL_NO_DISPLAY && prev_ctx != EGL_NO_CONTEXT) {
+            eglMakeCurrent(prev_dpy, prev_draw, prev_read, prev_ctx);
+        } else {
+            eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        }
+    } else {
+        log::info("[GraphicsProbe] Surfaceless eglMakeCurrent unavailable on '{}'; using fallback GPU label.", node_path);
+    }
 
     return true;
 }
