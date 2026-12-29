@@ -269,6 +269,7 @@ public:
         auto clear_fallback_tier = [&]() {
             std::error_code ec;
             std::filesystem::remove(user_tier_path, ec);
+            ::unsetenv("TINEXUS_DRM_SINGLE_GPU");
         };
 
         auto read_fallback_tier = [&]() -> int {
@@ -477,6 +478,35 @@ public:
         };
 
         const int active_tier = read_fallback_tier();
+        const char* env_single_gpu = ::getenv("TINEXUS_DRM_SINGLE_GPU");
+        const bool single_gpu_fallback = (env_single_gpu && std::strcmp(env_single_gpu, "1") == 0);
+        auto narrow_drm_devices_to_primary = [](const char* context_label) -> bool {
+            const char* drm_devs = ::getenv("WLR_DRM_DEVICES");
+            if (!drm_devs || drm_devs[0] == '\0') {
+                return false;
+            }
+            std::string devs(drm_devs);
+            std::string primary_only;
+            bool has_secondary = false;
+            std::stringstream ss(devs);
+            std::string tok;
+            while (std::getline(ss, tok, ':')) {
+                if (tok.empty()) continue;
+                if (primary_only.empty()) {
+                    primary_only = tok;
+                } else {
+                    has_secondary = true;
+                    break;
+                }
+            }
+            if (!has_secondary || primary_only.empty()) {
+                return false;
+            }
+            ::setenv("WLR_DRM_DEVICES", primary_only.c_str(), 1);
+            log::warn("[Renderer] {}: narrowed WLR_DRM_DEVICES from '{}' to single primary device '{}'",
+                      context_label, devs, primary_only);
+            return true;
+        };
         const char* env_backends = ::getenv("WLR_BACKENDS");
         const bool is_headless_backend = (env_backends && std::strstr(env_backends, "headless") != nullptr);
         const bool is_explicit_nested_backend =
@@ -504,7 +534,10 @@ public:
         // before wlr_backend_autocreate() so multi-GPU outputs are never dropped.
         // Note: if a GPU appears *after* wlr_backend_autocreate(), wlroots cannot hot-add
         // a new DRM fd to the running backend; the next session start picks it up.
-        if (!is_headless_backend && !is_explicit_nested_backend && active_tier < 4) {
+        if (single_gpu_fallback) {
+            log::warn("[Backend] Single-primary-GPU fallback active (WLR_DRM_DEVICES='{}'); skipping secondary GPU merge.",
+                      ::getenv("WLR_DRM_DEVICES") ? ::getenv("WLR_DRM_DEVICES") : "<unset>");
+        } else if (!is_headless_backend && !is_explicit_nested_backend && active_tier < 4) {
             const auto gpus = tinexus::hardware::GraphicsProbe::enumerate_gpus();
             if (!gpus.empty()) {
                 std::vector<std::string> existing_list;
@@ -639,6 +672,14 @@ public:
             }
 
             if (m_wlr_backend && (!m_wlr_renderer || !m_wlr_allocator) && !is_headless_backend) {
+                if (!single_gpu_fallback && narrow_drm_devices_to_primary("Tier-1 multi-GPU fallback")) {
+                    log::warn("[Renderer] Tier-1 multi-GPU hardware acceleration failed (backend={}, renderer={}, allocator={}). Triggering clean execv to retry Tier-1 on single primary GPU...",
+                              static_cast<void*>(m_wlr_backend),
+                              static_cast<void*>(m_wlr_renderer),
+                              static_cast<void*>(m_wlr_allocator));
+                    ::setenv("TINEXUS_DRM_SINGLE_GPU", "1", 1);
+                    return reexec_for_tier(1);
+                }
                 log::warn("[Renderer] Tier-1 Hardware acceleration failed (backend={}, renderer={}, allocator={}). Triggering clean execv to Tier-2...",
                           static_cast<void*>(m_wlr_backend),
                           static_cast<void*>(m_wlr_renderer),
@@ -710,16 +751,7 @@ public:
         } else {
             // Tier 4: Guaranteed Software Fallback (fresh process + Pixman + WLR_DRM_NO_ATOMIC=1)
             log::warn("[Renderer] Tier-4: Guaranteed Software Mode (Pixman + WLR_DRM_NO_ATOMIC=1)...");
-            if (const char* drm_devs = ::getenv("WLR_DRM_DEVICES")) {
-                std::string devs(drm_devs);
-                const size_t colon_pos = devs.find(':');
-                if (colon_pos != std::string::npos && colon_pos > 0) {
-                    std::string primary_only = devs.substr(0, colon_pos);
-                    ::setenv("WLR_DRM_DEVICES", primary_only.c_str(), 1);
-                    log::info("[Renderer] Tier-4 Pixman: narrowed WLR_DRM_DEVICES from '{}' to single primary device '{}'",
-                              devs, primary_only);
-                }
-            }
+            narrow_drm_devices_to_primary("Tier-4 Pixman");
             ::unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
             ::unsetenv("VK_DRIVER_FILES");
             ::unsetenv("VK_ICD_FILENAMES");
