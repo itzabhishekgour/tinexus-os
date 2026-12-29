@@ -1454,17 +1454,22 @@ softdep snd_hda_intel pre: snd_sof_pci_intel_cnl snd_sof_pci_intel_icl snd_sof_p
 softdep snd_sof_intel_hda_generic pre: snd_soc_hdac_hda snd_soc_skl_hda_dsp
 EOF
 
-    # Stage Intel iGPU firmware into initramfs from rootfs (Comet Lake-H GuC/HuC/DMC)
-    mkdir -p "$init_staging/lib/firmware/i915"
-    if [ -d "$ROOTFS_DIR/lib/firmware/i915" ]; then
-        for fw in "$ROOTFS_DIR/lib/firmware/i915"/cml* "$ROOTFS_DIR/lib/firmware/i915"/kbl* "$ROOTFS_DIR/lib/firmware/i915"/skl*; do
-            [ -e "$fw" ] || continue
-            cp -L "$fw" "$init_staging/lib/firmware/i915/" 2>/dev/null || true
+    # Stage full universal GPU firmware (Intel i915/xe, AMD amdgpu/radeon) into initramfs
+    # so early kernel request_firmware() succeeds across all supported GPU generations.
+    if [ -d "$ROOTFS_DIR/lib/firmware" ]; then
+        for fw_dir in i915 xe amdgpu radeon; do
+            if [ -d "$ROOTFS_DIR/lib/firmware/$fw_dir" ]; then
+                mkdir -p "$init_staging/lib/firmware/$fw_dir"
+                cp -rL "$ROOTFS_DIR/lib/firmware/$fw_dir/." "$init_staging/lib/firmware/$fw_dir/" 2>/dev/null \
+                    || cp -a "$ROOTFS_DIR/lib/firmware/$fw_dir/." "$init_staging/lib/firmware/$fw_dir/"
+            fi
         done
-        for compressed in "$init_staging/lib/firmware/i915"/*.zst; do
-            [ -f "$compressed" ] && zstd -d --keep "$compressed" 2>/dev/null || true
-        done
-        success "Staged $(ls "$init_staging/lib/firmware/i915" | wc -l) Intel i915 firmware files into initramfs."
+        if command -v zstd >/dev/null 2>&1; then
+            find "$init_staging/lib/firmware" -type f -name "*.zst" -exec zstd -d -f --rm {} + 2>/dev/null || true
+        else
+            warn "zstd not found on host; compressed .zst GPU firmware inside initramfs may not load during early boot."
+        fi
+        success "Staged universal GPU firmware into initramfs: i915=$(find "$init_staging/lib/firmware/i915" -type f 2>/dev/null | wc -l), xe=$(find "$init_staging/lib/firmware/xe" -type f 2>/dev/null | wc -l), amdgpu=$(find "$init_staging/lib/firmware/amdgpu" -type f 2>/dev/null | wc -l), radeon=$(find "$init_staging/lib/firmware/radeon" -type f 2>/dev/null | wc -l)."
     fi
 
     mkdir -p "$init_staging/lib/modules/$KVER" "$init_staging/lib/modules" "$init_staging/etc"
@@ -2221,6 +2226,28 @@ validate_iso() {
     else
         warn "isofs.ko not found in initramfs for verification."
     fi
+    # Verify universal GPU firmware coverage inside the generated initramfs
+    info "Verifying universal GPU firmware inside initramfs..."
+    local test_fw_dir="$WORK_DIR/fw_check"
+    mkdir -p "$test_fw_dir"
+    (cd "$test_fw_dir" && gzip -dc "$ISO_TREE/boot/initramfs.img" | cpio -idmv "lib/firmware/*" >/dev/null 2>&1) || true
+    for fw_dir in i915 xe amdgpu radeon; do
+        if [ -d "$ROOTFS_DIR/lib/firmware/$fw_dir" ]; then
+            local src_cnt dst_cnt
+            src_cnt="$(find "$ROOTFS_DIR/lib/firmware/$fw_dir" -type f 2>/dev/null | wc -l)"
+            dst_cnt="$(find "$test_fw_dir/lib/firmware/$fw_dir" -type f 2>/dev/null | wc -l)"
+            if [ "$src_cnt" -gt 0 ] && [ "$dst_cnt" -eq 0 ]; then
+                fatal "CRITICAL ERROR: Initramfs missing universal GPU firmware for $fw_dir (rootfs has $src_cnt files)!"
+            fi
+        fi
+    done
+    local leftover_zst
+    leftover_zst="$(find "$test_fw_dir/lib/firmware" -type f -name "*.zst" 2>/dev/null | wc -l)"
+    if [ "$leftover_zst" -gt 0 ]; then
+        warn "Found $leftover_zst compressed .zst firmware blobs inside initramfs (early kernel request_firmware expects raw blobs)."
+    fi
+    success "Verified universal GPU firmware staged in initramfs: i915=$(find "$test_fw_dir/lib/firmware/i915" -type f 2>/dev/null | wc -l), xe=$(find "$test_fw_dir/lib/firmware/xe" -type f 2>/dev/null | wc -l), amdgpu=$(find "$test_fw_dir/lib/firmware/amdgpu" -type f 2>/dev/null | wc -l), radeon=$(find "$test_fw_dir/lib/firmware/radeon" -type f 2>/dev/null | wc -l)."
+
     # Verify audio driver modprobe priority configuration
     info "Verifying audio driver modprobe.d priority configuration in rootfs..."
     [ -f "$ROOTFS_DIR/etc/modprobe.d/sof-priority.conf" ] || fatal "CRITICAL ERROR: $ROOTFS_DIR/etc/modprobe.d/sof-priority.conf is missing!"
