@@ -365,7 +365,7 @@ EOF_PIN
             libqt6quicktemplates2-6 libqt6quickcontrols2-6 \
             qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
             qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtquick-dialogs \
-            qml6-module-qtquick-effects qml6-module-qtquick-shapes \
+            qml6-module-qtquick-effects qml6-module-qtquick-shapes qml6-module-qtcore \
             qt6-svg-plugins qt6-image-formats-plugins \
             qtwayland5 qt5ct \
             foot fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fontconfig \
@@ -559,6 +559,7 @@ EOF_INSTALLS
         TINEXUS_DEB_VERSION="$TINEXUS_BASE_VERSION"
     fi
     VERSION="$TINEXUS_DEB_VERSION" STRICT_PACKAGING=1 BUILD_FIRST=0 BIN_DIR="$RELEASE_BIN_DIR" LIB_DIR="$RELEASE_LIB_DIR" \
+        TINEXUS_APT_SUITE="${TINEXUS_APT_SUITE:-stable}" \
         bash "$PROJECT_DIR/tools/package_tinexus_debs.sh" "$PROJECT_DIR/build/debs"
 
     # Stage debs into chroot /tmp/debs and install cleanly via dpkg (no --force-overwrite)

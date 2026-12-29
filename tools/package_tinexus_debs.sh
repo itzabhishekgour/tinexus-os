@@ -751,7 +751,7 @@ Version: ${VERSION}
 Section: x11
 Priority: required
 Architecture: amd64
-Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6dbus6, libqt6network6, libqt6svg6, qt6-svg-plugins, qt6-image-formats-plugins, libqt6widgets6, libpolkit-qt6-1-1, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, liblayershellqtinterface6, layer-shell-qt, libpam0g, foot, fonts-dejavu-core, fonts-noto-cjk
+Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6dbus6, libqt6network6, libqt6svg6, qt6-svg-plugins, qt6-image-formats-plugins, libqt6widgets6, libpolkit-qt6-1-1, qml6-module-qtcore, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, liblayershellqtinterface6, layer-shell-qt, libpam0g, foot, fonts-dejavu-core, fonts-noto-cjk
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
  Provides the Qt6/QML desktop shell components:
@@ -1184,11 +1184,19 @@ if [ -f "$KEYRING_FILE" ] && [ -f "$APT_SOURCES_FILE" ]; then
             fatal "REFUSING to package $KEYRING_FILE: UID looks like a test/throwaway key ($kr_uids). Use your real release key."
         fi
     fi
-    info "Building tinexus-archive-keyring_${VERSION}_all.deb..."
+    TINEXUS_APT_SUITE="${TINEXUS_APT_SUITE:-stable}"
+    case "$TINEXUS_APT_SUITE" in
+        stable|testing) ;;
+        *) fatal "TINEXUS_APT_SUITE must be 'stable' or 'testing' (got: $TINEXUS_APT_SUITE)" ;;
+    esac
+    info "Building tinexus-archive-keyring_${VERSION}_all.deb (suite: ${TINEXUS_APT_SUITE})..."
     KR_DIR="$WORK_DIR/tinexus-archive-keyring"
     mkdir -p "$KR_DIR/DEBIAN" "$KR_DIR/usr/share/keyrings" "$KR_DIR/etc/apt/sources.list.d"
     install -m 0644 "$KEYRING_FILE" "$KR_DIR/usr/share/keyrings/tinexus-archive-keyring.gpg"
-    install -m 0644 "$APT_SOURCES_FILE" "$KR_DIR/etc/apt/sources.list.d/tinexus.sources"
+    sed "s|^Suites:[[:space:]].*|Suites: ${TINEXUS_APT_SUITE}|" "$APT_SOURCES_FILE" > "$KR_DIR/etc/apt/sources.list.d/tinexus.sources"
+    chmod 0644 "$KR_DIR/etc/apt/sources.list.d/tinexus.sources"
+    grep -qx "Suites: ${TINEXUS_APT_SUITE}" "$KR_DIR/etc/apt/sources.list.d/tinexus.sources" \
+        || fatal "Failed to set Suites: ${TINEXUS_APT_SUITE} in tinexus.sources!"
     cat > "$KR_DIR/DEBIAN/control" << EOF
 Package: tinexus-archive-keyring
 Version: ${VERSION}
@@ -1198,7 +1206,7 @@ Architecture: all
 Depends: apt, ca-certificates
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus OS APT archive signing public key and source list
- Installs the Tinexus OS archive public signing key and default stable
+ Installs the Tinexus OS archive public signing key and default ${TINEXUS_APT_SUITE}
  APT source configuration (apt.tinexus.in).
 EOF
     cat > "$KR_DIR/DEBIAN/conffiles" << 'EOF_CONF'
