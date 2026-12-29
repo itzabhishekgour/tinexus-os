@@ -53,6 +53,7 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("polkiticon"), new tinexus::polkit::PolkitIconProvider());
+    engine.addImageProvider(QStringLiteral("polkitapp"), new tinexus::polkit::PolkitAppIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;

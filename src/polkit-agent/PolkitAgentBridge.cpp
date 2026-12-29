@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "PolkitAgentBridge.hpp"
+#include "PolkitCallerVerifier.hpp"
 #include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
 #include <common/logger.hpp>
 #include <polkitqt1-subject.h>
 #include <QtCore/QCoreApplication>
+#include <QtCore/QMap>
 #include <QtDBus/QDBusConnection>
 #include <QtQuick/QQuickWindow>
 #include <systemd/sd-login.h>
@@ -75,6 +77,17 @@ PolkitAgentBridge::~PolkitAgentBridge() {
 void PolkitAgentBridge::setWindow(QQuickWindow* win) {
     m_window = win;
     setWindowInteractive(false);
+}
+
+void PolkitAgentBridge::setDetailsExpanded(bool expanded) {
+    if (m_detailsExpanded != expanded) {
+        m_detailsExpanded = expanded;
+        emit detailsExpandedChanged();
+    }
+}
+
+void PolkitAgentBridge::toggleDetails() {
+    setDetailsExpanded(!m_detailsExpanded);
 }
 
 void PolkitAgentBridge::startRegistration() {
@@ -171,10 +184,10 @@ void PolkitAgentBridge::handleInitiate(const QString& actionId,
     }
 
     const uid_t myUid = ::getuid();
+    struct passwd* pw = ::getpwuid(myUid);
     PolkitQt1::Identity chosen = identities.first();
     for (const auto& id : identities) {
         const QString idStr = id.toString();
-        struct passwd* pw = ::getpwuid(myUid);
         if (pw && idStr == QStringLiteral("unix-user:%1").arg(QString::fromUtf8(pw->pw_name))) {
             chosen = id;
             break;
@@ -185,33 +198,79 @@ void PolkitAgentBridge::handleInitiate(const QString& actionId,
     if (displayUser.startsWith(QStringLiteral("unix-user:"))) {
         displayUser = displayUser.mid(10);
     }
+    if (pw && displayUser == QString::fromUtf8(pw->pw_name) && pw->pw_gecos && pw->pw_gecos[0] != '\0') {
+        const QString gecos = QString::fromUtf8(pw->pw_gecos).section(QLatin1Char(','), 0, 0).trimmed();
+        if (!gecos.isEmpty()) {
+            displayUser = gecos;
+        }
+    } else if (!displayUser.isEmpty()) {
+        displayUser[0] = displayUser[0].toUpper();
+    }
 
-    QString detailSummary = details.lookup(QStringLiteral("command_line"));
-    if (detailSummary.isEmpty()) {
-        detailSummary = details.lookup(QStringLiteral("program"));
+    // Log ONLY action ID, detail key names, and subject/caller PIDs.
+    // Never log passwords, cookies, or arbitrary detail values.
+    const QStringList detailKeys = details.keys();
+    const QString subjectPidStr = details.lookup(QStringLiteral("polkit.subject-pid"));
+    const QString callerPidStr = details.lookup(QStringLiteral("polkit.caller-pid"));
+
+    bool pidOk = false;
+    const qint64 subjectPid = subjectPidStr.toLongLong(&pidOk);
+    const CallerInfo caller = verifyCallerPid(pidOk ? subjectPid : 0);
+
+    tinexus::log::info(
+        "[PolkitAgent] initiate action='{}' detail_keys=[{}] subject_pid='{}' caller_pid='{}' verified={} reason='{}'",
+        actionId.toStdString(),
+        detailKeys.join(QStringLiteral(",")).toStdString(),
+        subjectPidStr.toStdString(),
+        callerPidStr.toStdString(),
+        caller.isVerifiedApp() ? "true" : "false",
+        caller.rejectReason.toStdString());
+
+    QMap<QString, QString> detailValues;
+    for (const char* key : {"command_line", "program", "package", "package_name"}) {
+        const QString qk = QString::fromLatin1(key);
+        const QString v = details.lookup(qk);
+        if (!v.isEmpty()) {
+            detailValues.insert(qk, v);
+        }
     }
-    if (detailSummary.isEmpty()) {
-        detailSummary = actionId;
-    }
+
+    const ActionDisplay display = buildActionDisplay(actionId, message, detailValues, caller);
 
     m_identity = chosen;
     m_cookie = cookie;
     m_result = result;
     m_actionId = actionId;
-    m_message = message.isEmpty()
-        ? QStringLiteral("Authentication is required to perform a privileged system action.")
-        : message;
-    m_detailText = detailSummary;
+    m_headerTitle = display.headerTitle;
+    m_subtitle = display.subtitle;
+    m_message = message.isEmpty() ? display.subtitle : message;
+    m_detailText = display.commandText.isEmpty() ? actionId : display.commandText;
+    m_isCommandPrompt = display.isCommandPrompt;
+    m_appVerified = caller.isVerifiedApp();
+    m_appName = caller.isVerifiedApp() ? caller.appName : QString();
+    m_appStatusText = display.appStatusText;
+    m_appIconName = caller.isVerifiedApp() ? caller.appIcon : QString();
+    m_categoryIcon = display.categoryIcon;
+    m_categoryTint = display.categoryTint;
+    m_commandText = display.commandText;
+    m_commandMissing = display.commandMissing;
+    m_programText = display.programText;
+    m_targetPackageText = display.targetPackageText;
+    m_callerPidText = pidOk ? subjectPidStr : QString();
     m_userName = displayUser;
+    m_userInitial = displayUser.isEmpty() ? QStringLiteral("U") : displayUser.left(1).toUpper();
+    m_allowButtonText = display.allowButtonText;
     m_promptLabel = QStringLiteral("Password");
     m_errorMessage.clear();
     m_echoInput = false;
     m_cancelled = false;
     m_busy = false;
     m_authAttempts = 0;
+    m_detailsExpanded = display.commandMissing;
     m_active = true;
 
     setWindowInteractive(true);
+    emit detailsExpandedChanged();
     emit stateChanged();
     emit activeChanged();
     emit clearPasswordInput();
@@ -245,6 +304,7 @@ void PolkitAgentBridge::startSession() {
     connect(m_session, &PolkitQt1::Agent::Session::showError, this,
             [this](const QString& text) {
         m_errorMessage = text.trimmed();
+        setDetailsExpanded(true);
         emit stateChanged();
     });
 
@@ -271,7 +331,8 @@ void PolkitAgentBridge::startSession() {
         ++m_authAttempts;
         if (m_authAttempts < 3) {
             m_busy = false;
-            m_errorMessage = QStringLiteral("Incorrect password. Please try again.");
+            m_errorMessage = QStringLiteral("Wrong password. Try again.");
+            setDetailsExpanded(true);
             emit stateChanged();
             emit clearPasswordInput();
             emit authFailedShake();
@@ -333,8 +394,10 @@ void PolkitAgentBridge::finishPrompt(bool completeResult, const QString& errorTe
     m_active = false;
     m_busy = false;
     m_errorMessage.clear();
+    m_detailsExpanded = false;
     setWindowInteractive(false);
     emit clearPasswordInput();
+    emit detailsExpandedChanged();
     emit stateChanged();
     emit activeChanged();
 }
