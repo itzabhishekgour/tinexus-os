@@ -246,6 +246,64 @@ int main(int argc, char** argv) {
     allOk &= checkCase("ShellBridge has startScreenshotDrag invokable",
                        realBridge.metaObject()->indexOfMethod("startScreenshotDrag()") >= 0);
 
+    // Regression: calling startScreenshotDrag() through real ShellBridge inside a QML
+    // MouseArea signal handler must return immediately (never block in a nested QDrag::exec()
+    // loop during signal dispatch) and must survive dismissing/destroying the card mid-drag.
+    {
+        QQmlApplicationEngine realEngine;
+        realEngine.rootContext()->setContextProperty(QStringLiteral("bridge"), &realBridge);
+        QQmlComponent realComp(&realEngine, qmlUrl);
+        QQuickItem* realItem = qobject_cast<QQuickItem*>(realComp.create());
+        allOk &= checkCase("ScreenshotPreview compiles with real ShellBridge", realItem != nullptr);
+        if (realItem) {
+            QQuickWindow realWin;
+            realWin.resize(1280, 720);
+            realWin.show();
+            realItem->setParentItem(realWin.contentItem());
+            realItem->setWidth(1280);
+            realItem->setHeight(720);
+
+            allOk &= checkCase("show valid png for real drag test",
+                               realBridge.showScreenshotPreview(mockPng, 0, 0, 640, 360, false, false));
+            pump(420);
+
+            auto* realDragArea = realItem->findChild<QQuickItem*>(QStringLiteral("screenshotDragArea"));
+            allOk &= checkCase("real screenshotDragArea exists", realDragArea != nullptr);
+            if (realDragArea) {
+                const QPointF pStart = realDragArea->mapToScene(QPointF(100, 70));
+                const QPointF pMove = realDragArea->mapToScene(QPointF(150, 90));
+                QMouseEvent press(QEvent::MouseButtonPress, pStart, pStart, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                press.setTimestamp(100);
+                QMouseEvent move(QEvent::MouseMove, pMove, pMove, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                move.setTimestamp(120);
+                QCoreApplication::sendEvent(&realWin, &press);
+                QCoreApplication::sendEvent(&realWin, &move);
+
+                // Hover leaving the card while drag is queued/active must not auto-dismiss it.
+                realBridge.setScreenshotPreviewHovered(true);
+                realBridge.setScreenshotPreviewHovered(false);
+
+                // Immediately dismiss and delete the item (mimicking Loader unload) before pumping.
+                realBridge.dismissScreenshotPreview();
+                delete realItem;
+                pump(40);
+                allOk &= checkCase("real drag survives immediate dismiss and destroy",
+                                   !realBridge.screenshotPreviewVisible());
+
+                // Also verify a fresh drag request returns cleanly and resets state if cancelled/released.
+                allOk &= checkCase("second screenshot accepted after cancelled drag",
+                                   realBridge.showScreenshotPreview(mockPng, 0, 0, 640, 360, false, false));
+                realBridge.startScreenshotDrag();
+                pump(40);
+                realBridge.dismissScreenshotPreview();
+                allOk &= checkCase("dismiss clears state after queued drag with no button held",
+                                   !realBridge.screenshotPreviewVisible());
+            } else {
+                delete realItem;
+            }
+        }
+    }
+
     delete item;
     delete mock;
     return allOk ? 0 : 1;

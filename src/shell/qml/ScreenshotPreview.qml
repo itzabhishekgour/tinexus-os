@@ -351,15 +351,19 @@ Item {
                 dragLaunched = false;
             }
             onPositionChanged: function(mouse) {
-                if (!pressed || dragLaunched) return;
+                if (!pressed || dragLaunched || !root.wantVisible) return;
                 const dx = mouse.x - pressX;
                 const dy = mouse.y - pressY;
                 if ((dx * dx + dy * dy) >= 64) { // 8 px drag threshold
                     dragLaunched = true;
+                    // ShellBridge queues QDrag::exec() out of this signal handler.
                     if (typeof bridge !== "undefined" && typeof bridge.startScreenshotDrag === "function") {
                         bridge.startScreenshotDrag();
                     }
                 }
+            }
+            onCanceled: {
+                dragLaunched = false;
             }
         }
 
@@ -450,15 +454,19 @@ Item {
                     dragLaunched = false;
                 }
                 onPositionChanged: function(mouse) {
-                    if (!pressed || dragLaunched) return;
+                    if (!pressed || dragLaunched || !root.wantVisible) return;
                     const dx = mouse.x - pressX;
                     const dy = mouse.y - pressY;
                     if ((dx * dx + dy * dy) >= 64) { // 8 px drag threshold
                         dragLaunched = true;
+                        // ShellBridge queues QDrag::exec() out of this signal handler.
                         if (typeof bridge !== "undefined" && typeof bridge.startScreenshotDrag === "function") {
                             bridge.startScreenshotDrag();
                         }
                     }
+                }
+                onCanceled: {
+                    dragLaunched = false;
                 }
                 onClicked: {
                     if (!dragLaunched && typeof bridge !== "undefined" && typeof bridge.openScreenshot === "function") {

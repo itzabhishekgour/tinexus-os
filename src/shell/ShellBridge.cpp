@@ -3700,7 +3700,7 @@ void ShellBridge::setScreenshotPreviewHovered(bool hovered) {
     if (!m_screenshotPreviewVisible) return;
     if (hovered) {
         m_screenshotTimer.stop();
-    } else {
+    } else if (!m_screenshotDragActive) {
         m_screenshotTimer.start(2500);
     }
 }
@@ -3775,57 +3775,79 @@ void ShellBridge::startScreenshotDrag() {
         return;
     }
 
-    constexpr qint64 kMaxDragInlineBytes = 32LL * 1024LL * 1024LL;
     m_screenshotDragActive = true;
     m_screenshotTimer.stop();
     const int seq = m_screenshotPreviewSeq;
+    QPointer<ShellBridge> self(this);
 
-    auto* mime = new QMimeData();
-    mime->setUrls({QUrl::fromLocalFile(canonical)});
+    // Defer QDrag::exec() out of QML's MouseArea onPositionChanged handler so a
+    // nested event loop cannot destroy the emitting MouseArea while its signal
+    // handler is still on the stack.
+    QMetaObject::invokeMethod(this, [self, seq, canonical]() {
+        if (!self) return;
+        if (self->m_screenshotPreviewSeq != seq || !self->m_screenshotPreviewVisible) {
+            self->m_screenshotDragActive = false;
+            return;
+        }
+        if (!(QGuiApplication::mouseButtons() & Qt::LeftButton)) {
+            self->m_screenshotDragActive = false;
+            if (!self->m_screenshotHovered) {
+                self->m_screenshotTimer.start(2500);
+            }
+            return;
+        }
 
-    QImage img;
-    QFile f(canonical);
-    if (f.size() > 0 && f.size() <= kMaxDragInlineBytes && f.open(QIODevice::ReadOnly)) {
-        const QByteArray pngBytes = f.readAll();
-        f.close();
-        if (!pngBytes.isEmpty()) {
-            mime->setData(QStringLiteral("image/png"), pngBytes);
-            img.loadFromData(pngBytes, "PNG");
-            if (!img.isNull()) {
-                mime->setImageData(img);
+        constexpr qint64 kMaxDragInlineBytes = 32LL * 1024LL * 1024LL;
+        auto mime = std::make_unique<QMimeData>();
+        mime->setUrls({QUrl::fromLocalFile(canonical)});
+
+        QImage img;
+        QFile f(canonical);
+        if (f.size() > 0 && f.size() <= kMaxDragInlineBytes && f.open(QIODevice::ReadOnly)) {
+            const QByteArray pngBytes = f.readAll();
+            f.close();
+            if (!pngBytes.isEmpty()) {
+                mime->setData(QStringLiteral("image/png"), pngBytes);
+                img.loadFromData(pngBytes, "PNG");
+                if (!img.isNull()) {
+                    mime->setImageData(img);
+                }
             }
         }
-    }
 
-    auto* drag = new QDrag(this);
-    drag->setMimeData(mime);
-    if (!img.isNull()) {
-        const QSize targetSize = img.size().scaled(220, 140, Qt::KeepAspectRatio);
-        QPixmap dragPm(targetSize);
-        dragPm.fill(Qt::transparent);
-        QPainter p(&dragPm);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        QPainterPath clipPath;
-        clipPath.addRoundedRect(QRectF(0, 0, targetSize.width(), targetSize.height()), 12, 12);
-        p.setClipPath(clipPath);
-        p.drawImage(QRectF(0, 0, targetSize.width(), targetSize.height()), img);
-        p.setClipping(false);
-        p.setPen(QPen(QColor(255, 255, 255, 90), 1.5));
-        p.drawRoundedRect(QRectF(0.75, 0.75, targetSize.width() - 1.5, targetSize.height() - 1.5), 11.5, 11.5);
-        p.end();
-        drag->setPixmap(dragPm);
-        drag->setHotSpot(dragPm.rect().center());
-    }
+        QPointer<QDrag> drag(new QDrag(self.data()));
+        drag->setMimeData(mime.release());
+        if (!img.isNull()) {
+            const QSize targetSize = img.size().scaled(220, 140, Qt::KeepAspectRatio);
+            QPixmap dragPm(targetSize);
+            dragPm.fill(Qt::transparent);
+            QPainter p(&dragPm);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            QPainterPath clipPath;
+            clipPath.addRoundedRect(QRectF(0, 0, targetSize.width(), targetSize.height()), 12, 12);
+            p.setClipPath(clipPath);
+            p.drawImage(QRectF(0, 0, targetSize.width(), targetSize.height()), img);
+            p.setClipping(false);
+            p.setPen(QPen(QColor(255, 255, 255, 90), 1.5));
+            p.drawRoundedRect(QRectF(0.75, 0.75, targetSize.width() - 1.5, targetSize.height() - 1.5), 11.5, 11.5);
+            p.end();
+            drag->setPixmap(dragPm);
+            drag->setHotSpot(dragPm.rect().center());
+        }
 
-    const Qt::DropAction action = drag->exec(Qt::CopyAction);
-    m_screenshotDragActive = false;
-    if (m_screenshotPreviewSeq != seq) return;
-    if (action != Qt::IgnoreAction) {
-        dismissScreenshotPreview();
-    } else if (m_screenshotPreviewVisible && !m_screenshotHovered) {
-        m_screenshotTimer.start(2500);
-    }
+        const Qt::DropAction action = drag->exec(Qt::CopyAction);
+        if (drag) drag->deleteLater();
+        if (!self) return;
+
+        self->m_screenshotDragActive = false;
+        if (self->m_screenshotPreviewSeq != seq) return;
+        if (action != Qt::IgnoreAction) {
+            self->dismissScreenshotPreview();
+        } else if (self->m_screenshotPreviewVisible && !self->m_screenshotHovered) {
+            self->m_screenshotTimer.start(2500);
+        }
+    }, Qt::QueuedConnection);
 }
 
 void ShellBridge::deleteScreenshot() {
