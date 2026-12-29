@@ -86,6 +86,12 @@ QString extractAbsoluteDesktopExecPath(const QString& execLine);
 // Verifies the caller PID strictly. NEVER reads ~/.local/share/applications.
 CallerInfo verifyCallerPid(qint64 pid, const CallerVerifyOptions& opts = {});
 
+// Selects the index of the current user's identity from polkit's list (never relying on
+// static glibc getpwuid() buffers). Matches unix-user:<name> or unix-user:<uid>; falls back to 0.
+qsizetype choosePolkitIdentityIndex(const QStringList& identityStrings,
+                                    const QString& currentUserName,
+                                    uid_t currentUid);
+
 // Builds honest user-facing dialog presentation strings from polkit inputs + verified caller.
 // Never invents a target package name unless polkit details explicitly provide one.
 ActionDisplay buildActionDisplay(const QString& actionId,

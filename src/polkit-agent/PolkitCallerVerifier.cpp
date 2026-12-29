@@ -575,6 +575,23 @@ CallerInfo verifyCallerPid(qint64 pid, const CallerVerifyOptions& opts) {
     return info;
 }
 
+qsizetype choosePolkitIdentityIndex(const QStringList& identityStrings,
+                                    const QString& currentUserName,
+                                    uid_t currentUid) {
+    if (identityStrings.isEmpty()) return -1;
+    const QString byName = currentUserName.isEmpty()
+        ? QString()
+        : (QStringLiteral("unix-user:") + currentUserName);
+    const QString byUid = QStringLiteral("unix-user:") + QString::number(currentUid);
+    for (qsizetype i = 0; i < identityStrings.size(); ++i) {
+        const QString& id = identityStrings[i];
+        if ((!byName.isEmpty() && id == byName) || id == byUid) {
+            return i;
+        }
+    }
+    return 0;
+}
+
 ActionDisplay buildActionDisplay(const QString& actionId,
                                  const QString& polkitMessage,
                                  const QMap<QString, QString>& detailValues,

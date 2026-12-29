@@ -185,25 +185,38 @@ void PolkitAgentBridge::handleInitiate(const QString& actionId,
     }
 
     const uid_t myUid = ::getuid();
-    struct passwd* pw = ::getpwuid(myUid);
-    PolkitQt1::Identity chosen = identities.first();
-    for (const auto& id : identities) {
-        const QString idStr = id.toString();
-        if (pw && idStr == QStringLiteral("unix-user:%1").arg(QString::fromUtf8(pw->pw_name))) {
-            chosen = id;
-            break;
+    QString myUserName;
+    QString myGecos;
+    {
+        // Use getpwuid_r and copy into owned QStrings: PolkitQt1::Identity::toString()
+        // calls getpwuid() internally and overwrites glibc's static passwd buffer.
+        struct passwd pwd{};
+        struct passwd* res = nullptr;
+        char buf[4096]{};
+        if (::getpwuid_r(myUid, &pwd, buf, sizeof(buf), &res) == 0 && res) {
+            myUserName = QString::fromUtf8(res->pw_name);
+            if (res->pw_gecos && res->pw_gecos[0] != '\0') {
+                myGecos = QString::fromUtf8(res->pw_gecos).section(QLatin1Char(','), 0, 0).trimmed();
+            }
         }
     }
 
-    QString displayUser = chosen.toString();
+    QStringList identityStrings;
+    identityStrings.reserve(identities.size());
+    for (const auto& id : identities) {
+        identityStrings.push_back(id.toString());
+    }
+    const qsizetype chosenIdx = choosePolkitIdentityIndex(identityStrings, myUserName, myUid);
+    const PolkitQt1::Identity chosen = (chosenIdx >= 0) ? identities[chosenIdx] : identities.first();
+
+    QString displayUser = (chosenIdx >= 0) ? identityStrings[chosenIdx] : chosen.toString();
     if (displayUser.startsWith(QStringLiteral("unix-user:"))) {
         displayUser = displayUser.mid(10);
     }
-    if (pw && displayUser == QString::fromUtf8(pw->pw_name) && pw->pw_gecos && pw->pw_gecos[0] != '\0') {
-        const QString gecos = QString::fromUtf8(pw->pw_gecos).section(QLatin1Char(','), 0, 0).trimmed();
-        if (!gecos.isEmpty()) {
-            displayUser = gecos;
-        }
+    if (!myUserName.isEmpty() &&
+        (displayUser == myUserName || displayUser == QString::number(myUid)) &&
+        !myGecos.isEmpty()) {
+        displayUser = myGecos;
     } else if (!displayUser.isEmpty()) {
         displayUser[0] = displayUser[0].toUpper();
     }

@@ -387,6 +387,17 @@ void test_pkexec_cmdline_security(const fs::path& procRoot) {
     assert(tooBig.failReason.contains("limit"));
 }
 
+void test_identity_selection_multi_admin() {
+    // Regression: when another admin user appears first in sudo group, must still pick current user.
+    const QStringList ids = {QStringLiteral("unix-user:admin_a"), QStringLiteral("unix-user:user_b")};
+    assert(choosePolkitIdentityIndex(ids, QStringLiteral("user_b"), 1000) == 1);
+    assert(choosePolkitIdentityIndex(ids, QStringLiteral("admin_a"), 1001) == 0);
+    assert(choosePolkitIdentityIndex({QStringLiteral("unix-user:1001"), QStringLiteral("unix-user:1000")},
+                                     QStringLiteral("user_b"), 1000) == 1);
+    assert(choosePolkitIdentityIndex(ids, QStringLiteral("missing"), 1002) == 0);
+    assert(choosePolkitIdentityIndex({}, QStringLiteral("user_b"), 1000) == -1);
+}
+
 int main() {
     const fs::path tmpRoot = fs::temp_directory_path() / ("tinexus_polkit_verify_" + std::to_string(::getpid()));
     const fs::path tmpHome = tmpRoot / "home";
@@ -406,6 +417,7 @@ int main() {
     test_exited_and_ambiguous_rejected(tmpRoot, procRoot, sysApps);
     test_valid_unique_match_and_display(tmpRoot, procRoot, sysApps);
     test_pkexec_cmdline_security(procRoot);
+    test_identity_selection_multi_admin();
 
     fs::remove_all(tmpRoot, ec);
     std::cout << "[PASS] All PolkitCallerVerifier unit and spoof tests passed.\n";
