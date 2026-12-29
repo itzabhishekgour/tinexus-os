@@ -266,6 +266,127 @@ void test_valid_unique_match_and_display(const fs::path& tmpRoot, const fs::path
 
 } // namespace
 
+void makeFakePkexecProc(const fs::path& procRoot, int pid, const std::string& commName,
+                        uid_t ruid, uid_t euid, quint64 startTime, const std::string& rawCmdline) {
+    const fs::path dir = procRoot / std::to_string(pid);
+    fs::create_directories(dir);
+    std::string stat = std::to_string(pid) + " (" + commName + ") S";
+    for (int i = 4; i <= 21; ++i) stat += " 0";
+    stat += " " + std::to_string(startTime) + " 0 0\n";
+    writeFile(dir / "stat", stat);
+    std::string status = "Name:\t" + commName + "\nUid:\t" +
+                         std::to_string(ruid) + "\t" + std::to_string(euid) + "\t" +
+                         std::to_string(euid) + "\t" + std::to_string(euid) + "\n";
+    writeFile(dir / "status", status);
+    std::ofstream cmd(dir / "cmdline", std::ios::binary);
+    cmd.write(rawCmdline.data(), static_cast<std::streamsize>(rawCmdline.size()));
+}
+
+void test_pkexec_cmdline_security(const fs::path& procRoot) {
+    // Escaping: control bytes, ANSI ESC, and Unicode RTL override U+202E
+    assert(escapeCommandToken(QByteArray("a\tb\nc\rd\x1b[2J")) == "a\\tb\\nc\\rd\\x1b[2J");
+    QByteArray rlo;
+    rlo.append("foo");
+    rlo.append(QString(QChar(0x202E)).toUtf8());
+    rlo.append("bar");
+    assert(escapeCommandToken(rlo) == "foo\\u202ebar");
+
+    uid_t euid = 999;
+    assert(parseProcStatusEffectiveUid("Name:\tpkexec\nUid:\t1000\t0\t0\t0\n", euid));
+    assert(euid == 0);
+    assert(parseProcStatusEffectiveUid("Name:\tbash\nUid:\t1000\t1000\t1000\t1000\n", euid));
+    assert(euid == 1000);
+
+    CallerVerifyOptions strict;
+    strict.procRoot = QString::fromStdString(procRoot.string());
+    strict.enforceRootOwned = true;
+    strict.requiredOwnerUid = 0;
+
+    // 1. Non-root effective UID must be rejected
+    std::string simpleCmd = std::string("pkexec\0/bin/true\0", 17);
+    makeFakePkexecProc(procRoot, 5001, "pkexec", 1000, 1000, 12345, simpleCmd);
+    const PkexecCmdlineInfo nonRoot = readPkexecCmdline(5001, strict);
+    assert(!nonRoot.valid);
+    assert(nonRoot.failReason.contains("root"));
+
+    // 2. Wrong comm name must be rejected
+    CallerVerifyOptions local;
+    local.procRoot = QString::fromStdString(procRoot.string());
+    local.enforceRootOwned = true;
+    local.requiredOwnerUid = 0;
+    makeFakePkexecProc(procRoot, 5002, "bash", 1000, 0, 12345, simpleCmd);
+    const PkexecCmdlineInfo wrongComm = readPkexecCmdline(5002, local);
+    assert(!wrongComm.valid);
+    assert(wrongComm.failReason.contains("not pkexec"));
+
+    // 3. Valid simple command
+    makeFakePkexecProc(procRoot, 5003, "pkexec", 1000, 0, 12345, simpleCmd);
+    const PkexecCmdlineInfo okSimple = readPkexecCmdline(5003, local);
+    assert(okSimple.valid);
+    assert(okSimple.targetUser == "root");
+    assert(okSimple.escapedArgs.size() == 1);
+    assert(okSimple.escapedArgs[0] == "/bin/true");
+
+    // 4. Spaces, quotes, control chars, and empty arg preserved with clear boundaries
+    std::string complexCmd;
+    complexCmd += "pkexec"; complexCmd.push_back('\0');
+    complexCmd += "/bin/echo"; complexCmd.push_back('\0');
+    complexCmd += "hello world"; complexCmd.push_back('\0');
+    complexCmd += "it's \"quoted\""; complexCmd.push_back('\0');
+    complexCmd += std::string("tab\there\nline2\x1b[31m"); complexCmd.push_back('\0');
+    complexCmd.push_back('\0'); // empty arg
+    makeFakePkexecProc(procRoot, 5004, "pkexec", 1000, 0, 12345, complexCmd);
+    const PkexecCmdlineInfo okComplex = readPkexecCmdline(5004, local);
+    assert(okComplex.valid);
+    assert(okComplex.escapedArgs.size() == 5);
+    assert(okComplex.escapedArgs[0] == "/bin/echo");
+    assert(okComplex.escapedArgs[1] == "hello world");
+    assert(okComplex.escapedArgs[2] == "it's \"quoted\"");
+    assert(okComplex.escapedArgs[3] == "tab\\there\\nline2\\x1b[31m");
+    assert(okComplex.escapedArgs[4].isEmpty());
+    assert(okComplex.formattedCommand.contains("\\x1b[31m"));
+    assert(okComplex.formattedCommand.contains("\"\""));
+
+    // 5. Non-root target user via --user
+    std::string userCmd;
+    userCmd += "pkexec"; userCmd.push_back('\0');
+    userCmd += "--user"; userCmd.push_back('\0');
+    userCmd += "nobody"; userCmd.push_back('\0');
+    userCmd += "/bin/true"; userCmd.push_back('\0');
+    makeFakePkexecProc(procRoot, 5005, "pkexec", 1000, 0, 12345, userCmd);
+    const PkexecCmdlineInfo okUser = readPkexecCmdline(5005, local);
+    assert(okUser.valid);
+    assert(okUser.targetUser == "nobody");
+    CallerInfo sh;
+    sh.kind = CallerKind::ShellOrScript;
+    const ActionDisplay dUser = buildActionDisplay("org.freedesktop.policykit.exec", "msg", {}, sh, &okUser);
+    assert(dUser.headerTitle == "Run a command as nobody");
+    assert(dUser.targetUserText == "nobody");
+    assert(!dUser.commandMissing);
+
+    // 6. Very long command (4000 chars) preserved in full
+    std::string longArg = "--data=" + std::string(4000, 'X');
+    std::string longCmd;
+    longCmd += "pkexec"; longCmd.push_back('\0');
+    longCmd += "/bin/echo"; longCmd.push_back('\0');
+    longCmd += longArg; longCmd.push_back('\0');
+    makeFakePkexecProc(procRoot, 5006, "pkexec", 1000, 0, 12345, longCmd);
+    const PkexecCmdlineInfo okLong = readPkexecCmdline(5006, local);
+    assert(okLong.valid);
+    assert(okLong.escapedArgs.size() == 2);
+    assert(okLong.escapedArgs[1].size() == 4007);
+
+    // 7. Oversized cmdline (>128 KiB) fails cleanly instead of silently truncating
+    std::string hugeCmd;
+    hugeCmd += "pkexec"; hugeCmd.push_back('\0');
+    hugeCmd += "/bin/echo"; hugeCmd.push_back('\0');
+    hugeCmd += std::string(140000, 'Z'); hugeCmd.push_back('\0');
+    makeFakePkexecProc(procRoot, 5007, "pkexec", 1000, 0, 12345, hugeCmd);
+    const PkexecCmdlineInfo tooBig = readPkexecCmdline(5007, local);
+    assert(!tooBig.valid);
+    assert(tooBig.failReason.contains("limit"));
+}
+
 int main() {
     const fs::path tmpRoot = fs::temp_directory_path() / ("tinexus_polkit_verify_" + std::to_string(::getpid()));
     const fs::path tmpHome = tmpRoot / "home";
@@ -284,6 +405,7 @@ int main() {
     test_interpreter_callers_rejected(procRoot, sysApps);
     test_exited_and_ambiguous_rejected(tmpRoot, procRoot, sysApps);
     test_valid_unique_match_and_display(tmpRoot, procRoot, sysApps);
+    test_pkexec_cmdline_security(procRoot);
 
     fs::remove_all(tmpRoot, ec);
     std::cout << "[PASS] All PolkitCallerVerifier unit and spoof tests passed.\n";

@@ -21,6 +21,7 @@ Window {
     readonly property bool isCommandPrompt: typeof bridge !== "undefined" && bridge.isCommandPrompt
     readonly property bool appVerified: typeof bridge !== "undefined" && bridge.appVerified
     readonly property bool commandMissing: typeof bridge !== "undefined" && bridge.commandMissing
+    readonly property bool canSubmit: typeof bridge === "undefined" || bridge.canSubmit
     readonly property string categoryTint: typeof bridge !== "undefined" ? bridge.categoryTint : "accent"
     readonly property bool hasError: typeof bridge !== "undefined" && bridge.errorMessage.length > 0
     readonly property bool detailsOpen: typeof bridge !== "undefined" && bridge.detailsExpanded
@@ -314,41 +315,124 @@ Window {
                     }
                 }
 
+                // ── Target User Badge (pkexec to a non-root user) ──
+                Rectangle {
+                    objectName: "targetUserChip"
+                    visible: root.isCommandPrompt && typeof bridge !== "undefined" && bridge.targetUserText.length > 0 && bridge.targetUserText !== "root"
+                    Layout.alignment: Qt.AlignHCenter
+                    height: 26
+                    radius: 13
+                    color: root.amberBg
+                    border.color: root.amberBorder
+                    border.width: 1
+                    implicitWidth: targetUserLabel.implicitWidth + 20
+
+                    Text {
+                        id: targetUserLabel
+                        anchors.centerIn: parent
+                        text: "Target user: " + (typeof bridge !== "undefined" ? bridge.targetUserText : "")
+                        color: root.amberFg
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                }
+
                 // ── Always-Visible Full Monospace Command Box (pkexec mode, NEVER elided) ──
                 Rectangle {
                     objectName: "commandBox"
                     visible: root.isCommandPrompt
                     Layout.fillWidth: true
-                    implicitHeight: Math.min(132, Math.max(40, cmdText.implicitHeight + 20))
+                    implicitHeight: root.commandMissing
+                        ? Math.max(54, missingWarnText.implicitHeight + 22)
+                        : Math.min(180, Math.max(44, cmdCol.implicitHeight + 20))
                     radius: 10
-                    color: root.detailsBoxBg
-                    border.color: root.pal.borderSubtle
+                    color: root.commandMissing ? root.amberBg : root.detailsBoxBg
+                    border.color: root.commandMissing ? root.amberBorder : root.pal.borderSubtle
                     border.width: 1
                     clip: true
 
+                    Text {
+                        id: missingWarnText
+                        visible: root.commandMissing
+                        anchors.fill: parent
+                        anchors.margins: 11
+                        verticalAlignment: Text.AlignVCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: "Command could not be read reliably.\nOpen Details below before running."
+                        color: root.amberFg
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+
                     Flickable {
+                        visible: !root.commandMissing
                         anchors.fill: parent
                         anchors.margins: 10
                         contentWidth: width
-                        contentHeight: cmdText.implicitHeight
+                        contentHeight: cmdCol.implicitHeight
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
 
-                        Text {
-                            id: cmdText
-                            objectName: "commandBoxText"
+                        ColumnLayout {
+                            id: cmdCol
                             width: parent.width
-                            text: (typeof bridge !== "undefined" && bridge.commandText.length > 0)
-                                  ? bridge.commandText
-                                  : "Command details were not provided by polkit."
-                            color: (typeof bridge !== "undefined" && bridge.commandText.length > 0)
-                                   ? (root.isDark ? "#E7C582" : "#78350F")
-                                   : root.pal.textSecondary
-                            font.family: "monospace"
-                            font.pixelSize: 12
-                            wrapMode: Text.WrapAnywhere
-                            horizontalAlignment: (typeof bridge !== "undefined" && bridge.commandText.length > 0)
-                                                 ? Text.AlignLeft : Text.AlignHCenter
+                            spacing: 6
+
+                            Text {
+                                id: cmdText
+                                objectName: "commandBoxText"
+                                Layout.fillWidth: true
+                                text: (typeof bridge !== "undefined") ? bridge.commandText : ""
+                                color: root.isDark ? "#E7C582" : "#78350F"
+                                font.family: "monospace"
+                                font.pixelSize: 12
+                                wrapMode: Text.WrapAnywhere
+                            }
+
+                            // Explicit per-argument boundaries when argv has multiple tokens.
+                            ColumnLayout {
+                                visible: typeof bridge !== "undefined" && bridge.commandArgs.length > 1
+                                Layout.fillWidth: true
+                                spacing: 3
+
+                                Repeater {
+                                    model: (typeof bridge !== "undefined") ? bridge.commandArgs : []
+                                    delegate: Rectangle {
+                                        required property int index
+                                        required property string modelData
+                                        Layout.fillWidth: true
+                                        implicitHeight: argRowText.implicitHeight + 8
+                                        radius: 6
+                                        color: root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04)
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 7
+                                            anchors.rightMargin: 7
+                                            spacing: 6
+
+                                            Text {
+                                                text: "[" + index + "]"
+                                                color: root.pal.textDisabled
+                                                font.family: "monospace"
+                                                font.pixelSize: 10
+                                                Layout.alignment: Qt.AlignTop
+                                            }
+
+                                            Text {
+                                                id: argRowText
+                                                Layout.fillWidth: true
+                                                text: modelData.length === 0 ? "(empty)" : modelData
+                                                color: modelData.length === 0 ? root.pal.textDisabled : root.pal.textSecondary
+                                                font.family: "monospace"
+                                                font.pixelSize: 11
+                                                wrapMode: Text.WrapAnywhere
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -391,10 +475,10 @@ Window {
                                 verticalAlignment: TextInput.AlignVCenter
                                 enabled: typeof bridge === "undefined" || !bridge.busy
                                 Keys.onReturnPressed: {
-                                    if (typeof bridge !== "undefined") bridge.submitPassword(passwordField.text)
+                                    if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
                                 }
                                 Keys.onEnterPressed: {
-                                    if (typeof bridge !== "undefined") bridge.submitPassword(passwordField.text)
+                                    if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
                                 }
 
                                 Text {
@@ -562,6 +646,23 @@ Window {
                             }
 
                             Text {
+                                visible: typeof bridge !== "undefined" && bridge.commandFailReason.length > 0
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: "Command read warning: " + (typeof bridge !== "undefined" ? bridge.commandFailReason : "")
+                                color: root.amberFg
+                                font.pixelSize: 11
+                            }
+
+                            Text {
+                                visible: typeof bridge !== "undefined" && bridge.targetUserText.length > 0 && root.isCommandPrompt
+                                Layout.fillWidth: true
+                                text: "Run as user: " + (typeof bridge !== "undefined" ? bridge.targetUserText : "")
+                                color: root.pal.textSecondary
+                                font.pixelSize: 11
+                            }
+
+                            Text {
                                 visible: typeof bridge !== "undefined" && bridge.callerPidText.length > 0
                                 Layout.fillWidth: true
                                 text: "PID: " + (typeof bridge !== "undefined" ? bridge.callerPidText : "")
@@ -611,8 +712,8 @@ Window {
                         Layout.preferredWidth: 1
                         height: 42
                         radius: 10
-                        opacity: (typeof bridge !== "undefined" && bridge.busy) ? 0.6 : 1.0
-                        color: authMouse.containsMouse ? root.primaryBtnHover : root.primaryBtnColor
+                        opacity: root.canSubmit ? 1.0 : 0.45
+                        color: authMouse.containsMouse && root.canSubmit ? root.primaryBtnHover : root.primaryBtnColor
 
                         Text {
                             anchors.centerIn: parent
@@ -628,9 +729,9 @@ Window {
                             id: authMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            enabled: typeof bridge === "undefined" || !bridge.busy
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: if (typeof bridge !== "undefined") bridge.submitPassword(passwordField.text)
+                            enabled: root.canSubmit
+                            cursorShape: root.canSubmit ? Qt.PointingHandCursor : Qt.ForbiddenCursor
+                            onClicked: if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
                         }
                     }
                 }

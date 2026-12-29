@@ -3,6 +3,7 @@
 
 #include <QMap>
 #include <QString>
+#include <QStringList>
 #include <cstdint>
 #include <sys/types.h>
 
@@ -36,6 +37,15 @@ struct CallerVerifyOptions {
     bool skipRealpathForExe{false};
 };
 
+struct PkexecCmdlineInfo {
+    bool valid{false};
+    QString targetUser;        // "root" by default, or --user <name>
+    QString program;           // escaped program path/name
+    QStringList escapedArgs;   // each element is one escaped argv token (index 0 = program)
+    QString formattedCommand;  // full single-string escaped command with clear boundaries
+    QString failReason;
+};
+
 struct ActionDisplay {
     bool isCommandPrompt{false};
     QString headerTitle;
@@ -45,25 +55,35 @@ struct ActionDisplay {
     QString allowButtonText;
     QString appStatusText;
     QString commandText;
+    QStringList commandArgs;
+    QString targetUserText;
     QString programText;
     QString targetPackageText;
     bool commandMissing{false};
-    QString detailsSummary;
+    QString commandFailReason;
 };
 
 // Reads starttime (field 22) from a /proc/<pid>/stat file safely.
-// Returns true on success and writes the monotonic clock-tick start time.
 bool parseProcStatStartTime(const QByteArray& statContents, quint64& startTimeOut);
+
+// Reads effective UID (column 2 of Uid:) from a /proc/<pid>/status file safely.
+bool parseProcStatusEffectiveUid(const QByteArray& statusContents, uid_t& euidOut);
+
+// Escapes control characters, bidi overrides, backslashes, and quotes so nothing can be hidden.
+QString escapeCommandToken(const QByteArray& rawBytes);
+
+// Reads and validates /proc/<callerPid>/cmdline for org.freedesktop.policykit.exec ONLY.
+// Requires effective UID == requiredOwnerUid (0 in production), comm == "pkexec",
+// and unchanged process start time before and after reading.
+PkexecCmdlineInfo readPkexecCmdline(qint64 callerPid, const CallerVerifyOptions& opts = {});
 
 // Returns true when canonicalExePath is a known shell/script interpreter or wrapper.
 bool isInterpreterOrWrapper(const QString& canonicalExePath);
 
 // Extracts the absolute executable path (first token) from a .desktop Exec= value.
-// Returns empty string for relative paths, bare names, or wrapper invocations.
 QString extractAbsoluteDesktopExecPath(const QString& execLine);
 
 // Verifies the caller PID strictly. NEVER reads ~/.local/share/applications.
-// Production code must use the default options (root-owned, non-writable, /usr/share/applications).
 CallerInfo verifyCallerPid(qint64 pid, const CallerVerifyOptions& opts = {});
 
 // Builds honest user-facing dialog presentation strings from polkit inputs + verified caller.
@@ -71,6 +91,7 @@ CallerInfo verifyCallerPid(qint64 pid, const CallerVerifyOptions& opts = {});
 ActionDisplay buildActionDisplay(const QString& actionId,
                                  const QString& polkitMessage,
                                  const QMap<QString, QString>& detailValues,
-                                 const CallerInfo& caller);
+                                 const CallerInfo& caller,
+                                 const PkexecCmdlineInfo* pkexecCmd = nullptr);
 
 } // namespace tinexus::polkit

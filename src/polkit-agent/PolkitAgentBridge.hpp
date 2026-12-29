@@ -46,6 +46,7 @@ class PolkitAgentBridge : public QObject {
     Q_PROPERTY(bool isCommandPrompt READ isCommandPrompt NOTIFY stateChanged)
     Q_PROPERTY(bool appVerified READ appVerified NOTIFY stateChanged)
     Q_PROPERTY(bool commandMissing READ commandMissing NOTIFY stateChanged)
+    Q_PROPERTY(bool canSubmit READ canSubmit NOTIFY stateChanged)
     Q_PROPERTY(bool detailsExpanded READ detailsExpanded WRITE setDetailsExpanded NOTIFY detailsExpandedChanged)
     Q_PROPERTY(QString actionId READ actionId NOTIFY stateChanged)
     Q_PROPERTY(QString headerTitle READ headerTitle NOTIFY stateChanged)
@@ -58,6 +59,9 @@ class PolkitAgentBridge : public QObject {
     Q_PROPERTY(QString categoryIcon READ categoryIcon NOTIFY stateChanged)
     Q_PROPERTY(QString categoryTint READ categoryTint NOTIFY stateChanged)
     Q_PROPERTY(QString commandText READ commandText NOTIFY stateChanged)
+    Q_PROPERTY(QStringList commandArgs READ commandArgs NOTIFY stateChanged)
+    Q_PROPERTY(QString commandFailReason READ commandFailReason NOTIFY stateChanged)
+    Q_PROPERTY(QString targetUserText READ targetUserText NOTIFY stateChanged)
     Q_PROPERTY(QString programText READ programText NOTIFY stateChanged)
     Q_PROPERTY(QString targetPackageText READ targetPackageText NOTIFY stateChanged)
     Q_PROPERTY(QString callerPidText READ callerPidText NOTIFY stateChanged)
@@ -84,6 +88,7 @@ public:
     bool isCommandPrompt() const { return m_isCommandPrompt; }
     bool appVerified() const { return m_appVerified; }
     bool commandMissing() const { return m_commandMissing; }
+    bool canSubmit() const { return !m_busy && (!m_isCommandPrompt || !m_commandMissing || m_detailsExpanded); }
     bool detailsExpanded() const { return m_detailsExpanded; }
     void setDetailsExpanded(bool expanded);
 
@@ -98,6 +103,9 @@ public:
     QString categoryIcon() const { return m_categoryIcon; }
     QString categoryTint() const { return m_categoryTint; }
     QString commandText() const { return m_commandText; }
+    QStringList commandArgs() const { return m_commandArgs; }
+    QString commandFailReason() const { return m_commandFailReason; }
+    QString targetUserText() const { return m_targetUserText; }
     QString programText() const { return m_programText; }
     QString targetPackageText() const { return m_targetPackageText; }
     QString callerPidText() const { return m_callerPidText; }
@@ -173,6 +181,9 @@ private:
     QString m_categoryIcon{QStringLiteral("polkit-shield-lock")};
     QString m_categoryTint{QStringLiteral("accent")};
     QString m_commandText;
+    QStringList m_commandArgs;
+    QString m_commandFailReason;
+    QString m_targetUserText;
     QString m_programText;
     QString m_targetPackageText;
     QString m_callerPidText;

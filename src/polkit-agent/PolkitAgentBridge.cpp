@@ -83,6 +83,7 @@ void PolkitAgentBridge::setDetailsExpanded(bool expanded) {
     if (m_detailsExpanded != expanded) {
         m_detailsExpanded = expanded;
         emit detailsExpandedChanged();
+        emit stateChanged();
     }
 }
 
@@ -217,13 +218,23 @@ void PolkitAgentBridge::handleInitiate(const QString& actionId,
     const qint64 subjectPid = subjectPidStr.toLongLong(&pidOk);
     const CallerInfo caller = verifyCallerPid(pidOk ? subjectPid : 0);
 
+    bool callerPidOk = false;
+    const qint64 callerPid = callerPidStr.toLongLong(&callerPidOk);
+    PkexecCmdlineInfo pkexecCmd;
+    const PkexecCmdlineInfo* pkexecPtr = nullptr;
+    if (actionId == QStringLiteral("org.freedesktop.policykit.exec") && callerPidOk) {
+        pkexecCmd = readPkexecCmdline(callerPid);
+        pkexecPtr = &pkexecCmd;
+    }
+
     tinexus::log::info(
-        "[PolkitAgent] initiate action='{}' detail_keys=[{}] subject_pid='{}' caller_pid='{}' verified={} reason='{}'",
+        "[PolkitAgent] initiate action='{}' detail_keys=[{}] subject_pid='{}' caller_pid='{}' verified={} cmd_valid={} reason='{}'",
         actionId.toStdString(),
         detailKeys.join(QStringLiteral(",")).toStdString(),
         subjectPidStr.toStdString(),
         callerPidStr.toStdString(),
         caller.isVerifiedApp() ? "true" : "false",
+        pkexecCmd.valid ? "true" : "false",
         caller.rejectReason.toStdString());
 
     QMap<QString, QString> detailValues;
@@ -235,7 +246,7 @@ void PolkitAgentBridge::handleInitiate(const QString& actionId,
         }
     }
 
-    const ActionDisplay display = buildActionDisplay(actionId, message, detailValues, caller);
+    const ActionDisplay display = buildActionDisplay(actionId, message, detailValues, caller, pkexecPtr);
 
     m_identity = chosen;
     m_cookie = cookie;
@@ -253,6 +264,9 @@ void PolkitAgentBridge::handleInitiate(const QString& actionId,
     m_categoryIcon = display.categoryIcon;
     m_categoryTint = display.categoryTint;
     m_commandText = display.commandText;
+    m_commandArgs = display.commandArgs;
+    m_commandFailReason = display.commandFailReason;
+    m_targetUserText = display.targetUserText;
     m_commandMissing = display.commandMissing;
     m_programText = display.programText;
     m_targetPackageText = display.targetPackageText;
@@ -266,7 +280,8 @@ void PolkitAgentBridge::handleInitiate(const QString& actionId,
     m_cancelled = false;
     m_busy = false;
     m_authAttempts = 0;
-    m_detailsExpanded = display.commandMissing;
+    // Keep Details CLOSED when command cannot be read so Run stays disabled until user opens Details.
+    m_detailsExpanded = false;
     m_active = true;
 
     setWindowInteractive(true);
@@ -358,7 +373,7 @@ void PolkitAgentBridge::handleCancelFromDaemon() {
 }
 
 void PolkitAgentBridge::submitPassword(const QString& password) {
-    if (!m_active || !m_session || m_busy) return;
+    if (!m_active || !m_session || !canSubmit()) return;
     m_busy = true;
     m_errorMessage.clear();
     emit stateChanged();

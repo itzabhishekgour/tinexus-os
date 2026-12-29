@@ -23,6 +23,7 @@ class StubPolkitBridge : public QObject {
     Q_PROPERTY(bool isCommandPrompt READ isCommandPrompt NOTIFY stateChanged)
     Q_PROPERTY(bool appVerified READ appVerified NOTIFY stateChanged)
     Q_PROPERTY(bool commandMissing READ commandMissing NOTIFY stateChanged)
+    Q_PROPERTY(bool canSubmit READ canSubmit NOTIFY stateChanged)
     Q_PROPERTY(bool detailsExpanded READ detailsExpanded NOTIFY stateChanged)
     Q_PROPERTY(QString actionId READ actionId NOTIFY stateChanged)
     Q_PROPERTY(QString headerTitle READ headerTitle NOTIFY stateChanged)
@@ -35,6 +36,9 @@ class StubPolkitBridge : public QObject {
     Q_PROPERTY(QString categoryIcon READ categoryIcon NOTIFY stateChanged)
     Q_PROPERTY(QString categoryTint READ categoryTint NOTIFY stateChanged)
     Q_PROPERTY(QString commandText READ commandText NOTIFY stateChanged)
+    Q_PROPERTY(QStringList commandArgs READ commandArgs NOTIFY stateChanged)
+    Q_PROPERTY(QString commandFailReason READ commandFailReason NOTIFY stateChanged)
+    Q_PROPERTY(QString targetUserText READ targetUserText NOTIFY stateChanged)
     Q_PROPERTY(QString programText READ programText NOTIFY stateChanged)
     Q_PROPERTY(QString targetPackageText READ targetPackageText NOTIFY stateChanged)
     Q_PROPERTY(QString callerPidText READ callerPidText NOTIFY stateChanged)
@@ -67,6 +71,9 @@ public:
     QString m_categoryIcon;
     QString m_categoryTint;
     QString m_commandText;
+    QStringList m_commandArgs;
+    QString m_commandFailReason;
+    QString m_targetUserText;
     QString m_programText;
     QString m_targetPackageText;
     QString m_callerPidText;
@@ -89,6 +96,7 @@ public:
     bool isCommandPrompt() const { return m_isCommandPrompt; }
     bool appVerified() const { return m_appVerified; }
     bool commandMissing() const { return m_commandMissing; }
+    bool canSubmit() const { return !m_busy && (!m_isCommandPrompt || !m_commandMissing || m_detailsExpanded); }
     bool detailsExpanded() const { return m_detailsExpanded; }
     QString actionId() const { return m_actionId; }
     QString headerTitle() const { return m_headerTitle; }
@@ -101,6 +109,9 @@ public:
     QString categoryIcon() const { return m_categoryIcon; }
     QString categoryTint() const { return m_categoryTint; }
     QString commandText() const { return m_commandText; }
+    QStringList commandArgs() const { return m_commandArgs; }
+    QString commandFailReason() const { return m_commandFailReason; }
+    QString targetUserText() const { return m_targetUserText; }
     QString programText() const { return m_programText; }
     QString targetPackageText() const { return m_targetPackageText; }
     QString callerPidText() const { return m_callerPidText; }
@@ -173,6 +184,9 @@ int main(int argc, char* argv[]) {
         bridge.m_detailsExpanded = false;
         bridge.m_commandMissing = false;
         bridge.m_commandText.clear();
+        bridge.m_commandArgs.clear();
+        bridge.m_commandFailReason.clear();
+        bridge.m_targetUserText.clear();
         bridge.m_programText.clear();
         bridge.m_targetPackageText.clear();
         bridge.m_callerPidText = QStringLiteral("48426");
@@ -216,6 +230,8 @@ int main(int argc, char* argv[]) {
             bridge.m_categoryIcon = QStringLiteral("dialog-warning");
             bridge.m_categoryTint = QStringLiteral("amber");
             bridge.m_commandText = QStringLiteral("/usr/bin/systemctl restart bluetooth.service");
+            bridge.m_commandArgs = QStringList{QStringLiteral("/usr/bin/systemctl"), QStringLiteral("restart"), QStringLiteral("bluetooth.service")};
+            bridge.m_targetUserText = QStringLiteral("root");
             bridge.m_allowButtonText = QStringLiteral("Run");
         } else {
             // State 4: Unidentified caller + wrong password + expanded details
@@ -278,6 +294,43 @@ int main(int argc, char* argv[]) {
     bridge.toggleDetails();
     waitFrames();
     assert(bridge.m_detailsExpanded);
+
+    // Functional check: unreadable pkexec command keeps Run disabled until Details is opened.
+    setState(2, true);
+    bridge.m_commandText.clear();
+    bridge.m_commandArgs.clear();
+    bridge.m_commandMissing = true;
+    bridge.m_commandFailReason = QStringLiteral("pkexec caller is not running as root");
+    bridge.m_detailsExpanded = false;
+    bridge.notify();
+    waitFrames(40);
+    assert(!bridge.canSubmit());
+    if (!outDir.isEmpty()) {
+        const QImage img = win->grabWindow();
+        assert(!img.isNull());
+        assert(img.save(outDir + QStringLiteral("/03_pkexec_unreadable_dark.png")));
+    }
+    bridge.toggleDetails();
+    waitFrames(40);
+    assert(bridge.canSubmit());
+
+    // Render non-root target user state with explicit argument boundaries & escaped control chars.
+    setState(2, true);
+    bridge.m_headerTitle = QStringLiteral("Run a command as nobody");
+    bridge.m_targetUserText = QStringLiteral("nobody");
+    bridge.m_commandText = QStringLiteral("/bin/echo \"hello world\" \"tab\\there\\x1b[31m\"");
+    bridge.m_commandArgs = QStringList{
+        QStringLiteral("/bin/echo"),
+        QStringLiteral("hello world"),
+        QStringLiteral("tab\\there\\x1b[31m")
+    };
+    bridge.notify();
+    waitFrames(40);
+    if (!outDir.isEmpty()) {
+        const QImage img = win->grabWindow();
+        assert(!img.isNull());
+        assert(img.save(outDir + QStringLiteral("/03_pkexec_nonroot_dark.png")));
+    }
 
     // Functional check: Long command is preserved verbatim in commandBoxText (never elided).
     setState(2, true);
