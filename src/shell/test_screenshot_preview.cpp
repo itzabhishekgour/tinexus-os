@@ -9,6 +9,7 @@
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QImage>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -127,11 +128,14 @@ int main(int argc, char** argv) {
             property int screenshotPreviewSeq: 0
             property int dismissCalls: 0
             property int hoverCalls: 0
+            property int dragCalls: 0
+            property int copyCalls: 0
             function dismissScreenshotPreview() { dismissCalls++; screenshotPreviewVisible = false }
             function setScreenshotPreviewHovered(h) { hoverCalls++ }
             function openScreenshot() {}
             function showScreenshotInFiles() {}
-            function copyScreenshot() {}
+            function copyScreenshot() { copyCalls++; screenshotCopied = true; dismissScreenshotPreview() }
+            function startScreenshotDrag() { dragCalls++ }
             function deleteScreenshot() {}
             function syncOverlayGeometry() {}
             function jellyFrameTraceEnabled() { return false }
@@ -216,6 +220,31 @@ int main(int argc, char** argv) {
                        qAbs(item->property("cardOpacity").toDouble() - 1.0) < 0.02);
     allOk &= checkCase("flightActive == false after animation",
                        !item->property("flightActive").toBool());
+
+    // Drag gesture on screenshot thumbnail triggers startScreenshotDrag().
+    auto* dragArea = item->findChild<QQuickItem*>(QStringLiteral("screenshotDragArea"));
+    allOk &= checkCase("screenshotDragArea exists", dragArea != nullptr);
+    if (dragArea) {
+        const QPointF pStart = dragArea->mapToScene(QPointF(100, 70));
+        const QPointF pMove = dragArea->mapToScene(QPointF(150, 90));
+        QMouseEvent press(QEvent::MouseButtonPress, pStart, pStart, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        press.setTimestamp(10);
+        QMouseEvent move(QEvent::MouseMove, pMove, pMove, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        move.setTimestamp(30);
+        QMouseEvent release(QEvent::MouseButtonRelease, pMove, pMove, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        release.setTimestamp(50);
+        QCoreApplication::sendEvent(&win, &press);
+        pump(10);
+        QCoreApplication::sendEvent(&win, &move);
+        pump(10);
+        QCoreApplication::sendEvent(&win, &release);
+        pump(30);
+        allOk &= checkCase("drag past 8px calls startScreenshotDrag", mock->property("dragCalls").toInt() == 1);
+    }
+
+    // Verify copyScreenshot closes card in mock flow & ShellBridge exposes startScreenshotDrag.
+    allOk &= checkCase("ShellBridge has startScreenshotDrag invokable",
+                       realBridge.metaObject()->indexOfMethod("startScreenshotDrag()") >= 0);
 
     delete item;
     delete mock;

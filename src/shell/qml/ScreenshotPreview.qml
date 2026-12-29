@@ -336,20 +336,28 @@ Item {
             }
         }
 
-        DragHandler {
-            target: null
-            yAxis.enabled: false
-            onTranslationChanged: {
-                if (active) {
-                    root.swipeX = Math.max(0.0, translation.x);
-                }
+        // Press-and-drag anywhere on the card body starts a real Wayland image drag-and-drop.
+        MouseArea {
+            id: cardDragArea
+            anchors.fill: parent
+            z: -1
+            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            property real pressX: 0
+            property real pressY: 0
+            property bool dragLaunched: false
+            onPressed: function(mouse) {
+                pressX = mouse.x;
+                pressY = mouse.y;
+                dragLaunched = false;
             }
-            onActiveChanged: {
-                if (!active) {
-                    if (root.swipeX > 70.0 && typeof bridge !== "undefined" && typeof bridge.dismissScreenshotPreview === "function") {
-                        bridge.dismissScreenshotPreview();
-                    } else {
-                        swipeBackAnim.restart();
+            onPositionChanged: function(mouse) {
+                if (!pressed || dragLaunched) return;
+                const dx = mouse.x - pressX;
+                const dy = mouse.y - pressY;
+                if ((dx * dx + dy * dy) >= 64) { // 8 px drag threshold
+                    dragLaunched = true;
+                    if (typeof bridge !== "undefined" && typeof bridge.startScreenshotDrag === "function") {
+                        bridge.startScreenshotDrag();
                     }
                 }
             }
@@ -426,12 +434,34 @@ Item {
             }
 
             MouseArea {
+                id: thumbDragMouse
+                objectName: "screenshotDragArea"
                 anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
+                preventStealing: true
+                cursorShape: pressed ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                 Accessible.role: Accessible.Button
-                Accessible.name: qsTr("Open screenshot")
+                Accessible.name: qsTr("Open or drag screenshot")
+                property real pressX: 0
+                property real pressY: 0
+                property bool dragLaunched: false
+                onPressed: function(mouse) {
+                    pressX = mouse.x;
+                    pressY = mouse.y;
+                    dragLaunched = false;
+                }
+                onPositionChanged: function(mouse) {
+                    if (!pressed || dragLaunched) return;
+                    const dx = mouse.x - pressX;
+                    const dy = mouse.y - pressY;
+                    if ((dx * dx + dy * dy) >= 64) { // 8 px drag threshold
+                        dragLaunched = true;
+                        if (typeof bridge !== "undefined" && typeof bridge.startScreenshotDrag === "function") {
+                            bridge.startScreenshotDrag();
+                        }
+                    }
+                }
                 onClicked: {
-                    if (typeof bridge !== "undefined" && typeof bridge.openScreenshot === "function") {
+                    if (!dragLaunched && typeof bridge !== "undefined" && typeof bridge.openScreenshot === "function") {
                         bridge.openScreenshot();
                     }
                 }

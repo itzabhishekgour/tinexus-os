@@ -408,6 +408,7 @@ public slots:
     Q_INVOKABLE void showScreenshotInFiles();
     Q_INVOKABLE void copyScreenshot();
     Q_INVOKABLE void deleteScreenshot();
+    Q_INVOKABLE void startScreenshotDrag();
 
     bool screenshotPreviewVisible() const { return m_screenshotPreviewVisible; }
     QString screenshotPreviewPath() const { return m_screenshotPreviewPath; }
@@ -613,6 +614,7 @@ private:
     bool    m_screenshotCopied{false};
     bool    m_screenshotHovered{false};
     int     m_screenshotPreviewSeq{0};
+    bool    m_screenshotDragActive{false};
     QTimer  m_screenshotTimer;
 
     QVariantList m_notifications;

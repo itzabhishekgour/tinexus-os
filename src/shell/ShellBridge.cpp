@@ -33,7 +33,14 @@
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
 #include <QtCore/QThread>
+#include <QtCore/QMimeData>
+#include <QtGui/QDrag>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
+#include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <QtGui/QPen>
+#include <QtGui/QPixmap>
 #include <QtQuick/QQuickWindow>
 #include <QtNetwork/QLocalSocket>
 #include <QtDBus/QDBusInterface>
@@ -3738,6 +3745,14 @@ void ShellBridge::copyScreenshot() {
     proc->setStandardErrorFile(QProcess::nullDevice());
     QPointer<ShellBridge> self(this);
     const int seq = m_screenshotPreviewSeq;
+    connect(proc, &QProcess::errorOccurred, this, [self, proc, seq](QProcess::ProcessError) {
+        if (!self || self->m_screenshotPreviewSeq != seq) {
+            proc->deleteLater();
+            return;
+        }
+        tinexus::log::warn("[Shell] wl-copy failed to launch for screenshot copy");
+        proc->deleteLater();
+    });
     connect(proc, &QProcess::finished, this, [self, proc, seq](int exitCode, QProcess::ExitStatus status) {
         proc->deleteLater();
         if (!self || self->m_screenshotPreviewSeq != seq) return;
@@ -3746,9 +3761,71 @@ void ShellBridge::copyScreenshot() {
                 self->m_screenshotCopied = true;
                 emit self->screenshotPreviewChanged();
             }
+            self->dismissScreenshotPreview();
         }
     });
     proc->start(wlCopyBin, {QStringLiteral("--type"), QStringLiteral("image/png")});
+}
+
+void ShellBridge::startScreenshotDrag() {
+    if (m_screenshotDragActive || !m_screenshotPreviewVisible) return;
+    QString canonical;
+    if (!isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        dismissScreenshotPreview();
+        return;
+    }
+
+    constexpr qint64 kMaxDragInlineBytes = 32LL * 1024LL * 1024LL;
+    m_screenshotDragActive = true;
+    m_screenshotTimer.stop();
+    const int seq = m_screenshotPreviewSeq;
+
+    auto* mime = new QMimeData();
+    mime->setUrls({QUrl::fromLocalFile(canonical)});
+
+    QImage img;
+    QFile f(canonical);
+    if (f.size() > 0 && f.size() <= kMaxDragInlineBytes && f.open(QIODevice::ReadOnly)) {
+        const QByteArray pngBytes = f.readAll();
+        f.close();
+        if (!pngBytes.isEmpty()) {
+            mime->setData(QStringLiteral("image/png"), pngBytes);
+            img.loadFromData(pngBytes, "PNG");
+            if (!img.isNull()) {
+                mime->setImageData(img);
+            }
+        }
+    }
+
+    auto* drag = new QDrag(this);
+    drag->setMimeData(mime);
+    if (!img.isNull()) {
+        const QSize targetSize = img.size().scaled(220, 140, Qt::KeepAspectRatio);
+        QPixmap dragPm(targetSize);
+        dragPm.fill(Qt::transparent);
+        QPainter p(&dragPm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        QPainterPath clipPath;
+        clipPath.addRoundedRect(QRectF(0, 0, targetSize.width(), targetSize.height()), 12, 12);
+        p.setClipPath(clipPath);
+        p.drawImage(QRectF(0, 0, targetSize.width(), targetSize.height()), img);
+        p.setClipping(false);
+        p.setPen(QPen(QColor(255, 255, 255, 90), 1.5));
+        p.drawRoundedRect(QRectF(0.75, 0.75, targetSize.width() - 1.5, targetSize.height() - 1.5), 11.5, 11.5);
+        p.end();
+        drag->setPixmap(dragPm);
+        drag->setHotSpot(dragPm.rect().center());
+    }
+
+    const Qt::DropAction action = drag->exec(Qt::CopyAction);
+    m_screenshotDragActive = false;
+    if (m_screenshotPreviewSeq != seq) return;
+    if (action != Qt::IgnoreAction) {
+        dismissScreenshotPreview();
+    } else if (m_screenshotPreviewVisible && !m_screenshotHovered) {
+        m_screenshotTimer.start(2500);
+    }
 }
 
 void ShellBridge::deleteScreenshot() {
