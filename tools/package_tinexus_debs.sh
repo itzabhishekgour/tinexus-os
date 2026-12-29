@@ -1141,18 +1141,9 @@ if [ -f "$PROJECT_DIR/data/calamares/scripts/tinexus-installer" ]; then
     chmod 0755 "$APPS_DIR/usr/bin/tinexus-installer"
 fi
 
-cat > "$APPS_DIR/usr/share/applications/tinexus-installer.desktop" << 'EOF'
-[Desktop Entry]
-Name=Install Tinexus OS
-GenericName=Live System Installer
-Comment=Install Tinexus OS permanently to your storage drive
-Exec=/usr/bin/tinexus-installer
-Icon=system-software-install
-Terminal=false
-Type=Application
-Categories=System;Utility;Core;
-StartupNotify=true
-EOF
+# NOTE: /usr/share/applications/tinexus-installer.desktop is intentionally NOT shipped
+# in tinexus-apps so installed systems never show "Install Tinexus OS" in the launcher.
+# tools/build_release_iso.sh creates it exclusively inside the live ISO rootfs.
 
 # Hide upstream calamares.desktop via /usr/local override (never mutates calamares-data file)
 if [ -f "$PROJECT_DIR/data/applications/calamares-override.desktop" ]; then

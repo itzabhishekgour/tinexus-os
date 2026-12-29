@@ -986,8 +986,25 @@ EOF_PROFILE
         cp -f "$PROJECT_DIR/data/applications/calamares-override.desktop" "$ROOTFS_DIR/usr/local/share/applications/calamares.desktop"
         chmod 0644 "$ROOTFS_DIR/usr/local/share/applications/calamares.desktop"
     fi
-    if [ -f "$ROOTFS_DIR/usr/share/applications/tinexus-installer.desktop" ]; then
-        mkdir -p "$ROOTFS_DIR/home/tinexus/Desktop" "$ROOTFS_DIR/home/tinexus/.config/tinexus"
+    # Create live-only "Install Tinexus OS" launcher entry, Desktop shortcut, and Dock pin.
+    # tinexus-apps deb intentionally does NOT ship tinexus-installer.desktop so installed
+    # systems never display it in the launcher; it exists exclusively in the live image.
+    mkdir -p "$ROOTFS_DIR/usr/share/applications" "$ROOTFS_DIR/home/tinexus/Desktop" "$ROOTFS_DIR/home/tinexus/.config/tinexus"
+    cat > "$ROOTFS_DIR/usr/share/applications/tinexus-installer.desktop" << 'EOF_LIVE_DESKTOP'
+[Desktop Entry]
+Name=Install Tinexus OS
+GenericName=Live System Installer
+Comment=Install Tinexus OS permanently to your storage drive
+Exec=/usr/bin/tinexus-installer
+Icon=system-software-install
+Terminal=false
+Type=Application
+Categories=System;Utility;Core;
+StartupNotify=true
+EOF_LIVE_DESKTOP
+    chmod 0644 "$ROOTFS_DIR/usr/share/applications/tinexus-installer.desktop"
+
+    if [ -x "$ROOTFS_DIR/usr/bin/tinexus-installer" ]; then
         install -m 0755 "$ROOTFS_DIR/usr/share/applications/tinexus-installer.desktop" \
             "$ROOTFS_DIR/home/tinexus/Desktop/tinexus-installer.desktop"
         # Live-only pinned Dock entry (tinexus-desktop is disabled by default, so the Dock
@@ -1040,7 +1057,7 @@ EOF_LIVE_DOCK
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             chown -R tinexus:tinexus /home/tinexus
     else
-        fatal "Missing /usr/share/applications/tinexus-installer.desktop in rootfs!"
+        fatal "Missing executable /usr/bin/tinexus-installer in rootfs!"
     fi
 
     # Stage Tinexus systemd services, targets, and presets

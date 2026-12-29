@@ -1443,6 +1443,8 @@ target_link_libraries(unit_test_shutdown_inhibitor PRIVATE
     systemd
 )
 add_test(NAME unit_test_shutdown_inhibitor COMMAND unit_test_shutdown_inhibitor)
+add_test(NAME unit_test_installer_live_only
+    COMMAND sh "${CMAKE_SOURCE_DIR}/tests/unit/test_installer_live_only.sh" "${CMAKE_SOURCE_DIR}")
 
 # ── Shell Integration Suite ──────────────────────────────────────────────────────
 # test-shell-integration: validates all blockers for tinexus-shell, tinexus-dock,

@@ -427,17 +427,18 @@ void dispatch_message(int sender_fd,
     // Includes payload file descriptor via SCM_RIGHTS.
     // -----------------------------------------------------------------------
     case MT::SYS_INSTALL_REQUEST:
+        // Legacy signed .txapp install route retired; /usr/bin/tinexus-installer is the
+        // live-only Calamares OS installer script and never sends IPC install requests.
+        tinexus::log::warn("[ipcd] Rejected legacy SYS_INSTALL_REQUEST (retired route)");
+        send_frame(sender_fd, MT::SYS_INSTALL_FAILED, hdr.sequence_id, nullptr, 0);
+        break;
     case MT::SYS_UNINSTALL_REQUEST: {
         auto peer = tinexus::ipcd::security::PeerValidator::get_peer_identity(sender_fd);
-        std::string expected_binary = (hdr.msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) 
-                                      ? "/usr/bin/tinexus-installer" 
-                                      : "/usr/bin/tinexus-files";
+        const std::string expected_binary = "/usr/bin/tinexus-files";
         if (!peer || peer->executable_path != expected_binary) {
             tinexus::log::error("[ipcd] Rejected MSG_TYPE {}: Unauthorized binary '{}'", 
                                 raw_msg_type, peer ? peer->executable_path : "unknown");
-            MT err_type = (raw_msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) 
-                          ? MT::SYS_INSTALL_FAILED : MT::SYS_UNINSTALL_FAILED;
-            send_frame(sender_fd, err_type, hdr.sequence_id, nullptr, 0);
+            send_frame(sender_fd, MT::SYS_UNINSTALL_FAILED, hdr.sequence_id, nullptr, 0);
             break;
         }
 
@@ -448,13 +449,11 @@ void dispatch_message(int sender_fd,
             fwd_hdr.flags = static_cast<uint16_t>(sender_fd & 0xFFFF);
             if (!send_frame(svc->provider_fd, static_cast<MT>(fwd_hdr.msg_type), fwd_hdr.sequence_id, payload.data(), static_cast<uint32_t>(payload.size()), fds)) {
                 tinexus::log::warn("[ipcd] Failed to forward MSG_TYPE {}", raw_msg_type);
-                MT err_type = (raw_msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) ? MT::SYS_INSTALL_FAILED : MT::SYS_UNINSTALL_FAILED;
-                send_frame(sender_fd, err_type, hdr.sequence_id, nullptr, 0);
+                send_frame(sender_fd, MT::SYS_UNINSTALL_FAILED, hdr.sequence_id, nullptr, 0);
             }
         } else {
             tinexus::log::warn("[ipcd] MSG_TYPE {} received but 'supervisor' not registered", raw_msg_type);
-            MT err_type = (raw_msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) ? MT::SYS_INSTALL_FAILED : MT::SYS_UNINSTALL_FAILED;
-            send_frame(sender_fd, err_type, hdr.sequence_id, nullptr, 0);
+            send_frame(sender_fd, MT::SYS_UNINSTALL_FAILED, hdr.sequence_id, nullptr, 0);
         }
         break;
     }

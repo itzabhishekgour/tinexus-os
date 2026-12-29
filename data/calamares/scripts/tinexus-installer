@@ -38,6 +38,31 @@ resolve_theme_mode() {
     fi
 }
 
+show_error() {
+    _msg="$1"
+    printf '[tinexus-installer] ERROR: %s\n' "$_msg" >&2
+    if command -v kdialog >/dev/null 2>&1 && [ -n "${DISPLAY:-${WAYLAND_DISPLAY:-}}" ]; then
+        kdialog --title "Tinexus OS Installer" --error "$_msg" 2>/dev/null || true
+    elif command -v notify-send >/dev/null 2>&1; then
+        notify-send -u critical "Tinexus OS Installer" "$_msg" 2>/dev/null || true
+    fi
+}
+
+is_live_media() {
+    if [ -r /proc/cmdline ] && tr ' ' '\n' < /proc/cmdline | grep -Eq '^(boot=casper|live|toram)$'; then
+        return 0
+    fi
+    if [ -r /run/live/medium/live/rootfs.squashfs ] && [ -s /run/live/medium/live/rootfs.squashfs ]; then
+        return 0
+    fi
+    return 1
+}
+
+if ! is_live_media; then
+    show_error "Tinexus OS is already installed. The system installer can only run from live installation media."
+    exit 1
+fi
+
 if [ "$(id -u)" -ne 0 ]; then
     mode=$(resolve_theme_mode)
     exec sudo -E env TINEXUS_INSTALLER_THEME="$mode" /usr/bin/tinexus-installer "$@"
@@ -78,16 +103,6 @@ EOF_JS
         mv -f "$BRAND_DIR/showTheme.js.tmp" "$BRAND_DIR/showTheme.js"
     fi
 fi
-
-show_error() {
-    _msg="$1"
-    printf '[tinexus-installer] ERROR: %s\n' "$_msg" >&2
-    if command -v kdialog >/dev/null 2>&1 && [ -n "${DISPLAY:-${WAYLAND_DISPLAY:-}}" ]; then
-        kdialog --title "Tinexus OS Installer" --error "$_msg" 2>/dev/null || true
-    elif command -v notify-send >/dev/null 2>&1; then
-        notify-send -u critical "Tinexus OS Installer" "$_msg" 2>/dev/null || true
-    fi
-}
 
 # Safety guard: refuse to launch Calamares if the live squashfs image is missing/unreadable
 if [ -x /usr/bin/tinexus-installer-preflight ]; then

@@ -35,8 +35,45 @@ fi
 rm -f /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf
 rmdir /etc/systemd/system/serial-getty@ttyS0.service.d 2>/dev/null || true
 passwd -l root >/dev/null 2>&1 || true
-rm -f /home/*/Desktop/tinexus-installer.desktop /etc/skel/Desktop/tinexus-installer.desktop /home/*/Desktop/calamares.desktop /etc/skel/Desktop/calamares.desktop
+rm -f /usr/share/applications/tinexus-installer.desktop /home/*/Desktop/tinexus-installer.desktop /etc/skel/Desktop/tinexus-installer.desktop /home/*/Desktop/calamares.desktop /etc/skel/Desktop/calamares.desktop
 rm -f /home/tinexus/.config/tinexus/dock.toml
+
+# Strip any live-only tinexus-installer pin from existing user/skel dock configs (atomic write).
+for dock_cfg in /home/*/.config/tinexus/dock.toml /etc/skel/.config/tinexus/dock.toml; do
+    [ -f "$dock_cfg" ] || continue
+    if grep -Eq 'tinexus-installer' "$dock_cfg" 2>/dev/null; then
+        tmp_cfg="${dock_cfg}.tmp.$$"
+        awk '
+            function flush_block() {
+                if (in_block && !drop_block) {
+                    printf "%s", block
+                }
+                block = ""
+                in_block = 0
+                drop_block = 0
+            }
+            /^[[:space:]]*\[\[pinned\]\][[:space:]]*$/ {
+                flush_block()
+                in_block = 1
+                block = $0 "\n"
+                next
+            }
+            in_block {
+                block = block $0 "\n"
+                if ($0 ~ /^[[:space:]]*(app_id|exec)[[:space:]]*=.*tinexus-installer/) {
+                    drop_block = 1
+                }
+                next
+            }
+            { print }
+            END { flush_block() }
+        ' "$dock_cfg" > "$tmp_cfg" && {
+            chown --reference="$dock_cfg" "$tmp_cfg" 2>/dev/null || true
+            chmod --reference="$dock_cfg" "$tmp_cfg" 2>/dev/null || true
+            mv -f "$tmp_cfg" "$dock_cfg"
+        } || rm -f "$tmp_cfg"
+    fi
+done
 
 # 2. Ensure installed system boots cleanly to SDDM Wayland (graphical.target) and retires legacy seatd/session units
 systemctl set-default graphical.target
