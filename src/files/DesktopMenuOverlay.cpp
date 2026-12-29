@@ -91,7 +91,7 @@ void DesktopMenuOverlay::configureLayerShell(QScreen* screen) {
             lsWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
             lsWin->setScope(QStringLiteral("tinexus-desktop-menu"));
             if (screen) {
-                lsWin->setScreenConfiguration(LayerShellQt::Window::ScreenFromQWindow);
+                lsWin->setScreen(screen);
             }
         }
     }

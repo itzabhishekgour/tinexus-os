@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <pwd.h>
+#include <charconv>
 #include <climits>
 #include <cstring>
 #include <cstdio>
@@ -140,16 +141,31 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
     struct dirent* ent;
     while ((ent = readdir(dir)) != nullptr) {
         if (ent->d_type != DT_DIR) continue;
-        if (!std::isdigit(static_cast<unsigned char>(ent->d_name[0]))) continue;
+        const char* name_begin = ent->d_name;
+        const size_t name_len = std::strlen(name_begin);
+        if (name_len == 0) continue;
+        bool all_digits = true;
+        for (size_t i = 0; i < name_len; ++i) {
+            if (!std::isdigit(static_cast<unsigned char>(name_begin[i]))) {
+                all_digits = false;
+                break;
+            }
+        }
+        if (!all_digits) continue;
 
-        pid_t pid = std::atoi(ent->d_name);
-        if (pid <= 0) continue;
+        pid_t pid = 0;
+        const char* name_end = name_begin + name_len;
+        auto [ptr, ec] = std::from_chars(name_begin, name_end, pid);
+        if (ec != std::errc{} || ptr != name_end || pid <= 0) continue;
 
-        char path_buf[128];
+        char pid_buf[16];
+        std::snprintf(pid_buf, sizeof(pid_buf), "%d", static_cast<int>(pid));
+
+        char path_buf[32];
         char read_buf[1024];
 
         // 1. Single /proc/[pid]/stat read via dirfd-relative openat (avoids full path lookup)
-        std::snprintf(path_buf, sizeof(path_buf), "%s/stat", ent->d_name);
+        std::snprintf(path_buf, sizeof(path_buf), "%d/stat", static_cast<int>(pid));
         int fd_stat = openat(dirfd(dir), path_buf, O_RDONLY | O_CLOEXEC);
         if (fd_stat < 0) continue;
 
@@ -196,7 +212,7 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
             meta.start_time_ticks = start_time_ticks;
             meta.uid = 1000;
             struct stat st{};
-            if (fstatat(dirfd(dir), ent->d_name, &st, 0) == 0) {
+            if (fstatat(dirfd(dir), pid_buf, &st, 0) == 0) {
                 meta.uid = st.st_uid;
             }
             meta.user = resolve_username(meta.uid);
@@ -208,7 +224,7 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
 
             if (!is_kthread) {
                 // Read untruncated /proc/[pid]/exe first
-                std::snprintf(path_buf, sizeof(path_buf), "%s/exe", ent->d_name);
+                std::snprintf(path_buf, sizeof(path_buf), "%d/exe", static_cast<int>(pid));
                 char exe_buf[PATH_MAX];
                 ssize_t n_exe = readlinkat(dirfd(dir), path_buf, exe_buf, sizeof(exe_buf) - 1);
                 if (n_exe > 0) {
@@ -219,7 +235,7 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
                 }
 
                 // Read /proc/[pid]/cmdline
-                std::snprintf(path_buf, sizeof(path_buf), "%s/cmdline", ent->d_name);
+                std::snprintf(path_buf, sizeof(path_buf), "%d/cmdline", static_cast<int>(pid));
                 int fd_cmd = openat(dirfd(dir), path_buf, O_RDONLY | O_CLOEXEC);
                 if (fd_cmd >= 0) {
                     char cmd_buf[512];
@@ -280,7 +296,7 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
         uint64_t curr_r_bytes = 0;
         uint64_t curr_w_bytes = 0;
         if (!is_kthread && !meta.io_denied) {
-            std::snprintf(path_buf, sizeof(path_buf), "%s/io", ent->d_name);
+            std::snprintf(path_buf, sizeof(path_buf), "%d/io", static_cast<int>(pid));
             int fd_io = openat(dirfd(dir), path_buf, O_RDONLY | O_CLOEXEC);
             if (fd_io >= 0) {
                 char io_buf[512];

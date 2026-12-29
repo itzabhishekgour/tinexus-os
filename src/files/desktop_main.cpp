@@ -52,7 +52,7 @@ void configureDesktopWindow(QQuickWindow* window, QScreen* screen, bool isPrimar
             // Context menu renders on a separate LayerOverlay surface (scope "tinexus-desktop-menu").
             lsWin->setScope(QStringLiteral("tinexus-desktop"));
             if (screen) {
-                lsWin->setScreenConfiguration(LayerShellQt::Window::ScreenFromQWindow);
+                lsWin->setScreen(screen);
             }
             tinexus::log::info("[desktop] LayerShellQt configured: screen='{}' primary={} Layer=Bottom ExclusiveZone=0 Scope=tinexus-desktop",
                                screen ? screen->name().toStdString() : "default",
