@@ -1040,7 +1040,7 @@ Window {
 
                             ColumnLayout {
                                 id: planCol
-                                width: planFlick.width - (planFlick.contentHeight > planFlick.height ? 10 : 0)
+                                width: Math.max(0, planFlick.width - 10)
                                 spacing: 4
 
                                 Text {

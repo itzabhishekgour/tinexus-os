@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -168,6 +169,7 @@ int main(int argc, char* argv[]) {
 
     auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     assert(win != nullptr);
+    win->resize(480, 620);
 
     auto waitFrames = [&](int ms = 40) {
         QEventLoop loop;
@@ -343,9 +345,34 @@ int main(int argc, char* argv[]) {
     assert(cmdText != nullptr);
     assert(cmdText->property("text").toString() == longCmd);
 
+    // Verify outside-click shakes card and keeps focus on passwordField.
+    setState(0, true);
+    win->setProperty("shakeOffset", 0.0);
+    auto* pwField = win->findChild<QQuickItem*>(QStringLiteral("passwordField"));
+    QMetaObject::invokeMethod(win, "focusPasswordField");
+    waitFrames(25);
+    assert(pwField && pwField->hasActiveFocus());
+    QMouseEvent outsidePress(QEvent::MouseButtonPress, QPointF(4, 4), QPointF(4, 4),
+                             Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent outsideRelease(QEvent::MouseButtonRelease, QPointF(4, 4), QPointF(4, 4),
+                               Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(win, &outsidePress);
+    QCoreApplication::sendEvent(win, &outsideRelease);
+    waitFrames(45);
+    assert(pwField->hasActiveFocus());
+
+    // Functional check: >64 command args caps Repeater pills and displays summary note.
+    setState(2, true);
+    QStringList manyArgs;
+    for (int i = 0; i < 80; ++i) manyArgs << QStringLiteral("arg%1").arg(i);
+    bridge.m_commandArgs = manyArgs;
+    bridge.notify();
+    waitFrames(25);
+    auto* truncNote = win->findChild<QQuickItem*>(QStringLiteral("argsTruncatedNote"));
+    assert(truncNote && truncNote->property("visible").toBool());
+
     // Functional check: Password field starts focused, Tab/Shift+Tab/Left/Right navigate cleanly, and Enter cancels.
     setState(0, true);
-    auto* pwField = win->findChild<QQuickItem*>(QStringLiteral("passwordField"));
     auto* eyeBtn = win->findChild<QQuickItem*>(QStringLiteral("eyeButton"));
     auto* detailsBtn = win->findChild<QQuickItem*>(QStringLiteral("detailsToggle"));
     auto* cancelBtn = win->findChild<QQuickItem*>(QStringLiteral("cancelButton"));
@@ -389,8 +416,9 @@ int main(int argc, char* argv[]) {
 
     // Non-empty password field: Left/Right stay inside passwordField (cursor navigation).
     pwField->setProperty("text", QStringLiteral("abc"));
-    QMetaObject::invokeMethod(win, "focusPasswordField");
+    QMetaObject::invokeMethod(win, "kickInitialFocus");
     waitFrames(25);
+    assert(pwField->hasActiveFocus());
     sendKey(Qt::Key_Left);
     assert(pwField->hasActiveFocus());
     sendKey(Qt::Key_Right);

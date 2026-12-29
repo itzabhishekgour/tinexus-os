@@ -6,10 +6,11 @@ import "../../common/qml"
 
 Window {
     id: root
-    readonly property int shakePad: 16
     readonly property int cardWidth: 400
-    width: cardWidth + shakePad * 2
-    height: Math.min(720, Math.max(300, cardCol.implicitHeight + 52))
+    readonly property int cardHeight: Math.min(720, Math.max(300, cardCol.implicitHeight + 52))
+    readonly property int maxVisibleArgPills: 64
+    width: (typeof Screen !== "undefined" && Screen.width > 0) ? Screen.width : 520
+    height: (typeof Screen !== "undefined" && Screen.height > 0) ? Screen.height : 640
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     visible: typeof bridge !== "undefined" && bridge.active
@@ -25,6 +26,10 @@ Window {
     readonly property string categoryTint: typeof bridge !== "undefined" ? bridge.categoryTint : "accent"
     readonly property bool hasError: typeof bridge !== "undefined" && bridge.errorMessage.length > 0
     readonly property bool detailsOpen: typeof bridge !== "undefined" && bridge.detailsExpanded
+    readonly property var allArgs: (typeof bridge !== "undefined" && bridge.commandArgs) ? bridge.commandArgs : []
+    readonly property var visibleArgs: root.allArgs.length > root.maxVisibleArgPills
+                                       ? root.allArgs.slice(0, root.maxVisibleArgPills)
+                                       : root.allArgs
 
     readonly property color amberFg: root.isDark ? "#F5A623" : "#B45309"
     readonly property color amberBg: root.isDark ? Qt.rgba(0.96, 0.65, 0.14, 0.16) : Qt.rgba(0.71, 0.33, 0.04, 0.12)
@@ -49,18 +54,9 @@ Window {
         return "#FFFFFF"
     }
 
-    readonly property color primaryBtnColor: {
-        if (root.isCommandPrompt) return root.amberBtn
-        return root.acc.primary
-    }
-    readonly property color primaryBtnHover: {
-        if (root.isCommandPrompt) return root.amberBtnHover
-        return root.acc.hover
-    }
-    readonly property color primaryBtnText: {
-        if (root.isCommandPrompt) return root.amberBtnText
-        return root.acc.btn_text
-    }
+    readonly property color primaryBtnColor: root.isCommandPrompt ? root.amberBtn : root.acc.primary
+    readonly property color primaryBtnHover: root.isCommandPrompt ? root.amberBtnHover : root.acc.hover
+    readonly property color primaryBtnText: root.isCommandPrompt ? root.amberBtnText : root.acc.btn_text
 
     readonly property color fieldBg: root.isDark ? root.pal.bgCanvas : "#FFFFFF"
     readonly property color chipBg: root.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(26/255, 25/255, 23/255, 0.055)
@@ -72,18 +68,45 @@ Window {
     property real shakeOffset: 0.0
     property real enterOpacity: 0.0
     property real enterScale: 0.95
+    property int focusRetryStep: 0
+
+    function isAnyActionFocused() {
+        return eyeButton.activeFocus ||
+               detailsToggleItem.activeFocus ||
+               detailsHeaderItem.activeFocus ||
+               cancelButton.activeFocus ||
+               allowButton.activeFocus
+    }
 
     function focusPasswordField() {
-        if (root.visible) {
-            passwordField.forceActiveFocus()
+        if (root.visible && !root.isAnyActionFocused()) {
+            passwordField.forceActiveFocus(Qt.ActiveWindowFocusReason)
         }
+    }
+
+    function kickInitialFocus() {
+        root.focusRetryStep = 0
+        passwordField.forceActiveFocus(Qt.ActiveWindowFocusReason)
+        focusTimer.restart()
     }
 
     Timer {
         id: focusTimer
-        interval: 45
+        interval: 60
         repeat: false
-        onTriggered: root.focusPasswordField()
+        onTriggered: {
+            if (!root.visible) return
+            if (!root.isAnyActionFocused() && !passwordField.activeFocus) {
+                passwordField.forceActiveFocus(Qt.ActiveWindowFocusReason)
+            }
+            if (root.focusRetryStep < 3) {
+                root.focusRetryStep += 1
+                focusTimer.interval = root.focusRetryStep === 1 ? 120 : 200
+                focusTimer.restart()
+            } else {
+                focusTimer.interval = 60
+            }
+        }
     }
 
     onVisibleChanged: {
@@ -91,8 +114,7 @@ Window {
             showPassword = false
             passwordField.text = ""
             enterAnim.restart()
-            root.focusPasswordField()
-            focusTimer.restart()
+            root.kickInitialFocus()
         } else {
             enterAnim.stop()
             enterOpacity = 0.0
@@ -103,8 +125,7 @@ Window {
 
     onActiveChanged: {
         if (active && visible) {
-            root.focusPasswordField()
-            focusTimer.restart()
+            root.kickInitialFocus()
         }
     }
 
@@ -112,13 +133,11 @@ Window {
         target: typeof bridge !== "undefined" ? bridge : null
         function onClearPasswordInput() {
             passwordField.text = ""
-            root.focusPasswordField()
-            focusTimer.restart()
+            root.kickInitialFocus()
         }
         function onAuthFailedShake() {
             shakeAnim.restart()
-            root.focusPasswordField()
-            focusTimer.restart()
+            root.kickInitialFocus()
         }
     }
 
@@ -130,11 +149,11 @@ Window {
 
     SequentialAnimation {
         id: shakeAnim
-        NumberAnimation { target: root; property: "shakeOffset"; to: -11; duration: 46; easing.type: Easing.OutQuad }
-        NumberAnimation { target: root; property: "shakeOffset"; to: 10; duration: 54; easing.type: Easing.InOutQuad }
-        NumberAnimation { target: root; property: "shakeOffset"; to: -7; duration: 50; easing.type: Easing.InOutQuad }
-        NumberAnimation { target: root; property: "shakeOffset"; to: 4; duration: 46; easing.type: Easing.InOutQuad }
-        NumberAnimation { target: root; property: "shakeOffset"; to: 0; duration: 42; easing.type: Easing.OutQuad }
+        NumberAnimation { target: root; property: "shakeOffset"; to: -12; duration: 42; easing.type: Easing.OutQuad }
+        NumberAnimation { target: root; property: "shakeOffset"; to: 11; duration: 50; easing.type: Easing.InOutQuad }
+        NumberAnimation { target: root; property: "shakeOffset"; to: -8; duration: 48; easing.type: Easing.InOutQuad }
+        NumberAnimation { target: root; property: "shakeOffset"; to: 5; duration: 44; easing.type: Easing.InOutQuad }
+        NumberAnimation { target: root; property: "shakeOffset"; to: 0; duration: 40; easing.type: Easing.OutQuad }
     }
 
     Shortcut {
@@ -143,12 +162,33 @@ Window {
         onActivated: if (typeof bridge !== "undefined") bridge.cancelPrompt()
     }
 
+    // Full-screen modal backdrop: blocks clicks to apps behind & shakes card on outside click.
+    Rectangle {
+        id: backdrop
+        objectName: "polkitBackdrop"
+        anchors.fill: parent
+        color: Qt.rgba(0, 0, 0, root.isDark ? 0.42 : 0.24)
+        opacity: root.enterOpacity
+
+        MouseArea {
+            objectName: "backdropBlocker"
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onPressed: {
+                shakeAnim.restart()
+                root.focusPasswordField()
+            }
+        }
+    }
+
     Rectangle {
         id: card
+        objectName: "polkitCard"
         width: root.cardWidth
-        height: root.height
-        x: root.shakePad + root.shakeOffset
-        y: 0
+        height: root.cardHeight
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: root.shakeOffset
+        anchors.verticalCenter: parent.verticalCenter
         radius: 20
         opacity: root.enterOpacity
         scale: root.enterScale
@@ -170,36 +210,37 @@ Window {
 
             ColumnLayout {
                 id: cardCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 26
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    top: parent.top
+                    margins: 26
+                }
                 spacing: 14
 
                 // ── Centered Squircle Icon + Optional Verified Lock Badge ──
                 Item {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.topMargin: 2
-                    width: 62
-                    height: 60
+                    Layout.preferredWidth: 62
+                    Layout.preferredHeight: 60
 
                     Rectangle {
                         id: squircle
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.top: parent.top
                         width: 56
                         height: 56
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
                         radius: 16
                         color: root.squircleBg
                         border.color: root.squircleBorder
                         border.width: root.isCommandPrompt ? 1 : 0
 
-                        // Verified app icon (only when bridge.appVerified === true)
                         Image {
                             id: appIconImg
-                            anchors.centerIn: parent
                             width: 32
                             height: 32
+                            anchors.centerIn: parent
                             sourceSize: Qt.size(32, 32)
                             fillMode: Image.PreserveAspectFit
                             visible: root.appVerified && !root.isCommandPrompt && status === Image.Ready
@@ -208,11 +249,10 @@ Window {
                                     : ""
                         }
 
-                        // Category / shield / warning SVG icon
                         Image {
-                            anchors.centerIn: parent
                             width: 28
                             height: 28
+                            anchors.centerIn: parent
                             sourceSize: Qt.size(28, 28)
                             fillMode: Image.PreserveAspectFit
                             visible: !appIconImg.visible
@@ -223,24 +263,25 @@ Window {
                         }
                     }
 
-                    // Small lock badge shown ONLY for verified apps
                     Rectangle {
-                        visible: root.appVerified && !root.isCommandPrompt
                         width: 22
                         height: 22
+                        anchors {
+                            right: squircle.right
+                            rightMargin: -4
+                            bottom: squircle.bottom
+                            bottomMargin: -3
+                        }
+                        visible: root.appVerified && !root.isCommandPrompt
                         radius: 11
-                        anchors.right: squircle.right
-                        anchors.rightMargin: -4
-                        anchors.bottom: squircle.bottom
-                        anchors.bottomMargin: -3
                         color: root.acc.primary
                         border.color: root.pal.bgCard
                         border.width: 2
 
                         Image {
-                            anchors.centerIn: parent
                             width: 11
                             height: 11
+                            anchors.centerIn: parent
                             sourceSize: Qt.size(11, 11)
                             fillMode: Image.PreserveAspectFit
                             source: "image://polkiticon/system-lock-screen?color=" + encodeURIComponent(root.acc.btn_text)
@@ -255,36 +296,36 @@ Window {
 
                     Text {
                         objectName: "headerTitleText"
-                        Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
                         text: typeof bridge !== "undefined" ? bridge.headerTitle : "Authentication required"
                         color: root.pal.textPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
                         font.pixelSize: 18
                         font.weight: Font.DemiBold
                         lineHeight: 1.18
+                        Layout.fillWidth: true
                     }
 
                     Text {
                         objectName: "subtitleText"
-                        Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
                         text: typeof bridge !== "undefined" ? bridge.subtitle : "Enter your password to allow this."
                         color: root.pal.textSecondary
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
                         font.pixelSize: 13
                         lineHeight: 1.3
+                        Layout.fillWidth: true
                     }
                 }
 
                 // ── User Pill Chip (hidden in command mode where placeholder names user) ──
                 Rectangle {
                     visible: !root.isCommandPrompt
-                    Layout.alignment: Qt.AlignHCenter
-                    height: 30
                     radius: 15
                     color: root.chipBg
                     implicitWidth: userChipRow.implicitWidth + 16
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredHeight: 30
 
                     RowLayout {
                         id: userChipRow
@@ -292,10 +333,10 @@ Window {
                         spacing: 8
 
                         Rectangle {
-                            width: 22
-                            height: 22
                             radius: 11
                             color: root.acc.primary
+                            Layout.preferredWidth: 22
+                            Layout.preferredHeight: 22
 
                             Text {
                                 anchors.centerIn: parent
@@ -319,13 +360,13 @@ Window {
                 Rectangle {
                     objectName: "targetUserChip"
                     visible: root.isCommandPrompt && typeof bridge !== "undefined" && bridge.targetUserText.length > 0 && bridge.targetUserText !== "root"
-                    Layout.alignment: Qt.AlignHCenter
-                    height: 26
                     radius: 13
                     color: root.amberBg
                     border.color: root.amberBorder
                     border.width: 1
                     implicitWidth: targetUserLabel.implicitWidth + 20
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredHeight: 26
 
                     Text {
                         id: targetUserLabel
@@ -341,21 +382,23 @@ Window {
                 Rectangle {
                     objectName: "commandBox"
                     visible: root.isCommandPrompt
-                    Layout.fillWidth: true
-                    implicitHeight: root.commandMissing
-                        ? Math.max(54, missingWarnText.implicitHeight + 22)
-                        : Math.min(180, Math.max(44, cmdCol.implicitHeight + 20))
                     radius: 10
                     color: root.commandMissing ? root.amberBg : root.detailsBoxBg
                     border.color: root.commandMissing ? root.amberBorder : root.pal.borderSubtle
                     border.width: 1
                     clip: true
+                    implicitHeight: root.commandMissing
+                        ? Math.max(54, missingWarnText.implicitHeight + 22)
+                        : Math.min(180, Math.max(44, cmdCol.implicitHeight + 20))
+                    Layout.fillWidth: true
 
                     Text {
                         id: missingWarnText
                         visible: root.commandMissing
-                        anchors.fill: parent
-                        anchors.margins: 11
+                        anchors {
+                            fill: parent
+                            margins: 11
+                        }
                         verticalAlignment: Text.AlignVCenter
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
@@ -367,8 +410,10 @@ Window {
 
                     Flickable {
                         visible: !root.commandMissing
-                        anchors.fill: parent
-                        anchors.margins: 10
+                        anchors {
+                            fill: parent
+                            margins: 10
+                        }
                         contentWidth: width
                         contentHeight: cmdCol.implicitHeight
                         clip: true
@@ -382,34 +427,35 @@ Window {
                             Text {
                                 id: cmdText
                                 objectName: "commandBoxText"
-                                Layout.fillWidth: true
                                 text: (typeof bridge !== "undefined") ? bridge.commandText : ""
                                 color: root.isDark ? "#E7C582" : "#78350F"
                                 font.family: "monospace"
                                 font.pixelSize: 12
                                 wrapMode: Text.WrapAnywhere
+                                Layout.fillWidth: true
                             }
 
-                            // Explicit per-argument boundaries when argv has multiple tokens.
                             ColumnLayout {
-                                visible: typeof bridge !== "undefined" && bridge.commandArgs.length > 1
-                                Layout.fillWidth: true
+                                visible: root.allArgs.length > 1
                                 spacing: 3
+                                Layout.fillWidth: true
 
                                 Repeater {
-                                    model: (typeof bridge !== "undefined") ? bridge.commandArgs : []
+                                    model: root.visibleArgs
                                     delegate: Rectangle {
                                         required property int index
                                         required property string modelData
-                                        Layout.fillWidth: true
-                                        implicitHeight: argRowText.implicitHeight + 8
                                         radius: 6
                                         color: root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04)
+                                        implicitHeight: argRowText.implicitHeight + 8
+                                        Layout.fillWidth: true
 
                                         RowLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 7
-                                            anchors.rightMargin: 7
+                                            anchors {
+                                                fill: parent
+                                                leftMargin: 7
+                                                rightMargin: 7
+                                            }
                                             spacing: 6
 
                                             Text {
@@ -422,15 +468,26 @@ Window {
 
                                             Text {
                                                 id: argRowText
-                                                Layout.fillWidth: true
                                                 text: modelData.length === 0 ? "(empty)" : modelData
                                                 color: modelData.length === 0 ? root.pal.textDisabled : root.pal.textSecondary
                                                 font.family: "monospace"
                                                 font.pixelSize: 11
                                                 wrapMode: Text.WrapAnywhere
+                                                Layout.fillWidth: true
                                             }
                                         }
                                     }
+                                }
+
+                                Text {
+                                    objectName: "argsTruncatedNote"
+                                    visible: root.allArgs.length > root.maxVisibleArgPills
+                                    text: "+" + (root.allArgs.length - root.maxVisibleArgPills) + " more argument(s) — shown in full above."
+                                    color: root.pal.textSecondary
+                                    font.pixelSize: 11
+                                    font.italic: true
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
                                 }
                             }
                         }
@@ -439,24 +496,26 @@ Window {
 
                 // ── Password Input ──
                 ColumnLayout {
-                    Layout.fillWidth: true
                     spacing: 6
+                    Layout.fillWidth: true
 
                     Rectangle {
-                        Layout.fillWidth: true
-                        height: 44
                         radius: 10
                         color: root.fieldBg
                         border.color: root.hasError
                                       ? root.pal.error
                                       : (passwordField.activeFocus ? root.acc.focus_ring : root.pal.borderHairline)
                         border.width: (root.hasError || passwordField.activeFocus) ? 1.8 : 1.0
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 44
                         Behavior on border.color { ColorAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
                         RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 8
+                            anchors {
+                                fill: parent
+                                leftMargin: 12
+                                rightMargin: 8
+                            }
                             spacing: 6
 
                             TextInput {
@@ -464,10 +523,6 @@ Window {
                                 objectName: "passwordField"
                                 focus: true
                                 activeFocusOnTab: true
-                                KeyNavigation.tab: eyeButton.visible ? eyeButton : (root.detailsOpen ? detailsHeaderItem : detailsToggleItem)
-                                KeyNavigation.backtab: root.canSubmit ? allowButton : cancelButton
-                                KeyNavigation.down: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
-                                Layout.fillWidth: true
                                 color: root.pal.textPrimary
                                 font.pixelSize: 13
                                 echoMode: (typeof bridge !== "undefined" && bridge.echoInput) || root.showPassword
@@ -476,6 +531,12 @@ Window {
                                 selectByMouse: true
                                 verticalAlignment: TextInput.AlignVCenter
                                 enabled: typeof bridge === "undefined" || !bridge.busy
+                                Layout.fillWidth: true
+
+                                KeyNavigation.tab: eyeButton.visible ? eyeButton : (root.detailsOpen ? detailsHeaderItem : detailsToggleItem)
+                                KeyNavigation.backtab: root.canSubmit ? allowButton : cancelButton
+                                KeyNavigation.down: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
+
                                 Keys.onLeftPressed: function(event) {
                                     if (passwordField.text.length === 0) {
                                         cancelButton.forceActiveFocus()
@@ -516,27 +577,28 @@ Window {
                             Rectangle {
                                 id: eyeButton
                                 objectName: "eyeButton"
-                                width: 30
-                                height: 28
                                 radius: 7
                                 activeFocusOnTab: visible
-                                KeyNavigation.tab: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
-                                KeyNavigation.backtab: passwordField
-                                KeyNavigation.left: passwordField
-                                KeyNavigation.down: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
                                 color: (eyeMouse.containsMouse || activeFocus) ? root.pal.hoverFill : "transparent"
                                 border.color: activeFocus ? root.acc.focus_ring : "transparent"
                                 border.width: activeFocus ? 1.5 : 0
                                 visible: typeof bridge === "undefined" || !bridge.echoInput
+                                Layout.preferredWidth: 30
+                                Layout.preferredHeight: 28
+
+                                KeyNavigation.tab: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
+                                KeyNavigation.backtab: passwordField
+                                KeyNavigation.left: passwordField
+                                KeyNavigation.down: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
 
                                 Keys.onReturnPressed: root.showPassword = !root.showPassword
                                 Keys.onEnterPressed: root.showPassword = !root.showPassword
                                 Keys.onSpacePressed: root.showPassword = !root.showPassword
 
                                 Image {
-                                    anchors.centerIn: parent
                                     width: 16
                                     height: 16
+                                    anchors.centerIn: parent
                                     sourceSize: Qt.size(16, 16)
                                     fillMode: Image.PreserveAspectFit
                                     source: "image://polkiticon/"
@@ -560,7 +622,6 @@ Window {
 
                     Text {
                         objectName: "errorText"
-                        Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         visible: text.length > 0
                         text: typeof bridge !== "undefined" ? bridge.errorMessage : ""
@@ -568,6 +629,7 @@ Window {
                         font.pixelSize: 12
                         font.weight: Font.Medium
                         wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
                     }
                 }
 
@@ -576,7 +638,6 @@ Window {
                     id: detailsToggleItem
                     objectName: "detailsToggle"
                     visible: !root.detailsOpen
-                    Layout.alignment: Qt.AlignHCenter
                     implicitWidth: detailsToggleLabel.implicitWidth + 14
                     implicitHeight: detailsToggleLabel.implicitHeight + 8
                     radius: 6
@@ -584,6 +645,8 @@ Window {
                     border.color: activeFocus ? root.acc.focus_ring : "transparent"
                     border.width: activeFocus ? 1.5 : 0
                     activeFocusOnTab: visible
+                    Layout.alignment: Qt.AlignHCenter
+
                     KeyNavigation.tab: cancelButton
                     KeyNavigation.backtab: eyeButton.visible ? eyeButton : passwordField
                     KeyNavigation.up: passwordField
@@ -617,17 +680,19 @@ Window {
                 Rectangle {
                     objectName: "detailsCard"
                     visible: root.detailsOpen
-                    Layout.fillWidth: true
                     implicitHeight: Math.min(180, detailsInnerCol.implicitHeight + 22)
                     radius: 10
                     color: root.detailsBoxBg
                     border.color: root.pal.borderSubtle
                     border.width: 1
                     clip: true
+                    Layout.fillWidth: true
 
                     Flickable {
-                        anchors.fill: parent
-                        anchors.margins: 11
+                        anchors {
+                            fill: parent
+                            margins: 11
+                        }
                         contentWidth: width
                         contentHeight: detailsInnerCol.implicitHeight
                         clip: true
@@ -648,6 +713,7 @@ Window {
                                 border.color: activeFocus ? root.acc.focus_ring : "transparent"
                                 border.width: activeFocus ? 1.5 : 0
                                 activeFocusOnTab: root.detailsOpen
+
                                 KeyNavigation.tab: cancelButton
                                 KeyNavigation.backtab: eyeButton.visible ? eyeButton : passwordField
                                 KeyNavigation.up: passwordField
@@ -678,73 +744,73 @@ Window {
                             }
 
                             Text {
-                                Layout.fillWidth: true
-                                wrapMode: Text.WrapAnywhere
                                 text: "Action: " + (typeof bridge !== "undefined" ? bridge.actionId : "")
                                 color: root.pal.textSecondary
                                 font.pixelSize: 11
+                                wrapMode: Text.WrapAnywhere
+                                Layout.fillWidth: true
                             }
 
                             Text {
-                                Layout.fillWidth: true
-                                wrapMode: Text.WrapAnywhere
                                 text: "App: " + (typeof bridge !== "undefined" ? bridge.appStatusText : "not identified")
                                 color: root.pal.textSecondary
                                 font.pixelSize: 11
+                                wrapMode: Text.WrapAnywhere
+                                Layout.fillWidth: true
                             }
 
                             Text {
                                 visible: typeof bridge !== "undefined" && bridge.targetPackageText.length > 0
-                                Layout.fillWidth: true
-                                wrapMode: Text.WrapAnywhere
                                 text: "Package: " + (typeof bridge !== "undefined" ? bridge.targetPackageText : "")
                                 color: root.pal.textSecondary
                                 font.pixelSize: 11
+                                wrapMode: Text.WrapAnywhere
+                                Layout.fillWidth: true
                             }
 
                             Text {
                                 visible: typeof bridge !== "undefined" && bridge.commandText.length > 0 && !root.isCommandPrompt
-                                Layout.fillWidth: true
-                                wrapMode: Text.WrapAnywhere
                                 text: "Command: " + (typeof bridge !== "undefined" ? bridge.commandText : "")
                                 color: root.pal.textSecondary
                                 font.family: "monospace"
                                 font.pixelSize: 11
+                                wrapMode: Text.WrapAnywhere
+                                Layout.fillWidth: true
                             }
 
                             Text {
                                 visible: typeof bridge !== "undefined" && bridge.programText.length > 0
-                                Layout.fillWidth: true
-                                wrapMode: Text.WrapAnywhere
                                 text: "Program: " + (typeof bridge !== "undefined" ? bridge.programText : "")
                                 color: root.pal.textSecondary
                                 font.family: "monospace"
                                 font.pixelSize: 11
+                                wrapMode: Text.WrapAnywhere
+                                Layout.fillWidth: true
                             }
 
                             Text {
                                 visible: typeof bridge !== "undefined" && bridge.commandFailReason.length > 0
-                                Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
                                 text: "Command read warning: " + (typeof bridge !== "undefined" ? bridge.commandFailReason : "")
                                 color: root.amberFg
                                 font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
                             }
 
                             Text {
                                 visible: typeof bridge !== "undefined" && bridge.targetUserText.length > 0 && root.isCommandPrompt
-                                Layout.fillWidth: true
                                 text: "Run as user: " + (typeof bridge !== "undefined" ? bridge.targetUserText : "")
                                 color: root.pal.textSecondary
                                 font.pixelSize: 11
+                                Layout.fillWidth: true
                             }
 
                             Text {
                                 visible: typeof bridge !== "undefined" && bridge.callerPidText.length > 0
-                                Layout.fillWidth: true
                                 text: "PID: " + (typeof bridge !== "undefined" ? bridge.callerPidText : "")
                                 color: root.pal.textSecondary
                                 font.pixelSize: 11
+                                Layout.fillWidth: true
                             }
                         }
                     }
@@ -752,26 +818,33 @@ Window {
 
                 // ── 50/50 Bottom Buttons ──
                 RowLayout {
+                    spacing: 12
                     Layout.fillWidth: true
                     Layout.topMargin: 2
-                    spacing: 12
 
                     Rectangle {
                         id: cancelButton
                         objectName: "cancelButton"
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        height: 42
                         radius: 10
                         activeFocusOnTab: true
-                        KeyNavigation.tab: root.canSubmit ? allowButton : passwordField
-                        KeyNavigation.backtab: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
-                        KeyNavigation.right: root.canSubmit ? allowButton : cancelButton
-                        KeyNavigation.up: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
                         color: (cancelMouse.containsMouse || activeFocus) ? root.secondaryBtnHover : root.secondaryBtnBg
                         border.color: activeFocus ? root.acc.focus_ring : (root.isDark ? "transparent" : root.pal.borderSubtle)
                         border.width: activeFocus ? 2 : (root.isDark ? 0 : 1)
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 42
 
+                        KeyNavigation.tab: root.canSubmit ? allowButton : passwordField
+                        KeyNavigation.backtab: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
+                        KeyNavigation.up: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
+
+                        Keys.onLeftPressed: function(event) { event.accepted = true }
+                        Keys.onRightPressed: function(event) {
+                            if (root.canSubmit) {
+                                allowButton.forceActiveFocus()
+                            }
+                            event.accepted = true
+                        }
                         Keys.onReturnPressed: if (typeof bridge !== "undefined") bridge.cancelPrompt()
                         Keys.onEnterPressed: if (typeof bridge !== "undefined") bridge.cancelPrompt()
                         Keys.onSpacePressed: if (typeof bridge !== "undefined") bridge.cancelPrompt()
@@ -796,20 +869,25 @@ Window {
                     Rectangle {
                         id: allowButton
                         objectName: "allowButton"
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        height: 42
                         radius: 10
                         activeFocusOnTab: root.canSubmit
-                        KeyNavigation.tab: passwordField
-                        KeyNavigation.backtab: cancelButton
-                        KeyNavigation.left: cancelButton
-                        KeyNavigation.up: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
                         opacity: root.canSubmit ? 1.0 : 0.45
                         color: (authMouse.containsMouse || activeFocus) && root.canSubmit ? root.primaryBtnHover : root.primaryBtnColor
                         border.color: (activeFocus && root.canSubmit) ? root.pal.textPrimary : "transparent"
                         border.width: (activeFocus && root.canSubmit) ? 2 : 0
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 42
 
+                        KeyNavigation.tab: passwordField
+                        KeyNavigation.backtab: cancelButton
+                        KeyNavigation.up: root.detailsOpen ? detailsHeaderItem : detailsToggleItem
+
+                        Keys.onLeftPressed: function(event) {
+                            cancelButton.forceActiveFocus()
+                            event.accepted = true
+                        }
+                        Keys.onRightPressed: function(event) { event.accepted = true }
                         Keys.onReturnPressed: if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
                         Keys.onEnterPressed: if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
                         Keys.onSpacePressed: if (typeof bridge !== "undefined" && root.canSubmit) bridge.submitPassword(passwordField.text)
