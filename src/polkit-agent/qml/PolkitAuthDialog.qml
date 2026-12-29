@@ -19,6 +19,8 @@ Window {
 
     property bool showPassword: false
     property real shakeOffset: 0.0
+    property real enterOpacity: 0.0
+    property real enterScale: 0.94
 
     function focusPasswordField() {
         if (root.visible) {
@@ -37,9 +39,13 @@ Window {
         if (visible) {
             showPassword = false
             passwordField.text = ""
+            enterAnim.restart()
             root.focusPasswordField()
             focusTimer.restart()
         } else {
+            enterAnim.stop()
+            enterOpacity = 0.0
+            enterScale = 0.94
             focusTimer.stop()
         }
     }
@@ -65,6 +71,12 @@ Window {
         }
     }
 
+    ParallelAnimation {
+        id: enterAnim
+        NumberAnimation { target: root; property: "enterOpacity"; from: 0.0; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "enterScale"; from: 0.94; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
+    }
+
     SequentialAnimation {
         id: shakeAnim
         NumberAnimation { target: root; property: "shakeOffset"; to: -12; duration: 48; easing.type: Easing.OutQuad }
@@ -88,6 +100,8 @@ Window {
         x: root.shakePad + root.shakeOffset
         y: 0
         radius: 16
+        opacity: root.enterOpacity
+        scale: root.enterScale
         color: root.pal.bgCard
         border.color: root.pal.borderHairline
         border.width: 1
@@ -233,6 +247,7 @@ Window {
                                   ? root.pal.error
                                   : (passwordField.activeFocus ? root.acc.focus_ring : root.pal.borderHairline)
                     border.width: passwordField.activeFocus ? 1.5 : 1.0
+                    Behavior on border.color { ColorAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
                     RowLayout {
                         anchors.fill: parent
@@ -308,6 +323,8 @@ Window {
                     color: root.pal.error
                     font.pixelSize: 11
                     wrapMode: Text.WordWrap
+                    opacity: text.length > 0 ? 1.0 : 0.0
+                    Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                 }
             }
 

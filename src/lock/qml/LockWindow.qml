@@ -32,6 +32,7 @@ Window {
 
     Component.onCompleted: {
         passwordField.forceActiveFocus();
+        lockEntryAnim.start();
     }
 
     // ── Root Item for Global Focus and Key Handling ─────────────
@@ -39,6 +40,7 @@ Window {
         id: rootItem
         anchors.fill: parent
         focus: true
+        opacity: 0.0
 
         Keys.onEscapePressed: (event) => {
             if (rootWindow.confirmAction.length > 0) {
@@ -119,6 +121,13 @@ Window {
             onClicked: {
                 passwordField.forceActiveFocus();
             }
+        }
+
+        // ── Lock Entry Fade + Card Slide-Up ─────────────────────────
+        ParallelAnimation {
+            id: lockEntryAnim
+            NumberAnimation { target: rootItem; property: "opacity"; from: 0.0; to: 1.0; duration: 220; easing.type: Easing.OutCubic }
+            NumberAnimation { target: shakeTranslate; property: "y"; from: 16; to: 0; duration: 260; easing.type: Easing.OutCubic }
         }
 
         // ── Unlock Fade Transition ──────────────────────────────────
@@ -203,6 +212,7 @@ Window {
             transform: Translate {
                 id: shakeTranslate
                 x: 0
+                y: 0
             }
 
             // Crisp anchor-safe horizontal shake on wrong password
