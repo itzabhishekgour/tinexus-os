@@ -226,6 +226,35 @@ void AboutController::checkForUpdates() {
                       {QStringLiteral("/usr/bin/tinexus-apt-refresh")});
             if (!upd.waitForFinished(30000)) {
                 upd.kill();
+                upd.waitForFinished(1000);
+                if (!self) return;
+                const QString errMsg = QStringLiteral("Update check timed out");
+                QMetaObject::invokeMethod(self, [self, errMsg]() {
+                    if (!self) return;
+                    self->m_updateChecking = false;
+                    self->m_updatesAvailable = 0;
+                    self->m_updateStatus = errMsg;
+                    emit self->updateStateChanged();
+                    emit self->toastRequested(errMsg, true);
+                }, Qt::QueuedConnection);
+                return;
+            }
+            if (upd.exitStatus() != QProcess::NormalExit || upd.exitCode() != 0) {
+                const int rc = upd.exitCode();
+                const bool cancelled = (rc == 126 || rc == 127);
+                const QString errMsg = cancelled
+                    ? QStringLiteral("Update check cancelled")
+                    : QStringLiteral("Failed to refresh package lists (exit %1)").arg(rc);
+                if (!self) return;
+                QMetaObject::invokeMethod(self, [self, errMsg, cancelled]() {
+                    if (!self) return;
+                    self->m_updateChecking = false;
+                    self->m_updatesAvailable = 0;
+                    self->m_updateStatus = errMsg;
+                    emit self->updateStateChanged();
+                    emit self->toastRequested(errMsg, !cancelled);
+                }, Qt::QueuedConnection);
+                return;
             }
         }
 
