@@ -6,6 +6,7 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <QtDBus/QDBusAbstractAdaptor>
 #include <QtCore/QString>
 #include <common/WindowPreviewShm.hpp>
 #include <QtCore/QMutex>
@@ -131,6 +132,17 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString toastTitle READ toastTitle NOTIFY toastContentChanged)
     Q_PROPERTY(QString toastMessage READ toastMessage NOTIFY toastContentChanged)
     Q_PROPERTY(QString toastIcon READ toastIcon NOTIFY toastContentChanged)
+    // Dynamic Screenshot Preview Properties (mini Fluid Diffusion -> bottom-right card)
+    Q_PROPERTY(bool screenshotPreviewVisible READ screenshotPreviewVisible NOTIFY screenshotPreviewChanged)
+    Q_PROPERTY(QString screenshotPreviewPath READ screenshotPreviewPath NOTIFY screenshotPreviewChanged)
+    Q_PROPERTY(QString screenshotPreviewUrl READ screenshotPreviewUrl NOTIFY screenshotPreviewChanged)
+    Q_PROPERTY(int screenshotCaptureX READ screenshotCaptureX NOTIFY screenshotPreviewChanged)
+    Q_PROPERTY(int screenshotCaptureY READ screenshotCaptureY NOTIFY screenshotPreviewChanged)
+    Q_PROPERTY(int screenshotCaptureW READ screenshotCaptureW NOTIFY screenshotPreviewChanged)
+    Q_PROPERTY(int screenshotCaptureH READ screenshotCaptureH NOTIFY screenshotPreviewChanged)
+    Q_PROPERTY(bool screenshotIsArea READ screenshotIsArea NOTIFY screenshotPreviewChanged)
+    Q_PROPERTY(bool screenshotCopied READ screenshotCopied NOTIFY screenshotPreviewChanged)
+    Q_PROPERTY(int screenshotPreviewSeq READ screenshotPreviewSeq NOTIFY screenshotPreviewChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
@@ -381,6 +393,31 @@ public slots:
     int alttabTotalCount() const { return m_alttabTotalCount; }
     QString alttabStyle() const { return m_alttabStyle; }
     bool livePreviewGpuActive() const { return m_livePreviewGpuActive; }
+    Q_INVOKABLE bool showScreenshotPreview(const QString& filePath,
+                                           int x,
+                                           int y,
+                                           int w,
+                                           int h,
+                                           bool isArea,
+                                           bool copied);
+    Q_INVOKABLE void dismissScreenshotPreview();
+    Q_INVOKABLE void setScreenshotPreviewHovered(bool hovered);
+    Q_INVOKABLE void openScreenshot();
+    Q_INVOKABLE void showScreenshotInFiles();
+    Q_INVOKABLE void copyScreenshot();
+    Q_INVOKABLE void deleteScreenshot();
+
+    bool screenshotPreviewVisible() const { return m_screenshotPreviewVisible; }
+    QString screenshotPreviewPath() const { return m_screenshotPreviewPath; }
+    QString screenshotPreviewUrl() const { return m_screenshotPreviewUrl; }
+    int screenshotCaptureX() const { return m_screenshotCaptureX; }
+    int screenshotCaptureY() const { return m_screenshotCaptureY; }
+    int screenshotCaptureW() const { return m_screenshotCaptureW; }
+    int screenshotCaptureH() const { return m_screenshotCaptureH; }
+    bool screenshotIsArea() const { return m_screenshotIsArea; }
+    bool screenshotCopied() const { return m_screenshotCopied; }
+    int screenshotPreviewSeq() const { return m_screenshotPreviewSeq; }
+
     Q_INVOKABLE void registerPreviewItem(QQuickItem* item,
                                            const QString& windowId,
                                            double cornerRadius,
@@ -424,6 +461,7 @@ signals:
     void mediaStateChanged();
     void toastVisibleChanged();
     void toastContentChanged();
+    void screenshotPreviewChanged();
     void overlayGeometrySyncRequested();
 
 private slots:
@@ -562,6 +600,19 @@ private:
     QString m_toastIcon;
     QTimer  m_toastTimer;
 
+    bool    m_screenshotPreviewVisible{false};
+    QString m_screenshotPreviewPath;
+    QString m_screenshotPreviewUrl;
+    int     m_screenshotCaptureX{0};
+    int     m_screenshotCaptureY{0};
+    int     m_screenshotCaptureW{0};
+    int     m_screenshotCaptureH{0};
+    bool    m_screenshotIsArea{false};
+    bool    m_screenshotCopied{false};
+    bool    m_screenshotHovered{false};
+    int     m_screenshotPreviewSeq{0};
+    QTimer  m_screenshotTimer;
+
     QVariantList m_notifications;
     QVariantList m_applicationsList;
     QVariantList m_appGridModel;
@@ -651,6 +702,26 @@ private:
     void hookPreviewWindowSync(QQuickWindow* window);
     void publishLivePreviewSlotsFromSync();
     void sendPreviewShmInfo();
+};
+
+class ShellDBusAdaptor : public QDBusAbstractAdaptor {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "io.tinexus.shell")
+
+public:
+    explicit ShellDBusAdaptor(ShellBridge* bridge);
+
+public slots:
+    bool ShowScreenshotPreview(const QString& filePath,
+                               int x,
+                               int y,
+                               int w,
+                               int h,
+                               bool isArea,
+                               bool copied);
+
+private:
+    QPointer<ShellBridge> m_bridge;
 };
 
 } // namespace tinexus::shell

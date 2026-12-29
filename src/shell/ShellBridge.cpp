@@ -163,6 +163,21 @@ std::vector<std::string> split_nmcli_line(const std::string& line) {
     return cols;
 }
 
+constexpr qint64 kMaxScreenshotPreviewBytes = 200LL * 1024LL * 1024LL; // 200 MiB safety cap
+constexpr int kScreenshotPreviewTimeoutMs = 5500;
+
+bool isValidScreenshotPngPath(const QString& rawPath, QString* canonicalOut = nullptr) {
+    if (rawPath.isEmpty()) return false;
+    QFileInfo fi(rawPath);
+    if (!fi.isAbsolute() || !fi.exists() || !fi.isFile() || !fi.isReadable()) return false;
+    const QString canonical = fi.canonicalFilePath();
+    if (canonical.isEmpty() || !canonical.endsWith(QLatin1String(".png"), Qt::CaseInsensitive)) return false;
+    const qint64 sz = fi.size();
+    if (sz <= 0 || sz > kMaxScreenshotPreviewBytes) return false;
+    if (canonicalOut) *canonicalOut = canonical;
+    return true;
+}
+
 std::string trim_shell_str(std::string s) {
     auto b = s.find_first_not_of(" \t\r\n");
     if (b == std::string::npos) return {};
@@ -221,6 +236,16 @@ ShellBridge::ShellBridge(QObject* parent)
             tinexus::log::warn("[Shell] Failed to connect to org.freedesktop.Notifications NotificationAdded signal");
         } else {
             tinexus::log::info("[Shell] Connected to org.freedesktop.Notifications signals");
+        }
+
+        if (bus.isConnected()) {
+            new ShellDBusAdaptor(this);
+            if (!bus.registerService(QStringLiteral("io.tinexus.shell"))) {
+                tinexus::log::warn("[Shell] Could not register D-Bus service io.tinexus.shell");
+            }
+            if (!bus.registerObject(QStringLiteral("/io/tinexus/shell"), this)) {
+                tinexus::log::warn("[Shell] Could not register D-Bus object /io/tinexus/shell");
+            }
         }
 
         syncActiveNotifications();
@@ -428,6 +453,9 @@ ShellBridge::ShellBridge(QObject* parent)
 
     m_toastTimer.setSingleShot(true);
     connect(&m_toastTimer, &QTimer::timeout, this, &ShellBridge::dismissToast);
+
+    m_screenshotTimer.setSingleShot(true);
+    connect(&m_screenshotTimer, &QTimer::timeout, this, &ShellBridge::dismissScreenshotPreview);
 
     m_appWatchDebounceTimer.setSingleShot(true);
     m_appWatchDebounceTimer.setInterval(250);
@@ -3560,6 +3588,160 @@ void ShellBridge::setToastVisible(bool visible) {
 
 void ShellBridge::dismissToast() {
     setToastVisible(false);
+}
+
+ShellDBusAdaptor::ShellDBusAdaptor(ShellBridge* bridge)
+    : QDBusAbstractAdaptor(bridge), m_bridge(bridge) {}
+
+bool ShellDBusAdaptor::ShowScreenshotPreview(const QString& filePath,
+                                             int x,
+                                             int y,
+                                             int w,
+                                             int h,
+                                             bool isArea,
+                                             bool copied) {
+    return m_bridge && m_bridge->showScreenshotPreview(filePath, x, y, w, h, isArea, copied);
+}
+
+bool ShellBridge::showScreenshotPreview(const QString& filePath,
+                                        int x,
+                                        int y,
+                                        int w,
+                                        int h,
+                                        bool isArea,
+                                        bool copied) {
+    QString canonical;
+    if (!isValidScreenshotPngPath(filePath, &canonical)) {
+        tinexus::log::warn("[Shell] Rejected invalid screenshot preview path: '{}'", filePath.toStdString());
+        return false;
+    }
+
+    const int screenW = (m_shellWindow && m_shellWindow->width() > 0)
+        ? m_shellWindow->width()
+        : (QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->size().width() : 1920);
+    const int screenH = (m_shellWindow && m_shellWindow->height() > 0)
+        ? m_shellWindow->height()
+        : (QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->size().height() : 1080);
+
+    int capX = 0;
+    int capY = 0;
+    int capW = std::max(1, screenW);
+    int capH = std::max(1, screenH);
+    bool area = false;
+    if (isArea && w > 0 && h > 0) {
+        capX = std::clamp(x, 0, std::max(0, screenW - 1));
+        capY = std::clamp(y, 0, std::max(0, screenH - 1));
+        capW = std::clamp(w, 1, std::max(1, screenW - capX));
+        capH = std::clamp(h, 1, std::max(1, screenH - capY));
+        area = true;
+    }
+
+    ++m_screenshotPreviewSeq;
+    m_screenshotPreviewPath = canonical;
+    m_screenshotPreviewUrl = QUrl::fromLocalFile(canonical).toString() +
+                             QStringLiteral("?rev=%1").arg(m_screenshotPreviewSeq);
+    m_screenshotCaptureX = capX;
+    m_screenshotCaptureY = capY;
+    m_screenshotCaptureW = capW;
+    m_screenshotCaptureH = capH;
+    m_screenshotIsArea = area;
+    m_screenshotCopied = copied;
+    m_screenshotHovered = false;
+    m_screenshotPreviewVisible = true;
+    emit screenshotPreviewChanged();
+
+    // Hide any overlapping text toast so screenshot feedback stays clean.
+    if (m_toastVisible) {
+        dismissToast();
+    }
+
+    m_screenshotTimer.start(kScreenshotPreviewTimeoutMs);
+    tinexus::log::info("[Shell] Showing screenshot preview seq={} area={} rect=({},{} {}x{}) copied={}",
+                       m_screenshotPreviewSeq, area ? 1 : 0, capX, capY, capW, capH, copied ? 1 : 0);
+    return true;
+}
+
+void ShellBridge::dismissScreenshotPreview() {
+    m_screenshotTimer.stop();
+    m_screenshotHovered = false;
+    if (m_screenshotPreviewVisible) {
+        m_screenshotPreviewVisible = false;
+        emit screenshotPreviewChanged();
+    }
+}
+
+void ShellBridge::setScreenshotPreviewHovered(bool hovered) {
+    if (m_screenshotHovered == hovered) return;
+    m_screenshotHovered = hovered;
+    if (!m_screenshotPreviewVisible) return;
+    if (hovered) {
+        m_screenshotTimer.stop();
+    } else {
+        m_screenshotTimer.start(2500);
+    }
+}
+
+void ShellBridge::openScreenshot() {
+    QString canonical;
+    if (!isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        dismissScreenshotPreview();
+        return;
+    }
+    QProcess::startDetached(QStringLiteral("xdg-open"), {canonical});
+    dismissScreenshotPreview();
+}
+
+void ShellBridge::showScreenshotInFiles() {
+    QString canonical;
+    if (!isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        dismissScreenshotPreview();
+        return;
+    }
+    const QString parentDir = QFileInfo(canonical).absolutePath();
+    if (QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-files"))) {
+        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-files"), {parentDir});
+    } else {
+        QProcess::startDetached(QStringLiteral("xdg-open"), {parentDir});
+    }
+    dismissScreenshotPreview();
+}
+
+void ShellBridge::copyScreenshot() {
+    QString canonical;
+    if (!isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        dismissScreenshotPreview();
+        return;
+    }
+    const QString wlCopyBin = QFileInfo::exists(QStringLiteral("/usr/bin/wl-copy"))
+        ? QStringLiteral("/usr/bin/wl-copy")
+        : QStringLiteral("wl-copy");
+    auto* proc = new QProcess(this);
+    proc->setStandardInputFile(canonical);
+    proc->setStandardOutputFile(QProcess::nullDevice());
+    proc->setStandardErrorFile(QProcess::nullDevice());
+    QPointer<ShellBridge> self(this);
+    const int seq = m_screenshotPreviewSeq;
+    connect(proc, &QProcess::finished, this, [self, proc, seq](int exitCode, QProcess::ExitStatus status) {
+        proc->deleteLater();
+        if (!self || self->m_screenshotPreviewSeq != seq) return;
+        if (status == QProcess::NormalExit && exitCode == 0) {
+            if (!self->m_screenshotCopied) {
+                self->m_screenshotCopied = true;
+                emit self->screenshotPreviewChanged();
+            }
+        }
+    });
+    proc->start(wlCopyBin, {QStringLiteral("--type"), QStringLiteral("image/png")});
+}
+
+void ShellBridge::deleteScreenshot() {
+    QString canonical;
+    if (isValidScreenshotPngPath(m_screenshotPreviewPath, &canonical)) {
+        if (!QFile::remove(canonical)) {
+            tinexus::log::warn("[Shell] Failed to delete screenshot '{}'", canonical.toStdString());
+        }
+    }
+    dismissScreenshotPreview();
 }
 
 void ShellBridge::onNotificationAdded(uint id, const QString& appName, const QString& appIcon,

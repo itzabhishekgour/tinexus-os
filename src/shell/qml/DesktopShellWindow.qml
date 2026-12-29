@@ -825,6 +825,39 @@ Window {
                 }
             }
         }
+
+        // Screenshot Shutter Flash + Mini Fluid Diffusion Preview Card
+        Loader {
+            id: screenshotPreviewLoader
+            property bool wantScreenshot: typeof bridge !== "undefined" && bridge.screenshotPreviewVisible
+            property bool keepAlive: false
+            onWantScreenshotChanged: {
+                if (wantScreenshot) {
+                    keepAlive = true;
+                }
+            }
+            anchors.fill: parent
+            z: 50
+            active: wantScreenshot || keepAlive
+            visible: active
+            onLoaded: {
+                if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {
+                    bridge.syncOverlayGeometry();
+                }
+            }
+            sourceComponent: Component {
+                ScreenshotPreview {
+                    id: screenshotPreview
+                    wantVisible: screenshotPreviewLoader.wantScreenshot
+                    onDismissAnimationFinished: {
+                        screenshotPreviewLoader.keepAlive = false;
+                        if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {
+                            bridge.syncOverlayGeometry();
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ── Fullscreen Shutdown / Restart / Log Out Curtain ─────────────
