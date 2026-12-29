@@ -771,10 +771,12 @@ void ShellBridge::reloadAppearance() {
         updateClock();
     }
     const QString nextWall = QString::fromStdString(st.wallpaper_path);
+    const bool nextReducedMotion = st.reduced_motion;
     if (m_accentColor != nextAccent || m_accentIndex != nextAccentIdx ||
         m_accentBtnText != nextAccentBtnText || m_themeMode != nextThemeMode ||
         m_darkMode != nextDark || m_batteryPctMode != nextPctMode ||
-        m_wallpaperPath != nextWall || m_alttabStyle != nextAlttabStyle) {
+        m_wallpaperPath != nextWall || m_alttabStyle != nextAlttabStyle ||
+        m_reducedMotion != nextReducedMotion) {
         m_accentColor = nextAccent;
         m_accentIndex = nextAccentIdx;
         m_accentBtnText = nextAccentBtnText;
@@ -783,6 +785,7 @@ void ShellBridge::reloadAppearance() {
         m_batteryPctMode = nextPctMode;
         m_wallpaperPath = nextWall;
         m_alttabStyle = nextAlttabStyle;
+        m_reducedMotion = nextReducedMotion;
         emit appearanceChanged();
     }
 }

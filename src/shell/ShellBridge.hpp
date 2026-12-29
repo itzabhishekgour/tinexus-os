@@ -153,6 +153,7 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QVariantList alttabEntries READ alttabEntries NOTIFY alttabChanged)
     Q_PROPERTY(int alttabTotalCount READ alttabTotalCount NOTIFY alttabChanged)
     Q_PROPERTY(QString alttabStyle READ alttabStyle NOTIFY appearanceChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY appearanceChanged)
     Q_PROPERTY(bool livePreviewGpuActive READ livePreviewGpuActive NOTIFY livePreviewGpuActiveChanged)
     Q_PROPERTY(bool identifyVisible READ identifyVisible NOTIFY identifyStateChanged)
     Q_PROPERTY(QVariantList identifyEntries READ identifyEntries NOTIFY identifyStateChanged)
@@ -392,6 +393,7 @@ public slots:
     QVariantList alttabEntries() const { return m_alttabEntries; }
     int alttabTotalCount() const { return m_alttabTotalCount; }
     QString alttabStyle() const { return m_alttabStyle; }
+    bool reducedMotion() const { return m_reducedMotion; }
     bool livePreviewGpuActive() const { return m_livePreviewGpuActive; }
     Q_INVOKABLE bool showScreenshotPreview(const QString& filePath,
                                            int x,
@@ -662,6 +664,7 @@ private:
     int     m_alttabIndex{0};
     int     m_alttabTotalCount{0};
     QString m_alttabStyle{QStringLiteral("grid")};
+    bool    m_reducedMotion{false};
     QVariantList m_alttabEntries;
     int     m_idleWifiTicks{0};
     bool    m_warnedLow20{false};

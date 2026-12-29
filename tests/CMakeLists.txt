@@ -600,6 +600,23 @@ target_link_libraries(integration_test_settings PRIVATE
 
 add_test(NAME integration_test_settings COMMAND integration_test_settings)
 
+add_executable(unit_test_settings_roundtrip
+    unit/test_settings_roundtrip.cpp
+    ${CMAKE_SOURCE_DIR}/src/settings/config_store.cpp
+)
+
+target_include_directories(unit_test_settings_roundtrip PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/settings/include
+)
+
+target_link_libraries(unit_test_settings_roundtrip PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_settings_roundtrip COMMAND unit_test_settings_roundtrip)
+
 add_executable(integration_test_notifications
     integration/test_notifications.cpp
     ${CMAKE_SOURCE_DIR}/src/notifications/notification_item.cpp

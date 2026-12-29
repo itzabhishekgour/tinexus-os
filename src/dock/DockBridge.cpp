@@ -166,6 +166,7 @@ void DockBridge::reloadAppearance() {
     const int nextAccentIdx = st.accent_index;
     const QString nextAccentBtnText = QString::fromStdString(st.accent_btn_text);
     const bool nextDark = st.dark_mode;
+    setReducedMotion(st.reduced_motion);
     if (m_accentColor != nextAccent || m_accentIndex != nextAccentIdx ||
         m_accentBtnText != nextAccentBtnText || m_darkMode != nextDark) {
         m_accentColor = nextAccent;

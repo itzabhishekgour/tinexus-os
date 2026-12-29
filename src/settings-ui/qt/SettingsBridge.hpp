@@ -81,6 +81,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(int fontSizeIndex READ fontSizeIndex WRITE setFontSizeIndex NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(double fontScale READ fontScale NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(QString alttabStyle READ alttabStyle WRITE setAlttabStyle NOTIFY alttabStyleChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(QString wallpaperMode READ wallpaperMode WRITE setWallpaperMode NOTIFY wallpaperModeChanged)
     Q_PROPERTY(QString numLockStartup READ numLockStartup WRITE setNumLockStartup NOTIFY numLockStartupChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
@@ -272,6 +273,7 @@ public:
     int fontSizeIndex() const { return m_personalization->fontSizeIndex(); }
     double fontScale() const { return m_personalization->fontScale(); }
     QString alttabStyle() const { return m_personalization->alttabStyle(); }
+    bool reducedMotion() const { return m_personalization->reducedMotion(); }
     QString wallpaperMode() const { return m_personalization->wallpaperMode(); }
     int selectedWallpaperIndex() const { return m_personalization->selectedWallpaperIndex(); }
     QVariantList wallpapers() const { return m_personalization->wallpapers(); }
@@ -450,6 +452,7 @@ public slots:
     void setThemeMode(const QString& mode) { m_personalization->setThemeMode(mode); }
     void setFontSizeIndex(int index) { m_personalization->setFontSizeIndex(index); }
     void setAlttabStyle(const QString& style) { m_personalization->setAlttabStyle(style); }
+    void setReducedMotion(bool enabled) { m_personalization->setReducedMotion(enabled); }
     void setWallpaperMode(const QString& mode) { m_personalization->setWallpaperMode(mode); }
     void setNumLockStartup(const QString& mode) { m_shortcuts->setNumLockStartup(mode); }
     void setSelectedWallpaperIndex(int index) { m_personalization->setSelectedWallpaperIndex(index); }
@@ -605,6 +608,7 @@ signals:
     void themeModeChanged();
     void fontSizeIndexChanged();
     void alttabStyleChanged();
+    void reducedMotionChanged();
     void wallpaperModeChanged();
     void numLockStartupChanged();
     void selectedWallpaperIndexChanged();

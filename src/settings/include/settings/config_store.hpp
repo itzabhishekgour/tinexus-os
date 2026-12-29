@@ -49,6 +49,7 @@ struct PlatformSettings {
     int battery_pct_mode{2};
     bool clock_24h{false};
     std::string alttab_style{"grid"};
+    bool reduced_motion{false};
     bool lock_on_sleep{true};
     bool pam_auth{true};
     int clipboard_history_size{50};

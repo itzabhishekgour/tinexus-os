@@ -118,6 +118,7 @@ void LauncherBridge::reloadAppearance() {
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
+    setReducedMotion(st.reduced_motion);
     if (m_darkMode != st.dark_mode || m_accentColor != nextAccent ||
         m_accentIndex != st.accent_index || m_accentBtnText != nextBtnText) {
         m_darkMode = st.dark_mode;
