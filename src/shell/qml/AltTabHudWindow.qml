@@ -30,6 +30,8 @@ Window {
 
     // Allows test harnesses to preview hover close button cleanly without synthetic mouse warp
     property int debugHoverIndex: -1
+    property real cardScale: 0.94
+    property real cardOffsetY: 10.0
 
     // ── Grid metrics ────────────────────────────────────────────────────────
     readonly property int tileCaptionGap: 6
@@ -238,39 +240,77 @@ Window {
             } else {
                 closeAnim.stop();
                 fadeOpacity = 0.0;
+                cardScale = 0.94;
+                cardOffsetY = 10.0;
             }
         }
         syncBackdropBlur();
     }
 
-    NumberAnimation {
+    ParallelAnimation {
         id: openAnim
-        target: hudWindow
-        property: "fadeOpacity"
-        to: 1.0
-        duration: hudWindow.reducedMotion ? 1 : 120
-        easing.type: Easing.OutCubic
+        NumberAnimation {
+            target: hudWindow
+            property: "fadeOpacity"
+            to: 1.0
+            duration: hudWindow.reducedMotion ? 1 : 120
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: hudWindow
+            property: "cardScale"
+            to: 1.0
+            duration: hudWindow.reducedMotion ? 1 : 140
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: hudWindow
+            property: "cardOffsetY"
+            to: 0.0
+            duration: hudWindow.reducedMotion ? 1 : 140
+            easing.type: Easing.OutCubic
+        }
         onFinished: {
             if (!hudWindow.hudOpen) {
                 hudWindow.fadeOpacity = 0.0;
+                hudWindow.cardScale = 0.94;
+                hudWindow.cardOffsetY = 10.0;
                 hudWindow.syncBackdropBlur();
             }
         }
     }
 
-    NumberAnimation {
+    ParallelAnimation {
         id: closeAnim
-        target: hudWindow
-        property: "fadeOpacity"
-        to: 0.0
-        duration: hudWindow.reducedMotion ? 1 : 95
-        easing.type: Easing.InCubic
+        NumberAnimation {
+            target: hudWindow
+            property: "fadeOpacity"
+            to: 0.0
+            duration: hudWindow.reducedMotion ? 1 : 95
+            easing.type: Easing.InCubic
+        }
+        NumberAnimation {
+            target: hudWindow
+            property: "cardScale"
+            to: 0.97
+            duration: hudWindow.reducedMotion ? 1 : 95
+            easing.type: Easing.InCubic
+        }
+        NumberAnimation {
+            target: hudWindow
+            property: "cardOffsetY"
+            to: 6.0
+            duration: hudWindow.reducedMotion ? 1 : 95
+            easing.type: Easing.InCubic
+        }
         onFinished: {
             console.info("[AltTab-QML] closeAnim.onFinished hudOpen=" + hudWindow.hudOpen
                          + " fadeOpacity=" + hudWindow.fadeOpacity.toFixed(3)
                          + " visible=" + hudWindow.visible);
             if (!hudWindow.hudOpen) {
                 hudWindow.fadeOpacity = 0.0;
+                hudWindow.cardScale = 0.94;
+                hudWindow.cardOffsetY = 10.0;
                 hudWindow.syncBackdropBlur();
             }
         }
@@ -576,6 +616,8 @@ Window {
         width: hudWindow.cardWidth
         height: hudWindow.cardHeight
         opacity: hudWindow.fadeOpacity
+        scale: hudWindow.reducedMotion ? 1.0 : hudWindow.cardScale
+        transform: Translate { y: hudWindow.reducedMotion ? 0.0 : hudWindow.cardOffsetY }
 
         readonly property bool liveGpuOn: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive === true)
 
@@ -814,6 +856,13 @@ Window {
                             slotModeActive: !hudWindow.isStage
                             showHoverForce: hudWindow.debugHoverIndex === index
                             previewClipItem: gridFlick
+                            z: isSelected ? 4 : 1
+                            transformOrigin: Item.Top
+                            scale: (isSelected && !hudWindow.reducedMotion) ? 1.035 : 1.0
+                            Behavior on scale {
+                                enabled: !hudWindow.reducedMotion
+                                NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                            }
                             onTileHovered: (idx) => {
                                 if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
                                     bridge.selectAltTabIndex(idx, false);
@@ -831,6 +880,29 @@ Window {
                             }
                         }
                     }
+                }
+
+                // Shared gliding accent focus ring across Grid mode tiles
+                Rectangle {
+                    id: gridFocusFrame
+                    readonly property int cols: Math.max(1, hudWindow.gridCols)
+                    readonly property int col: hudWindow.activeIndex % cols
+                    readonly property int row: Math.floor(hudWindow.activeIndex / cols)
+                    readonly property real originX: Math.round((gridFlick.width - hudWindow.gridContentW) * 0.5)
+                    visible: !hudWindow.isStage && hudWindow.itemCount > 1
+                    z: 10
+                    x: originX + col * (hudWindow.gridTileW + hudWindow.gridGap)
+                    y: row * (hudWindow.gridTileH + hudWindow.gridGap)
+                    width: hudWindow.gridTileW
+                    height: Math.max(16, hudWindow.gridTileH - hudWindow.tileCaptionGap - hudWindow.tileCaptionH)
+                    radius: hudWindow.tileOuterRadius
+                    color: "transparent"
+                    border.width: 2
+                    border.color: hudWindow.acc.primary
+                    transformOrigin: Item.Top
+                    scale: hudWindow.reducedMotion ? 1.0 : 1.035
+                    Behavior on x { enabled: !hudWindow.reducedMotion; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                    Behavior on y { enabled: !hudWindow.reducedMotion; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 }
             }
 
