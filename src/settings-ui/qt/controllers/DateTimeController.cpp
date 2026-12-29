@@ -436,6 +436,9 @@ void DateTimeController::setLocalRtc(bool localRtc) {
 }
 
 void DateTimeController::setAutomaticTime(bool enabled) {
+    if (m_ntpCallInFlight) {
+        return;
+    }
     QDBusConnection bus = QDBusConnection::systemBus();
     if (!bus.isConnected()) {
         emit toastRequested(QStringLiteral("System D-Bus is unavailable."), true);
@@ -450,8 +453,10 @@ void DateTimeController::setAutomaticTime(bool enabled) {
     msg.setInteractiveAuthorizationAllowed(true);
     msg << enabled << true; // use_ntp, interactive (polkit)
 
+    m_ntpCallInFlight = true;
     auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, enabled](QDBusPendingCallWatcher* w) {
+        m_ntpCallInFlight = false;
         const QDBusPendingReply<> reply = *w;
         w->deleteLater();
         if (reply.isError()) {

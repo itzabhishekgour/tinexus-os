@@ -182,6 +182,30 @@ public:
             }
         }
 
+        static const QStringList kStatusIconPaths = {
+            QStringLiteral("/usr/share/tinexus/icons/status"),
+#ifdef TINEXUS_STATUS_ICONS_DIR
+            QStringLiteral(TINEXUS_STATUS_ICONS_DIR),
+#endif
+        };
+        for (const QString& dir : kStatusIconPaths) {
+            const QString cand = dir + QLatin1Char('/') + name + QStringLiteral(".svg");
+            if (QFileInfo::exists(cand)) {
+                QSvgRenderer r(cand);
+                if (r.isValid()) {
+                    QPixmap pm(targetSize);
+                    pm.fill(Qt::transparent);
+                    QPainter p(&pm);
+                    p.setRenderHint(QPainter::Antialiasing);
+                    r.render(&p);
+                    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                    p.fillRect(pm.rect(), QColor(QStringLiteral("#FFFFFF")));
+                    p.end();
+                    return pm;
+                }
+            }
+        }
+
         return {};
     }
 };

@@ -991,23 +991,26 @@ Window {
                     }
                 }
 
-                // Full .deb install plan or neutral Already Installed banner (no override button)
+                // Full .deb install plan or neutral Already Installed banner (scrollable for long plans)
                 Rectangle {
+                    id: planCard
                     Layout.fillWidth: true
                     visible: typeof bridge !== "undefined" && bridge.packageKind === "deb"
                     radius: 9
                     color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerBg : win.cardBg
                     border.color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerColor : win.borderColor
                     border.width: 1
-                    implicitHeight: planCol.implicitHeight + 16
+                    implicitHeight: Math.min(200, planTitle.implicitHeight + planCol.implicitHeight + 22)
+                    clip: true
 
                     ColumnLayout {
-                        id: planCol
                         anchors.fill: parent
                         anchors.margins: 8
-                        spacing: 4
+                        spacing: 6
 
                         Text {
+                            id: planTitle
+                            Layout.fillWidth: true
                             text: {
                                 if (typeof bridge === "undefined") return "";
                                 if (bridge.debAlreadyInstalled) return "Already Installed";
@@ -1020,47 +1023,68 @@ Window {
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
                         }
-                        Text {
+
+                        Flickable {
+                            id: planFlick
                             Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            visible: typeof bridge !== "undefined" && bridge.debPlanInstall.length > 0
-                            text: typeof bridge !== "undefined" ? ("Install: " + bridge.debPlanInstall.join(", ")) : ""
-                            color: win.textSecondary
-                            font.pixelSize: 11
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            visible: typeof bridge !== "undefined" && bridge.debPlanUpgrade.length > 0
-                            text: typeof bridge !== "undefined" ? ("Upgrade: " + bridge.debPlanUpgrade.join(", ")) : ""
-                            color: win.textSecondary
-                            font.pixelSize: 11
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            visible: typeof bridge !== "undefined" && bridge.debPlanRemove.length > 0
-                            text: typeof bridge !== "undefined" ? ("Would remove: " + bridge.debPlanRemove.join(", ")) : ""
-                            color: win.dangerColor
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            visible: typeof bridge !== "undefined" && bridge.debPlanDowngrade.length > 0
-                            text: typeof bridge !== "undefined" ? ("Would downgrade: " + bridge.debPlanDowngrade.join(", ")) : ""
-                            color: win.dangerColor
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            visible: typeof bridge !== "undefined" && bridge.debPlanSummary.length > 0
-                            text: typeof bridge !== "undefined" ? bridge.debPlanSummary : ""
-                            color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerColor : win.textSecondary
-                            font.pixelSize: 11
+                            Layout.fillHeight: true
+                            contentWidth: width
+                            contentHeight: planCol.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            ScrollBar.vertical: ScrollBar {
+                                policy: planFlick.contentHeight > planFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+                                width: 6
+                            }
+
+                            ColumnLayout {
+                                id: planCol
+                                width: planFlick.width - (planFlick.contentHeight > planFlick.height ? 10 : 0)
+                                spacing: 4
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    visible: typeof bridge !== "undefined" && bridge.debPlanInstall.length > 0
+                                    text: typeof bridge !== "undefined" ? ("Install: " + bridge.debPlanInstall.join(", ")) : ""
+                                    color: win.textSecondary
+                                    font.pixelSize: 11
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    visible: typeof bridge !== "undefined" && bridge.debPlanUpgrade.length > 0
+                                    text: typeof bridge !== "undefined" ? ("Upgrade: " + bridge.debPlanUpgrade.join(", ")) : ""
+                                    color: win.textSecondary
+                                    font.pixelSize: 11
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    visible: typeof bridge !== "undefined" && bridge.debPlanRemove.length > 0
+                                    text: typeof bridge !== "undefined" ? ("Would remove: " + bridge.debPlanRemove.join(", ")) : ""
+                                    color: win.dangerColor
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    visible: typeof bridge !== "undefined" && bridge.debPlanDowngrade.length > 0
+                                    text: typeof bridge !== "undefined" ? ("Would downgrade: " + bridge.debPlanDowngrade.join(", ")) : ""
+                                    color: win.dangerColor
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    visible: typeof bridge !== "undefined" && bridge.debPlanSummary.length > 0
+                                    text: typeof bridge !== "undefined" ? bridge.debPlanSummary : ""
+                                    color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerColor : win.textSecondary
+                                    font.pixelSize: 11
+                                }
+                            }
                         }
                     }
                 }
