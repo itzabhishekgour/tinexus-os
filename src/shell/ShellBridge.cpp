@@ -5022,6 +5022,56 @@ bool ShellBridge::renameAppGridFolder(const QString& oldTitle, const QString& ne
     return true;
 }
 
+bool ShellBridge::reorderAppGridItem(const QString& sourceKey, const QString& targetKey, bool insertAfter) {
+    if (sourceKey.isEmpty() || targetKey.isEmpty() || sourceKey == targetKey) {
+        return false;
+    }
+    const qsizetype srcIdx = m_appGridRootOrder.indexOf(sourceKey);
+    if (srcIdx < 0 || !m_appGridRootOrder.contains(targetKey)) {
+        return false;
+    }
+    m_appGridRootOrder.removeAt(srcIdx);
+    const qsizetype tgtIdx = m_appGridRootOrder.indexOf(targetKey);
+    if (tgtIdx < 0) {
+        m_appGridRootOrder.insert(std::min<qsizetype>(srcIdx, m_appGridRootOrder.size()), sourceKey);
+        return false;
+    }
+    const qsizetype insertAt = std::min<qsizetype>(insertAfter ? (tgtIdx + 1) : tgtIdx, m_appGridRootOrder.size());
+    m_appGridRootOrder.insert(insertAt, sourceKey);
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Reordered app grid item '{}' {} '{}'",
+                       sourceKey.toStdString(), insertAfter ? "after" : "before", targetKey.toStdString());
+    return true;
+}
+
+bool ShellBridge::reorderFolderApp(const QString& folderTitle,
+                                   const QString& sourceDesktopId,
+                                   const QString& targetDesktopId,
+                                   bool insertAfter) {
+    if (folderTitle.isEmpty() || sourceDesktopId.isEmpty() || targetDesktopId.isEmpty() ||
+        sourceDesktopId == targetDesktopId || !m_appGridFolderOrders.contains(folderTitle)) {
+        return false;
+    }
+    QStringList& list = m_appGridFolderOrders[folderTitle];
+    const qsizetype srcIdx = list.indexOf(sourceDesktopId);
+    if (srcIdx < 0 || !list.contains(targetDesktopId)) {
+        return false;
+    }
+    list.removeAt(srcIdx);
+    const qsizetype tgtIdx = list.indexOf(targetDesktopId);
+    if (tgtIdx < 0) {
+        list.insert(std::min<qsizetype>(srcIdx, list.size()), sourceDesktopId);
+        return false;
+    }
+    const qsizetype insertAt = std::min<qsizetype>(insertAfter ? (tgtIdx + 1) : tgtIdx, list.size());
+    list.insert(insertAt, sourceDesktopId);
+    persistAppGridOrderAndRebuild();
+    tinexus::log::info("[Shell] Reordered '{}' {} '{}' inside folder '{}'",
+                       sourceDesktopId.toStdString(), insertAfter ? "after" : "before",
+                       targetDesktopId.toStdString(), folderTitle.toStdString());
+    return true;
+}
+
 void ShellBridge::launchAppInWorkspace(const QString& execCmd, int workspaceId) {
     launchAppInWorkspaceWithId(execCmd, QString(), workspaceId);
 }

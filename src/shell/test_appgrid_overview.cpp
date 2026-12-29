@@ -20,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 
@@ -120,6 +121,40 @@ int main(int argc, char** argv) {
                            loaded.folder_orders.count("Work Tools") == 1 &&
                            loaded.folder_orders.at("Work Tools").size() == 3);
 
+        // Reorder apps inside the folder: move c before b.
+        allOk &= checkCase("reject self reorder inside folder",
+                           !realBridge.reorderFolderApp(QStringLiteral("Work Tools"), c, c, false));
+        allOk &= checkCase("reorder 3rd app before 1st inside folder",
+                           realBridge.reorderFolderApp(QStringLiteral("Work Tools"), c, b, false));
+        created = findFolder(QStringLiteral("Work Tools"));
+        allOk &= checkCase("folder order updated after reorder",
+                           created.value(QStringLiteral("apps")).toList().first().toMap()
+                               .value(QStringLiteral("desktopId")).toString() == c);
+
+        // Reorder root items: find a 4th root app and move folder before it / after it.
+        allOk &= checkCase("reject self root reorder",
+                           !realBridge.reorderAppGridItem(QStringLiteral("folder:Work Tools"),
+                                                          QStringLiteral("folder:Work Tools"), true));
+        QString otherRootId;
+        for (const QVariant& v : realBridge.appGridModel()) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("type")).toString() != QLatin1String("folder")) {
+                otherRootId = m.value(QStringLiteral("desktopId")).toString();
+                if (!otherRootId.isEmpty()) break;
+            }
+        }
+        if (!otherRootId.isEmpty()) {
+            allOk &= checkCase("reorder folder before root app",
+                               realBridge.reorderAppGridItem(QStringLiteral("folder:Work Tools"), otherRootId, false));
+            tinexus::common::appgrid::AppGridOrder afterRoot;
+            allOk &= checkCase("root reorder persisted to temp TOML",
+                               tinexus::common::appgrid::load_order(orderFile, afterRoot) &&
+                               std::find(afterRoot.root_order.begin(), afterRoot.root_order.end(),
+                                         std::string("folder:Work Tools")) <
+                               std::find(afterRoot.root_order.begin(), afterRoot.root_order.end(),
+                                         otherRootId.toStdString()));
+        }
+
         allOk &= checkCase("remove 1 app leaves 2-app folder",
                            realBridge.removeAppFromFolder(c) &&
                            findFolder(QStringLiteral("Work Tools")).value(QStringLiteral("apps")).toList().size() == 2);
@@ -148,6 +183,8 @@ int main(int argc, char** argv) {
             property string lastLaunchId: ""
             property int createFolderCalls: 0
             property int moveFolderCalls: 0
+            property int reorderRootCalls: 0
+            property int reorderFolderCalls: 0
             property var workspaceCardsModel: [
                 { wsId: 1, label: "Desktop 1", isCurrent: true, windows: [], windowCount: 0 },
                 { wsId: 2, label: "Desktop 2", isCurrent: false, windows: [], windowCount: 0 },
@@ -178,6 +215,8 @@ int main(int argc, char** argv) {
             function moveAppIntoFolder(src, folder) { moveFolderCalls++; return true }
             function removeAppFromFolder(src) { return true }
             function renameAppGridFolder(oldN, newN) { return true }
+            function reorderAppGridItem(src, tgt, after) { reorderRootCalls++; return true }
+            function reorderFolderApp(folder, src, tgt, after) { reorderFolderCalls++; return true }
             function setOverviewCardMetrics(w, h) {}
             function syncAppGridBlurOpacity(o, a) {}
             function setAppGridVisualOpen(v) {}
@@ -250,6 +289,29 @@ int main(int argc, char** argv) {
         QMetaObject::invokeMethod(item, "finishDrag");
         allOk &= checkCase("app-on-folder drop calls moveAppIntoFolder",
                            mock->property("moveFolderCalls").toInt() == 1);
+
+        // Simulate edge reorder in root strip.
+        item->setProperty("dragKind", QStringLiteral("app"));
+        item->setProperty("dragDesktopId", QStringLiteral("tinexus-files.desktop"));
+        item->setProperty("hoveredDropWsId", -1);
+        item->setProperty("hoveredReorderKey", QStringLiteral("tinexus-editor.desktop"));
+        item->setProperty("hoveredReorderAfter", true);
+        item->setProperty("hoveredReorderInFolder", false);
+        QMetaObject::invokeMethod(item, "finishDrag");
+        allOk &= checkCase("edge drop calls reorderAppGridItem",
+                           mock->property("reorderRootCalls").toInt() == 1);
+
+        // Simulate reorder inside open folder.
+        item->setProperty("dragKind", QStringLiteral("app"));
+        item->setProperty("dragDesktopId", QStringLiteral("tinexus-calc.desktop"));
+        item->setProperty("dragFromFolder", QStringLiteral("Utilities"));
+        item->setProperty("hoveredDropWsId", -1);
+        item->setProperty("hoveredReorderKey", QStringLiteral("tinexus-editor.desktop"));
+        item->setProperty("hoveredReorderAfter", false);
+        item->setProperty("hoveredReorderInFolder", true);
+        QMetaObject::invokeMethod(item, "finishDrag");
+        allOk &= checkCase("folder edge drop calls reorderFolderApp",
+                           mock->property("reorderFolderCalls").toInt() == 1);
 
         if (!snapDir.isEmpty()) {
             item->setProperty("dragKind", QStringLiteral("app"));

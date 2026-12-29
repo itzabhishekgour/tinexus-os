@@ -368,6 +368,11 @@ public:
     Q_INVOKABLE bool moveAppIntoFolder(const QString& sourceDesktopId, const QString& targetFolderTitle);
     Q_INVOKABLE bool removeAppFromFolder(const QString& desktopId);
     Q_INVOKABLE bool renameAppGridFolder(const QString& oldTitle, const QString& newTitle);
+    Q_INVOKABLE bool reorderAppGridItem(const QString& sourceKey, const QString& targetKey, bool insertAfter);
+    Q_INVOKABLE bool reorderFolderApp(const QString& folderTitle,
+                                      const QString& sourceDesktopId,
+                                      const QString& targetDesktopId,
+                                      bool insertAfter);
     Q_INVOKABLE void requestWorkspaceSnapshot();
     Q_INVOKABLE void setOverviewCardMetrics(double cardWidth, double cardHeight);
     Q_INVOKABLE void syncAppGridBlurOpacity(double opacity, bool active);
