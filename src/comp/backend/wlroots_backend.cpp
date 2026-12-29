@@ -16179,8 +16179,8 @@ private:
             .window_id = anim_id,
             .target_handle = nullptr,
             .type = WindowAnimationType::OpenDiffusion,
-            .curve = use_fade ? AnimationCurve::EaseOutCubic : AnimationCurve::Linear,
-            .duration_sec = use_fade ? kDiffusionFadeDurationSec : kDefaultDiffusionDurationSec,
+            .curve = AnimationCurve::EaseOutCubic,
+            .duration_sec = use_fade ? kDiffusionFadeDurationSec : kDefaultDiffusionOpenDurationSec,
             .use_spring = false,
             .use_monotonic_clock = true,
             .on_step = [this, alive, anim_id](const WindowAnimation& a) {
@@ -16188,9 +16188,10 @@ private:
                 if (!tok || !*tok) return;
                 auto it = m_active_diffusions.find(anim_id);
                 if (it == m_active_diffusions.end() || !it->second) return;
-                const double t = a.duration_sec > 0.0
+                const double raw_p = a.duration_sec > 0.0
                     ? std::clamp(a.elapsed_sec / a.duration_sec, 0.0, 1.0)
                     : 1.0;
+                const double t = AnimationManager::interpolate(raw_p, a.curve);
                 apply_diffusion_frame_to_nodes(*it->second, t, a.elapsed_sec * 1000.0);
             },
             .on_complete = [this, alive, anim_id](const WindowAnimation&) {

@@ -532,9 +532,16 @@ void test_reduced_motion_setting_and_play_mode() {
 
 void test_concurrency_cap_and_close_duration() {
     assert(kMaxConcurrentDiffusions == 4);
+    assert(kDefaultDiffusionOpenDurationSec == 0.400);
     assert(kDefaultDiffusionCloseDurationSec == 0.350);
     assert(kDefaultDiffusionDurationSec == 0.600);
     assert(kDiffusionFadeDurationSec > 0.0 && kDiffusionFadeDurationSec < kDefaultDiffusionCloseDurationSec);
+
+    // Open ease-out curve: fast start, gentle settle
+    assert(AnimationManager::interpolate(0.0, AnimationCurve::EaseOutCubic) == 0.0);
+    assert(AnimationManager::interpolate(0.25, AnimationCurve::EaseOutCubic) > 0.55);
+    assert(AnimationManager::interpolate(0.50, AnimationCurve::EaseOutCubic) > 0.85);
+    assert(AnimationManager::interpolate(1.0, AnimationCurve::EaseOutCubic) == 1.0);
 
     assert(select_diffusion_play_mode(false, 0) == DiffusionPlayMode::Warp);
     assert(select_diffusion_play_mode(false, 1) == DiffusionPlayMode::Warp);

@@ -13,8 +13,9 @@
 
 namespace tinexus::comp {
 
-constexpr double kDefaultDiffusionDurationSec = 0.600;       // Open & minimize/restore
-constexpr double kDefaultDiffusionCloseDurationSec = 0.350;  // Close only (single constant)
+constexpr double kDefaultDiffusionDurationSec = 0.600;       // Minimize & restore (unchanged)
+constexpr double kDefaultDiffusionOpenDurationSec = 0.400;   // Open only (single constant)
+constexpr double kDefaultDiffusionCloseDurationSec = 0.350;  // Close only (unchanged)
 constexpr double kDiffusionFadeDurationSec = 0.140;          // Reduced motion / concurrency cap fade
 constexpr size_t kMaxConcurrentDiffusions = 4;               // Max simultaneous warp diffusions
 constexpr double kDefaultDiffusionNeckHalfWidth = 18.0;
