@@ -11,6 +11,8 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <regex>
+#include <set>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -58,6 +60,58 @@ std::map<std::string, std::string> parse_toml_kv(const fs::path& path) {
         out[key] = val;
     }
     return out;
+}
+
+// Extracts (section, key) pairs emitted via `out << ...` in SettingsBridge::saveConfig().
+bool extract_save_config_keys(const fs::path& bridge_cpp,
+                              std::vector<std::pair<std::string, std::string>>& keys_out,
+                              std::string& err_out) {
+    std::ifstream in(bridge_cpp);
+    if (!in.is_open()) {
+        err_out = "Could not open " + bridge_cpp.string();
+        return false;
+    }
+
+    const std::regex sec_re(R"re(out\s*<<\s*"(?:\\n|\s)*\[([A-Za-z0-9_.-]+)\])re");
+    const std::regex key_re(R"re(out\s*<<\s*"(?:\\n|\s)*([A-Za-z0-9_.-]+)\s*=)re");
+
+    bool in_save_config = false;
+    int brace_depth = 0;
+    std::string section;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!in_save_config) {
+            if (line.find("SettingsBridge::saveConfig()") != std::string::npos) {
+                in_save_config = true;
+                for (char c : line) {
+                    if (c == '{') ++brace_depth;
+                    else if (c == '}') --brace_depth;
+                }
+            }
+            continue;
+        }
+
+        std::smatch m;
+        if (std::regex_search(line, m, sec_re)) {
+            section = m[1].str();
+        } else if (std::regex_search(line, m, key_re)) {
+            keys_out.emplace_back(section, m[1].str());
+        }
+
+        for (char c : line) {
+            if (c == '{') ++brace_depth;
+            else if (c == '}') --brace_depth;
+        }
+        if (brace_depth <= 0) {
+            break;
+        }
+    }
+
+    if (!in_save_config || keys_out.empty()) {
+        err_out = "Failed to find SettingsBridge::saveConfig() keys in " + bridge_cpp.string();
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -109,6 +163,44 @@ int main() {
         {"dock_show_running_indicators", "false"},
         {"dock_show_indicators", "false"},
     };
+
+    // Verify SettingsBridge::saveConfig() does not emit any key missing from `expected`.
+#ifdef TINEXUS_SOURCE_DIR
+    const fs::path bridge_cpp = fs::path(TINEXUS_SOURCE_DIR) / "src" / "settings-ui" / "qt" / "SettingsBridge.cpp";
+#else
+    const fs::path bridge_cpp = fs::path("src") / "settings-ui" / "qt" / "SettingsBridge.cpp";
+#endif
+    std::vector<std::pair<std::string, std::string>> emitted_keys;
+    std::string extract_err;
+    if (!extract_save_config_keys(bridge_cpp, emitted_keys, extract_err)) {
+        std::cerr << "[FAIL] " << extract_err << "\n";
+        fs::remove_all(tmp_dir, ec);
+        return 1;
+    }
+
+    std::set<std::string> known_keys;
+    for (const auto& [k, _] : expected) {
+        known_keys.insert(k);
+    }
+    // [wallpaper] section mirrors top-level wallpaper_path / wallpaper_mode under short names.
+    const std::set<std::string> wallpaper_section_keys = {"path", "mode"};
+
+    int unknown_count = 0;
+    for (const auto& [sec, k] : emitted_keys) {
+        const bool covered = (known_keys.count(k) > 0) ||
+                             (sec == "wallpaper" && wallpaper_section_keys.count(k) > 0);
+        if (!covered) {
+            std::cerr << "[FAIL] UNCOVERED key emitted by SettingsBridge::saveConfig(): "
+                      << (sec.empty() ? "<root>" : "[" + sec + "]") << " " << k << "\n";
+            ++unknown_count;
+        }
+    }
+    if (unknown_count > 0) {
+        std::cerr << "Schema check FAILED: " << unknown_count
+                  << " key(s) in SettingsBridge::saveConfig() missing from test_settings_roundtrip.\n";
+        fs::remove_all(tmp_dir, ec);
+        return 1;
+    }
 
     {
         std::ofstream out(cfg_path);
@@ -164,6 +256,7 @@ int main() {
         return 1;
     }
     std::cout << "[PASS] All " << expected.size()
-              << " SettingsBridge::saveConfig() keys survived ConfigStore round-trip.\n";
+              << " SettingsBridge::saveConfig() keys (" << emitted_keys.size()
+              << " emitted statements verified) survived ConfigStore round-trip.\n";
     return 0;
 }

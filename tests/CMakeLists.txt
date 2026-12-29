@@ -609,6 +609,10 @@ target_include_directories(unit_test_settings_roundtrip PRIVATE
     ${CMAKE_SOURCE_DIR}/src/settings/include
 )
 
+target_compile_definitions(unit_test_settings_roundtrip PRIVATE
+    TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+
 target_link_libraries(unit_test_settings_roundtrip PRIVATE
     tinexus_common
     tinexus_warnings
