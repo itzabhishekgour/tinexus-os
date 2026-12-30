@@ -287,17 +287,22 @@ RowLayout {
                                     if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
                                     else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.RightButton) {
-                                        var pt = cMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
-                                        if (typeof bridge !== "undefined" && !bridge.isSelected(modelData.path)) {
+                                        const win = appWin;
+                                        const targetPath = modelData.path;
+                                        const targetIsDir = modelData.isDir;
+                                        const pt = cMouse.mapToItem(win.contentItem, mouse.x, mouse.y);
+                                        win.contextMenuTarget = targetPath;
+                                        win.contextMenuIsDir = targetIsDir;
+                                        win.contextMenuIsBg = false;
+                                        win.contextMenuX = pt.x;
+                                        win.contextMenuY = pt.y;
+                                        win.contextMenuVisible = true;
+                                        if (typeof bridge !== "undefined" && !bridge.isSelected(targetPath)) {
                                             bridge.selectColumnItem(colIdx, index);
                                         }
-                                        appWin.contextMenuTarget = modelData.path;
-                                        appWin.contextMenuIsDir = modelData.isDir;
-                                        appWin.contextMenuIsBg = false;
-                                        appWin.contextMenuX = pt.x;
-                                        appWin.contextMenuY = pt.y;
-                                        appWin.contextMenuVisible = true;
                                     } else {
+                                        // Hide menu before selectColumnItem()/openColumnItem() rebuilds this delegate.
+                                        appWin.contextMenuVisible = false;
                                         if (typeof bridge !== "undefined") {
                                             if (mouse.modifiers & Qt.ControlModifier) {
                                                 bridge.toggleSelectItem(modelData.path);
@@ -319,7 +324,6 @@ RowLayout {
                                                 }
                                             }
                                         }
-                                        appWin.contextMenuVisible = false;
                                     }
                                 }
 
