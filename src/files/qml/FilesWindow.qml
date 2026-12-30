@@ -99,6 +99,7 @@ Window {
     property string quickLookTarget: ""
     property bool getInfoVisible: false
     property string getInfoTarget: ""
+    property var getInfoPaths: []
     property bool openWithDialogVisible: false
     property string openWithTarget: ""
     property string openWithMime: ""
@@ -456,6 +457,7 @@ Window {
     function openGetInfo(targetPath) {
         var p = targetPath || (typeof bridge !== "undefined" ? bridge.selectedPath : "");
         if (!p || p === "") return;
+        rootWindow.getInfoPaths = [];
         rootWindow.getInfoTarget = p;
         if (typeof bridge !== "undefined") {
             var details = bridge.getFileDetails(p);
@@ -463,6 +465,17 @@ Window {
                 bridge.computeFolderSizeAsync(p);
             }
         }
+        rootWindow.getInfoVisible = true;
+    }
+
+    function openGetInfoMulti(paths) {
+        if (!paths || paths.length === 0) return;
+        if (paths.length === 1) {
+            openGetInfo(paths[0]);
+            return;
+        }
+        rootWindow.getInfoTarget = "";
+        rootWindow.getInfoPaths = paths.slice();
         rootWindow.getInfoVisible = true;
     }
 
@@ -540,7 +553,13 @@ Window {
     Shortcut {
         sequence: "Alt+Return"
         enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount === 1
-        onActivated: rootWindow.openGetInfo("")
+        onActivated: {
+            if (typeof bridge !== "undefined" && bridge.selectedCount > 1) {
+                rootWindow.openGetInfoMulti(bridge.selectedPaths);
+            } else {
+                rootWindow.openGetInfo("");
+            }
+        }
     }
 
     Shortcut {

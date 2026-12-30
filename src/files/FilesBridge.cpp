@@ -2703,6 +2703,112 @@ void FilesBridge::openItem(const QString& path, bool isDir) {
     }
 }
 
+bool FilesBridge::areAllSelectedDirs() const {
+    if (m_selectedPaths.isEmpty()) return false;
+    for (const QString& p : m_selectedPaths) {
+        if (p.isEmpty() || !QFileInfo(p).isDir()) return false;
+    }
+    return true;
+}
+
+bool FilesBridge::areAllSelectedArchives() const {
+    if (m_selectedPaths.isEmpty()) return false;
+    for (const QString& p : m_selectedPaths) {
+        QFileInfo fi(p);
+        if (!fi.isFile() || !isArchiveFile(p)) return false;
+    }
+    return true;
+}
+
+bool FilesBridge::areAllSelectedFavorites() const {
+    if (m_selectedPaths.isEmpty()) return false;
+    for (const QString& p : m_selectedPaths) {
+        if (!isFavorite(p)) return false;
+    }
+    return true;
+}
+
+bool FilesBridge::addSelectedToFavorites() {
+    if (m_selectedPaths.isEmpty()) return false;
+    bool any = false;
+    for (const QString& p : m_selectedPaths) {
+        if (QFileInfo(p).isDir()) {
+            any = addFavorite(p) || any;
+        }
+    }
+    return any;
+}
+
+bool FilesBridge::removeSelectedFromFavorites() {
+    if (m_selectedPaths.isEmpty()) return false;
+    bool any = false;
+    for (const QString& p : m_selectedPaths) {
+        any = removeFavorite(p) || any;
+    }
+    return any;
+}
+
+bool FilesBridge::openSelectedInNewTabs() {
+    if (m_selectedPaths.isEmpty()) return false;
+    const QStringList snapshot = m_selectedPaths;
+    int firstTab = -1;
+    for (const QString& p : snapshot) {
+        if (QFileInfo(p).isDir()) {
+            const int idx = createTab(p);
+            if (idx >= 0 && firstTab < 0) firstTab = idx;
+        }
+    }
+    if (firstTab >= 0) {
+        switchTab(firstTab);
+        return true;
+    }
+    return false;
+}
+
+bool FilesBridge::extractSelectedArchives() {
+    if (m_selectedPaths.isEmpty()) return false;
+    const QStringList snapshot = m_selectedPaths;
+    bool any = false;
+    for (const QString& p : snapshot) {
+        if (QFileInfo(p).isFile() && isArchiveFile(p)) {
+            any = extractArchive(p) || any;
+        }
+    }
+    return any;
+}
+
+bool FilesBridge::openSelected() {
+    if (m_selectedPaths.isEmpty()) return false;
+    const QStringList snapshot = m_selectedPaths;
+    if (snapshot.size() == 1) {
+        const QString& p = snapshot.first();
+        openItem(p, QFileInfo(p).isDir());
+        return true;
+    }
+    bool openedAny = false;
+    int firstDirTab = -1;
+    for (const QString& p : snapshot) {
+        QFileInfo fi(p);
+        if (!fi.exists()) continue;
+        if (fi.isDir()) {
+            if (m_desktopMode) {
+                openNewWindow(p);
+            } else {
+                const int idx = createTab(p);
+                if (idx >= 0 && firstDirTab < 0) firstDirTab = idx;
+            }
+            openedAny = true;
+        } else {
+            openItem(p, false);
+            openedAny = true;
+        }
+    }
+    if (firstDirTab >= 0) {
+        switchTab(firstDirTab);
+    }
+    return openedAny;
+}
+
 void FilesBridge::refresh() {
     loadDirectory(m_currentPath, false, false);
 }

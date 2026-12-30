@@ -214,13 +214,21 @@ Item {
         scrimOpacity: 0.65
         onCloseRequested: appWin.getInfoVisible = false
 
+        readonly property bool isMulti: appWin.getInfoPaths && appWin.getInfoPaths.length > 1
+        readonly property var multiSummary: {
+            if (!visible || !isMulti || typeof bridge === "undefined") return null;
+            return bridge.getMultiFileSummary(appWin.getInfoPaths);
+        }
         readonly property var details: {
-            if (!visible || typeof bridge === "undefined" || appWin.getInfoTarget === "") return null;
+            if (!visible || isMulti || typeof bridge === "undefined" || appWin.getInfoTarget === "") return null;
             const _fl = bridge.fileList;
             return bridge.getFileDetails(appWin.getInfoTarget);
         }
         property string permError: ""
-        onClosed: permError = ""
+        onClosed: {
+            permError = "";
+            appWin.getInfoPaths = [];
+        }
 
         Column {
                 id: infoModalCol
@@ -233,19 +241,25 @@ Item {
                 RowLayout {
                     width: parent.width
                     FileVectorIcon {
-                        iconKind: getInfoModal.details ? getInfoModal.details.iconKind : "file"
-                        iconName: (getInfoModal.details && getInfoModal.details.iconName) ? getInfoModal.details.iconName : ""
-                        isDir: getInfoModal.details ? getInfoModal.details.isDir : false
+                        iconKind: getInfoModal.isMulti ? "folder" : (getInfoModal.details ? getInfoModal.details.iconKind : "file")
+                        iconName: getInfoModal.isMulti ? "" : ((getInfoModal.details && getInfoModal.details.iconName) ? getInfoModal.details.iconName : "")
+                        isDir: getInfoModal.isMulti ? true : (getInfoModal.details ? getInfoModal.details.isDir : false)
                         iconSize: 36
                     }
                     Column {
                         Layout.fillWidth: true
                         Text {
-                            text: getInfoModal.details ? getInfoModal.details.name : ""
+                            text: getInfoModal.isMulti
+                                  ? (getInfoModal.multiSummary ? (getInfoModal.multiSummary.count + " items selected") : (appWin.getInfoPaths.length + " items selected"))
+                                  : (getInfoModal.details ? getInfoModal.details.name : "")
+                            textFormat: Text.PlainText
                             color: appWin.textPrimary; font.pixelSize: 14; font.bold: true; elide: Text.ElideMiddle; width: parent.width
                         }
                         Text {
                             text: {
+                                if (getInfoModal.isMulti) {
+                                    return getInfoModal.multiSummary ? getInfoModal.multiSummary.sizeStr : "";
+                                }
                                 if (!getInfoModal.details) return "";
                                 var sz = (getInfoModal.details.isDir && typeof bridge !== "undefined" &&
                                           bridge.computedFolderSizePath === getInfoModal.details.path &&
@@ -267,27 +281,60 @@ Item {
                     rowSpacing: 7
                     columnSpacing: 12
 
-                    Text { text: "Where:"; color: appWin.textMuted; font.pixelSize: 11 }
-                    Text { text: getInfoModal.details ? (getInfoModal.details.fullPath || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideMiddle; width: 245 }
-                    Text { text: "Target:"; visible: Boolean(getInfoModal.details && getInfoModal.details.isSymLink); color: appWin.textMuted; font.pixelSize: 11 }
-                    Text { text: (getInfoModal.details && getInfoModal.details.symLinkTarget) ? getInfoModal.details.symLinkTarget : "--"; visible: Boolean(getInfoModal.details && getInfoModal.details.isSymLink); color: appWin.accentColor; font.pixelSize: 11; elide: Text.ElideMiddle; width: 245 }
-                    Text { text: "Created:"; color: appWin.textMuted; font.pixelSize: 11 }
-                    Text { text: (getInfoModal.details && getInfoModal.details.created) ? getInfoModal.details.created : "--"; color: appWin.textPrimary; font.pixelSize: 11 }
-                    Text { text: "Modified:"; color: appWin.textMuted; font.pixelSize: 11 }
-                    Text { text: getInfoModal.details ? (getInfoModal.details.modified || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11 }
-                    Text { text: "Owner:"; color: appWin.textMuted; font.pixelSize: 11 }
-                    Text { text: (getInfoModal.details && getInfoModal.details.owner) ? (getInfoModal.details.owner + (getInfoModal.details.group ? " (" + getInfoModal.details.group + ")" : "")) : "--"; color: appWin.textPrimary; font.pixelSize: 11 }
-                    Text { text: "Mode:"; color: appWin.textMuted; font.pixelSize: 11 }
-                    Text { text: (getInfoModal.details && getInfoModal.details.permissions) ? (getInfoModal.details.permissions + " (" + (getInfoModal.details.modeOctal || "000") + ")") : "--"; color: appWin.textPrimary; font.pixelSize: 11; font.family: "Monospace" }
+                    Text { text: getInfoModal.isMulti ? "Location:" : "Where:"; color: appWin.textMuted; font.pixelSize: 11 }
+                    Text {
+                        text: getInfoModal.isMulti
+                              ? (getInfoModal.multiSummary ? (getInfoModal.multiSummary.location || "--") : "--")
+                              : (getInfoModal.details ? (getInfoModal.details.fullPath || "--") : "--")
+                        textFormat: Text.PlainText
+                        color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideMiddle; width: 245
+                    }
+                    Text { text: "Target:"; visible: !getInfoModal.isMulti && Boolean(getInfoModal.details && getInfoModal.details.isSymLink); color: appWin.textMuted; font.pixelSize: 11 }
+                    Text { text: (getInfoModal.details && getInfoModal.details.symLinkTarget) ? getInfoModal.details.symLinkTarget : "--"; textFormat: Text.PlainText; visible: !getInfoModal.isMulti && Boolean(getInfoModal.details && getInfoModal.details.isSymLink); color: appWin.accentColor; font.pixelSize: 11; elide: Text.ElideMiddle; width: 245 }
+                    Text { text: "Created:"; visible: !getInfoModal.isMulti; color: appWin.textMuted; font.pixelSize: 11 }
+                    Text { visible: !getInfoModal.isMulti; text: (getInfoModal.details && getInfoModal.details.created) ? getInfoModal.details.created : "--"; color: appWin.textPrimary; font.pixelSize: 11 }
+                    Text { text: "Modified:"; visible: !getInfoModal.isMulti; color: appWin.textMuted; font.pixelSize: 11 }
+                    Text { visible: !getInfoModal.isMulti; text: getInfoModal.details ? (getInfoModal.details.modified || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11 }
+                    Text { text: "Owner:"; visible: !getInfoModal.isMulti; color: appWin.textMuted; font.pixelSize: 11 }
+                    Text { visible: !getInfoModal.isMulti; text: (getInfoModal.details && getInfoModal.details.owner) ? (getInfoModal.details.owner + (getInfoModal.details.group ? " (" + getInfoModal.details.group + ")" : "")) : "--"; color: appWin.textPrimary; font.pixelSize: 11 }
+                    Text { text: "Mode:"; visible: !getInfoModal.isMulti; color: appWin.textMuted; font.pixelSize: 11 }
+                    Text { visible: !getInfoModal.isMulti; text: (getInfoModal.details && getInfoModal.details.permissions) ? (getInfoModal.details.permissions + " (" + (getInfoModal.details.modeOctal || "000") + ")") : "--"; color: appWin.textPrimary; font.pixelSize: 11; font.family: "Monospace" }
                 }
 
-                Rectangle { width: parent.width; height: 1; color: appWin.borderSubtle }
+                Rectangle {
+                    visible: getInfoModal.isMulti && getInfoModal.multiSummary !== null
+                    width: parent.width
+                    height: Math.min(130, Math.max(36, (getInfoModal.multiSummary && getInfoModal.multiSummary.names ? getInfoModal.multiSummary.names.length : 0) * 20 + 10))
+                    radius: 8
+                    color: appWin.inputBg
+                    border.color: appWin.borderSubtle
+                    border.width: 1
+                    clip: true
+
+                    ListView {
+                        anchors.fill: parent
+                        anchors.margins: 5
+                        model: (getInfoModal.multiSummary && getInfoModal.multiSummary.names) ? getInfoModal.multiSummary.names : []
+                        delegate: Text {
+                            required property string modelData
+                            width: ListView.view.width
+                            height: 20
+                            text: "• " + modelData
+                            textFormat: Text.PlainText
+                            color: appWin.textPrimary
+                            font.pixelSize: 11
+                            elide: Text.ElideMiddle
+                        }
+                    }
+                }
+
+                Rectangle { width: parent.width; height: 1; color: appWin.borderSubtle; visible: !getInfoModal.isMulti }
 
                 // Interactive Permissions (chmod) Controls
                 Column {
                     width: parent.width
                     spacing: 6
-                    visible: getInfoModal.details !== null
+                    visible: !getInfoModal.isMulti && getInfoModal.details !== null
 
                     RowLayout {
                         width: parent.width

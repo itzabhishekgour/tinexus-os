@@ -259,6 +259,14 @@ public:
     Q_INVOKABLE void goBack();
     Q_INVOKABLE void goForward();
     Q_INVOKABLE void openItem(const QString& path, bool isDir);
+    Q_INVOKABLE bool openSelected();
+    Q_INVOKABLE bool openSelectedInNewTabs();
+    Q_INVOKABLE bool extractSelectedArchives();
+    Q_INVOKABLE bool areAllSelectedDirs() const;
+    Q_INVOKABLE bool areAllSelectedArchives() const;
+    Q_INVOKABLE bool areAllSelectedFavorites() const;
+    Q_INVOKABLE bool addSelectedToFavorites();
+    Q_INVOKABLE bool removeSelectedFromFavorites();
     Q_INVOKABLE void refresh();
 
     // Column View Hierarchy
