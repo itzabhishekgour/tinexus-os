@@ -803,11 +803,45 @@ Window {
     Shortcut { sequence: "PageDown"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(0, 8, false) }
 
     RoundedWindowFrame {
+        id: mainWindowFrame
         cornerRadius: 12
         isSharp: rootWindow.visibility === Window.Maximized || rootWindow.visibility === Window.FullScreen
         fillColor: rootWindow.windowBg
         borderColor: rootWindow.borderSubtle
         borderWidth: isSharp ? 0 : 1
+
+        // Passive outside-click observer: closes the editable path field
+        // without blocking or stealing the click from the target underneath.
+        Item {
+            id: addressBarOutsideDismissLayer
+            anchors.fill: parent
+            z: 900
+            enabled: rootWindow.addressBarEditMode
+
+            PointHandler {
+                id: addressBarOutsideDismiss
+                acceptedButtons: Qt.AllButtons
+                grabPermissions: PointerHandler.TakeOverForbidden
+                onActiveChanged: {
+                    if (!active || !rootWindow.addressBarEditMode) return;
+                    var localPt = toolbarBar.addressBarContainer.mapFromItem(
+                        addressBarOutsideDismissLayer, point.position.x, point.position.y
+                    );
+                    var inside = localPt.x >= 0 && localPt.y >= 0
+                              && localPt.x <= toolbarBar.addressBarContainer.width
+                              && localPt.y <= toolbarBar.addressBarContainer.height;
+                    if (!inside) {
+                        Qt.callLater(function() {
+                            if (rootWindow.addressBarEditMode) {
+                                rootWindow.addressBarEditMode = false;
+                                if (typeof bridge !== "undefined") bridge.clearAddressError();
+                                viewportArea.forceActiveFocus();
+                            }
+                        });
+                    }
+                }
+            }
+        }
 
         ColumnLayout {
             anchors.fill: parent

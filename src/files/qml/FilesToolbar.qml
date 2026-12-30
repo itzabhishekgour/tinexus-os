@@ -11,6 +11,7 @@ Rectangle {
     id: toolbarRoot
     required property var appWin
 
+    property alias addressBarContainer: addressBarContainer
     property alias addressInput: addressInput
     property alias searchInput: searchInput
     property alias searchDebounceTimer: searchDebounceTimer
