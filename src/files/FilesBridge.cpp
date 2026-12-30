@@ -31,6 +31,7 @@
 #include <QtCore/QStorageInfo>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtCore/QXmlStreamReader>
 #include <QtDBus/QDBusConnection>
 #include <QtGui/QClipboard>
 #include <QtGui/QDrag>
@@ -900,7 +901,173 @@ int FilesBridge::systemDriveCount() const {
 void FilesBridge::refreshSystemDrives() {
     onStorageMountsChanged();
     refreshUnmountedVolumesAsync();
+    refreshThisComputerAsync();
     emit sidebarLocationsChanged();
+}
+
+void FilesBridge::refreshThisComputerAsync() {
+    bool expected = false;
+    if (!m_thisComputerRefreshInFlight.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        return;
+    }
+    m_isLoadingThisComputer = true;
+    emit thisComputerDataChanged();
+
+    const QString osName = osDisplayName();
+    const QString home = homePath();
+    const QByteArray xdgDataEnv = qgetenv("XDG_DATA_HOME");
+    const QString xdgDataDir = (!xdgDataEnv.isEmpty() && QDir::isAbsolutePath(QString::fromUtf8(xdgDataEnv)))
+        ? QString::fromUtf8(xdgDataEnv)
+        : (home + QStringLiteral("/.local/share"));
+    const QString xbelPath = xdgDataDir + QStringLiteral("/recently-used.xbel");
+    std::shared_ptr<StorageAliveGuard> alive = m_storageAlive;
+
+    std::thread([this, alive, osName, home, xbelPath]() {
+        struct ResetGuard {
+            std::shared_ptr<StorageAliveGuard> aliveGuard;
+            FilesBridge* bridge;
+            ~ResetGuard() {
+                std::lock_guard<std::mutex> lock(aliveGuard->mu);
+                if (aliveGuard->owner == bridge) {
+                    bridge->m_thisComputerRefreshInFlight.store(false, std::memory_order_release);
+                }
+            }
+        } reset{alive, this};
+
+        auto readFirstLine = [](const char* path) -> QString {
+            QFile f(QString::fromLatin1(path));
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return QString();
+            return QString::fromUtf8(f.readLine()).trimmed();
+        };
+
+        auto formatGiB = [](qint64 bytes) -> QString {
+            if (bytes < 0) return QString();
+            constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+            constexpr double kMiB = 1024.0 * 1024.0;
+            const double b = static_cast<double>(bytes);
+            if (b >= kGiB) return QString::number(b / kGiB, 'f', 1) + QStringLiteral(" GB");
+            return QString::number(std::max(1.0, b / kMiB), 'f', 0) + QStringLiteral(" MB");
+        };
+
+        QVariantMap info;
+        info[QStringLiteral("osName")] = osName;
+        info[QStringLiteral("hostname")] = readFirstLine("/proc/sys/kernel/hostname");
+        info[QStringLiteral("kernel")] = readFirstLine("/proc/sys/kernel/osrelease");
+        info[QStringLiteral("cpuCores")] = static_cast<int>(std::thread::hardware_concurrency());
+
+        QString cpuModel;
+        {
+            QFile cpuFile(QStringLiteral("/proc/cpuinfo"));
+            if (cpuFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                while (!cpuFile.atEnd()) {
+                    const QString line = QString::fromUtf8(cpuFile.readLine());
+                    if (line.startsWith(QStringLiteral("model name")) || line.startsWith(QStringLiteral("Hardware"))) {
+                        const int colon = line.indexOf(QLatin1Char(':'));
+                        if (colon >= 0) {
+                            cpuModel = line.mid(colon + 1).trimmed();
+                            if (!cpuModel.isEmpty()) break;
+                        }
+                    }
+                }
+            }
+        }
+        info[QStringLiteral("cpu")] = cpuModel;
+
+        qint64 memTotalBytes = -1;
+        qint64 memAvailBytes = -1;
+        {
+            QFile memFile(QStringLiteral("/proc/meminfo"));
+            if (memFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                while (!memFile.atEnd()) {
+                    const QString line = QString::fromUtf8(memFile.readLine());
+                    if (line.startsWith(QStringLiteral("MemTotal:"))) {
+                        const QStringList parts = line.simplified().split(QLatin1Char(' '));
+                        if (parts.size() >= 2) memTotalBytes = parts[1].toLongLong() * 1024LL;
+                    } else if (line.startsWith(QStringLiteral("MemAvailable:"))) {
+                        const QStringList parts = line.simplified().split(QLatin1Char(' '));
+                        if (parts.size() >= 2) memAvailBytes = parts[1].toLongLong() * 1024LL;
+                    }
+                    if (memTotalBytes >= 0 && memAvailBytes >= 0) break;
+                }
+            }
+        }
+        if (memTotalBytes > 0) {
+            const QString totalStr = formatGiB(memTotalBytes);
+            info[QStringLiteral("memoryTotalStr")] = totalStr;
+            if (memAvailBytes >= 0 && memAvailBytes <= memTotalBytes) {
+                const qint64 usedBytes = memTotalBytes - memAvailBytes;
+                const QString usedStr = formatGiB(usedBytes);
+                info[QStringLiteral("memoryUsedStr")] = usedStr;
+                info[QStringLiteral("memorySummary")] = QStringLiteral("%1 / %2").arg(usedStr, totalStr);
+                info[QStringLiteral("memoryFraction")] = static_cast<double>(usedBytes) / static_cast<double>(memTotalBytes);
+            } else {
+                info[QStringLiteral("memorySummary")] = totalStr;
+                info[QStringLiteral("memoryFraction")] = 0.0;
+            }
+        }
+
+        // Parse XDG recently-used.xbel (local existing files only, newest first, max 12).
+        struct RecentItem {
+            QString path;
+            qint64 modifiedMs{0};
+        };
+        std::vector<RecentItem> parsed;
+        std::set<QString> seen;
+        QFile xbel(xbelPath);
+        if (xbel.exists() && xbel.size() <= 4 * 1024 * 1024 && xbel.open(QIODevice::ReadOnly)) {
+            QXmlStreamReader xml(&xbel);
+            while (!xml.atEnd()) {
+                xml.readNext();
+                if (xml.isStartElement() && xml.name() == QLatin1String("bookmark")) {
+                    const auto attrs = xml.attributes();
+                    const QString href = attrs.value(QLatin1String("href")).toString();
+                    if (!href.startsWith(QStringLiteral("file://"))) continue;
+                    const QString localPath = QUrl(href).toLocalFile();
+                    if (localPath.isEmpty() || !seen.insert(localPath).second) continue;
+                    if (!QFileInfo::exists(localPath)) continue;
+                    const QString modStr = attrs.value(QLatin1String("modified")).toString();
+                    qint64 modMs = QDateTime::fromString(modStr, Qt::ISODate).toMSecsSinceEpoch();
+                    if (modMs <= 0) modMs = QFileInfo(localPath).lastModified().toMSecsSinceEpoch();
+                    parsed.push_back(RecentItem{localPath, modMs});
+                }
+            }
+        }
+        std::sort(parsed.begin(), parsed.end(), [](const RecentItem& a, const RecentItem& b) {
+            return a.modifiedMs > b.modifiedMs;
+        });
+        constexpr size_t kMaxRecent = 12;
+        if (parsed.size() > kMaxRecent) parsed.resize(kMaxRecent);
+
+        QVariantList recentOut;
+        for (const auto& item : parsed) {
+            const QFileInfo fi(item.path);
+            QString iconKind, iconName, kindLabel;
+            classify_file_entry(fi, home, iconKind, iconName, kindLabel);
+            QVariantMap m;
+            m[QStringLiteral("name")] = fi.fileName();
+            m[QStringLiteral("path")] = item.path;
+            m[QStringLiteral("parentDir")] = fi.absolutePath();
+            m[QStringLiteral("isDir")] = fi.isDir();
+            m[QStringLiteral("iconKind")] = iconKind;
+            m[QStringLiteral("iconName")] = iconName;
+            m[QStringLiteral("kind")] = kindLabel;
+            m[QStringLiteral("modified")] = item.modifiedMs > 0
+                ? QDateTime::fromMSecsSinceEpoch(item.modifiedMs).toString(QStringLiteral("MMM d, hh:mm"))
+                : QString();
+            recentOut.append(m);
+        }
+
+        std::lock_guard<std::mutex> lock(alive->mu);
+        if (alive->owner != this) return;
+        QMetaObject::invokeMethod(this, [this, alive, info = std::move(info), recentOut = std::move(recentOut)]() mutable {
+            std::lock_guard<std::mutex> innerLock(alive->mu);
+            if (alive->owner != this) return;
+            m_systemInfo = std::move(info);
+            m_recentFiles = std::move(recentOut);
+            m_isLoadingThisComputer = false;
+            emit thisComputerDataChanged();
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 QString FilesBridge::homePath() const {
@@ -2141,6 +2308,7 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
         emit currentPathChanged();
         emit fileListChanged();
         refreshUnmountedVolumesAsync();
+        refreshThisComputerAsync();
         emit sidebarLocationsChanged();
         if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
             auto& active = m_tabs[static_cast<size_t>(m_activeTabIndex)];

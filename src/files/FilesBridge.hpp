@@ -43,6 +43,9 @@ class FilesBridge : public QObject {
     Q_PROPERTY(bool isSpecialPage READ isSpecialPage NOTIFY currentPathChanged)
     Q_PROPERTY(QVariantList systemDrives READ systemDrives NOTIFY sidebarLocationsChanged)
     Q_PROPERTY(int systemDriveCount READ systemDriveCount NOTIFY sidebarLocationsChanged)
+    Q_PROPERTY(QVariantMap systemInfo READ systemInfo NOTIFY thisComputerDataChanged)
+    Q_PROPERTY(QVariantList recentFiles READ recentFiles NOTIFY thisComputerDataChanged)
+    Q_PROPERTY(bool isLoadingThisComputer READ isLoadingThisComputer NOTIFY thisComputerDataChanged)
     Q_PROPERTY(bool isLoadingDirectory READ isLoadingDirectory NOTIFY isLoadingDirectoryChanged)
     Q_PROPERTY(QString textPreviewContent READ textPreviewContent NOTIFY textPreviewChanged)
     Q_PROPERTY(QString textPreviewPath READ textPreviewPath NOTIFY textPreviewChanged)
@@ -139,6 +142,10 @@ public:
     bool isSpecialPage() const;
     QVariantList systemDrives() const;
     int systemDriveCount() const;
+    QVariantMap systemInfo() const { return m_systemInfo; }
+    QVariantList recentFiles() const { return m_recentFiles; }
+    bool isLoadingThisComputer() const { return m_isLoadingThisComputer; }
+    Q_INVOKABLE void refreshThisComputerAsync();
     bool isLoadingDirectory() const { return m_isLoadingDirectory; }
     QString textPreviewContent() const { return m_textPreviewContent; }
     QString textPreviewPath() const { return m_textPreviewPath; }
@@ -390,6 +397,7 @@ public slots:
 signals:
     void appearanceChanged();
     void sidebarLocationsChanged();
+    void thisComputerDataChanged();
     void currentPathChanged();
     void fileListChanged();
     void columnsDataChanged();
@@ -692,6 +700,10 @@ private:
     };
     std::shared_ptr<StorageAliveGuard> m_storageAlive{std::make_shared<StorageAliveGuard>()};
     std::atomic<bool> m_unmountedRefreshInFlight{false};
+    std::atomic<bool> m_thisComputerRefreshInFlight{false};
+    QVariantMap m_systemInfo;
+    QVariantList m_recentFiles;
+    bool m_isLoadingThisComputer{false};
 
     // Monotonic generation counter to drop stale worker callbacks after Cancel (H-21).
     std::atomic<uint64_t> m_opGeneration{0};
