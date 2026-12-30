@@ -82,7 +82,7 @@ Rectangle {
                                       ? (sidebarItemRect.anyDropAllowed ? appWin.accentColor : "#FF453A")
                                       : "transparent"
                         border.width: sidebarItemRect.anyDragHover ? 2 : 0
-                        Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                        Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
 
                         FolderDropTarget {
                             id: sidebarDropTarget

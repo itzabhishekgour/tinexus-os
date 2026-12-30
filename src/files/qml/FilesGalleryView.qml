@@ -17,7 +17,7 @@ ColumnLayout {
     spacing: 10
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 3) ? 1.0 : 0.0
     visible: opacity > 0.01
-    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: appWin.motion.viewMs; easing.type: appWin.motion.ease } }
 
     // Large Gallery Preview Hero
     Rectangle {
@@ -158,6 +158,7 @@ ColumnLayout {
                                   ? (galDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                                   : (isSelected ? appWin.accentColor : "transparent")
                     border.width: galDropTarget.activeDragHover ? 2 : 1.5
+                    Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
 
                     FolderDropTarget {
                         id: galDropTarget

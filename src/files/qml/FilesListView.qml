@@ -26,7 +26,7 @@ Item {
 
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 1) ? 1.0 : 0.0
     visible: opacity > 0.01
-    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: appWin.motion.viewMs; easing.type: appWin.motion.ease } }
 
     // ── Table Column Headers ────────────────────────────────────────────────
     Rectangle {
@@ -230,6 +230,23 @@ Item {
             interactive: !listRoot.rubberBandVisible
             model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
+            add: appWin.motion.animateItems ? listAddTrans : null
+            remove: appWin.motion.animateItems ? listRemoveTrans : null
+            displaced: appWin.motion.animateItems ? listDisplacedTrans : null
+
+            Transition {
+                id: listAddTrans
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+            }
+            Transition {
+                id: listRemoveTrans
+                NumberAnimation { property: "opacity"; to: 0.0; duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+            }
+            Transition {
+                id: listDisplacedTrans
+                NumberAnimation { property: "y"; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+            }
+
             MouseArea {
                 id: listBgMouse
                 x: 0
@@ -268,7 +285,7 @@ Item {
                               ? (listDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                               : (isSelected ? appWin.selectedBorder : "transparent")
                 border.width: listDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
-                Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
 
                 FolderDropTarget {
                     id: listDropTarget

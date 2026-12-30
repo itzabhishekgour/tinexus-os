@@ -23,7 +23,7 @@ ScrollView {
     clip: true
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 0) ? 1.0 : 0.0
     visible: opacity > 0.01
-    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: appWin.motion.viewMs; easing.type: appWin.motion.ease } }
 
     GridView {
         id: grid
@@ -33,6 +33,24 @@ ScrollView {
         keyNavigationEnabled: false
         interactive: !gridScrollRoot.rubberBandVisible
         model: typeof bridge !== "undefined" ? bridge.fileModel : null
+
+        add: appWin.motion.animateItems ? gridAddTrans : null
+        remove: appWin.motion.animateItems ? gridRemoveTrans : null
+        displaced: appWin.motion.animateItems ? gridDisplacedTrans : null
+
+        Transition {
+            id: gridAddTrans
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+            NumberAnimation { property: "scale"; from: 0.94; to: 1.0; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+        }
+        Transition {
+            id: gridRemoveTrans
+            NumberAnimation { property: "opacity"; to: 0.0; duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+        }
+        Transition {
+            id: gridDisplacedTrans
+            NumberAnimation { properties: "x,y"; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+        }
 
         MouseArea {
             id: gridBgMouse
@@ -72,7 +90,7 @@ ScrollView {
                           ? (gridDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                           : (isSelected ? appWin.selectedBorder : "transparent")
             border.width: gridDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
-            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+            Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
 
             FolderDropTarget {
                 id: gridDropTarget

@@ -17,7 +17,7 @@ RowLayout {
     spacing: 0
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 2) ? 1.0 : 0.0
     visible: opacity > 0.01
-    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: appWin.motion.viewMs; easing.type: appWin.motion.ease } }
 
     readonly property var selDetails: typeof bridge !== "undefined" ? bridge.selectedItemDetails : null
     readonly property bool showInlineFileSummary: Boolean(columnsRoot.width >= 480 &&
@@ -49,8 +49,8 @@ RowLayout {
             id: colScrollAnim
             target: colScrollView.contentItem
             property: "contentX"
-            duration: 220
-            easing.type: Easing.OutCubic
+            duration: appWin.motion.navMs
+            easing.type: appWin.motion.ease
         }
 
         Row {
@@ -154,7 +154,7 @@ RowLayout {
                                           ? (colDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                                           : (isSelected ? appWin.selectedBorder : "transparent")
                             border.width: colDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
-                            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                            Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
 
                             FolderDropTarget {
                                 id: colDropTarget

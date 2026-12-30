@@ -15,6 +15,19 @@ Window {
     minimumWidth: 680
     minimumHeight: 450
     readonly property bool isDark: (typeof bridge !== "undefined") ? bridge.darkMode : true
+    readonly property bool reducedMotion: (typeof bridge !== "undefined" && bridge.reducedMotion === true)
+    readonly property QtObject motion: QtObject {
+        readonly property bool reduced: rootWindow.reducedMotion
+        readonly property int ease: Easing.OutCubic
+        readonly property int hoverMs: reduced ? 0 : 120
+        readonly property int viewMs: reduced ? 0 : 170
+        readonly property int navMs: reduced ? 0 : 180
+        readonly property int itemMs: reduced ? 0 : 160
+        readonly property int menuMs: reduced ? 0 : 140
+        readonly property int tabMs: reduced ? 0 : 150
+        readonly property int dialogMs: reduced ? 0 : 190
+        readonly property bool animateItems: !reduced && (typeof bridge === "undefined" || bridge.itemCount <= 300)
+    }
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     readonly property color accentColor: acc.primary
@@ -1195,8 +1208,45 @@ Window {
 
                     // ── STANDARD 4 FILE VIEWS (hidden on special pages) ─
                     Item {
+                        id: viewsContainer
                         anchors.fill: parent
                         visible: typeof bridge === "undefined" || !bridge.isSpecialPage
+
+                        property real navOffsetY: 0
+                        transform: Translate { y: viewsContainer.navOffsetY }
+
+                        ParallelAnimation {
+                            id: folderNavAnim
+                            NumberAnimation {
+                                target: viewsContainer
+                                property: "opacity"
+                                from: 0.72
+                                to: 1.0
+                                duration: rootWindow.motion.navMs
+                                easing.type: rootWindow.motion.ease
+                            }
+                            NumberAnimation {
+                                target: viewsContainer
+                                property: "navOffsetY"
+                                from: 6
+                                to: 0
+                                duration: rootWindow.motion.navMs
+                                easing.type: rootWindow.motion.ease
+                            }
+                        }
+
+                        Connections {
+                            target: typeof bridge !== "undefined" ? bridge : null
+                            function onCurrentPathChanged() {
+                                if (!rootWindow.motion.reduced) {
+                                    folderNavAnim.restart();
+                                } else {
+                                    folderNavAnim.stop();
+                                    viewsContainer.opacity = 1.0;
+                                    viewsContainer.navOffsetY = 0;
+                                }
+                            }
+                        }
 
                         // ── VIEW 0: ICONS / GRID VIEW ───────────────────
                         FilesGridView {
@@ -1301,7 +1351,13 @@ Window {
 
         // Sort By Menu
         Rectangle {
-            visible: rootWindow.toolbarSortMenuVisible
+            visible: rootWindow.toolbarSortMenuVisible || opacity > 0.01
+            enabled: rootWindow.toolbarSortMenuVisible
+            opacity: rootWindow.toolbarSortMenuVisible ? 1.0 : 0.0
+            scale: rootWindow.toolbarSortMenuVisible ? 1.0 : 0.96
+            transformOrigin: Item.TopLeft
+            Behavior on opacity { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
+            Behavior on scale { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
             z: 215
             width: 170
             height: sortMenuCol.implicitHeight + 10
@@ -1387,7 +1443,13 @@ Window {
 
         // Toolbar Overflow Menu (< 820px)
         Rectangle {
-            visible: rootWindow.toolbarOverflowVisible
+            visible: rootWindow.toolbarOverflowVisible || opacity > 0.01
+            enabled: rootWindow.toolbarOverflowVisible
+            opacity: rootWindow.toolbarOverflowVisible ? 1.0 : 0.0
+            scale: rootWindow.toolbarOverflowVisible ? 1.0 : 0.96
+            transformOrigin: Item.TopRight
+            Behavior on opacity { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
+            Behavior on scale { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
             z: 215
             width: 210
             height: overflowCol.implicitHeight + 10
@@ -1481,7 +1543,13 @@ Window {
 
         // Collapsed Breadcrumb Ancestor Menu
         Rectangle {
-            visible: rootWindow.breadcrumbPopupVisible
+            visible: rootWindow.breadcrumbPopupVisible || opacity > 0.01
+            enabled: rootWindow.breadcrumbPopupVisible
+            opacity: rootWindow.breadcrumbPopupVisible ? 1.0 : 0.0
+            scale: rootWindow.breadcrumbPopupVisible ? 1.0 : 0.96
+            transformOrigin: Item.TopLeft
+            Behavior on opacity { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
+            Behavior on scale { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
             z: 215
             width: 190
             height: crumbPopCol.implicitHeight + 10

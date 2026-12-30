@@ -57,6 +57,18 @@ ColumnLayout {
                 boundsBehavior: Flickable.StopAtBounds
                 model: typeof bridge !== "undefined" ? bridge.tabs : []
 
+                add: appWin.motion.reduced ? null : tabAddTrans
+                remove: appWin.motion.reduced ? null : tabRemoveTrans
+
+                Transition {
+                    id: tabAddTrans
+                    NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: appWin.motion.tabMs; easing.type: appWin.motion.ease }
+                }
+                Transition {
+                    id: tabRemoveTrans
+                    NumberAnimation { property: "opacity"; to: 0.0; duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+                }
+
                 delegate: Rectangle {
                     id: tabDelegate
                     height: 26
@@ -66,6 +78,7 @@ ColumnLayout {
                     readonly property bool isTabActive: modelData.isActive === true
 
                     color: isTabActive ? appWin.modalBg : (tabMouse.containsMouse ? appWin.hoverBg : "transparent")
+                    Behavior on color { ColorAnimation { duration: appWin.motion.tabMs; easing.type: appWin.motion.ease } }
                     border.color: isTabActive ? appWin.borderSubtle : "transparent"
                     border.width: isTabActive ? 1 : 0
 
