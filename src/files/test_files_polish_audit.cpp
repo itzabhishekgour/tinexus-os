@@ -255,6 +255,14 @@ private slots:
         QQuickItem* recentSection = findItemByObjectName(win->contentItem(), QStringLiteral("thisComputerRecentSection"));
         QVERIFY(sysSection != nullptr && sysSection->isVisible());
         QVERIFY(recentSection != nullptr && recentSection->isVisible());
+
+        // Verify Tinexus logo is shown only on the system drive mounted at "/"
+        QVERIFY(!bridge.logoUrl().isEmpty());
+        QQuickItem* sysLogo = findItemByObjectName(win->contentItem(), QStringLiteral("systemDriveLogo"));
+        QVERIFY(sysLogo != nullptr);
+        QVERIFY(sysLogo->isVisible());
+        QCOMPARE(sysLogo->property("source").toUrl().toString(), bridge.logoUrl());
+
         if (netSection) {
             bool hasNet = false;
             const auto drives = bridge.systemDrives();
@@ -274,7 +282,7 @@ private slots:
             const QImage img = win->grabWindow();
             QVERIFY(!img.isNull());
             const QString modeName = bridge.darkMode() ? QStringLiteral("dark") : QStringLiteral("light");
-            QVERIFY(img.save(outDir + QStringLiteral("/this_computer_") + modeName + QStringLiteral(".png")));
+            QVERIFY(img.save(outDir + QStringLiteral("/this_computer_logo_") + modeName + QStringLiteral(".png")));
 
             const QString cfgPath = m_homePath + QStringLiteral("/.config/tinexus/settings.toml");
             const bool nextDark = !bridge.darkMode();
@@ -285,7 +293,29 @@ private slots:
             const QImage img2 = win->grabWindow();
             QVERIFY(!img2.isNull());
             const QString modeName2 = bridge.darkMode() ? QStringLiteral("dark") : QStringLiteral("light");
-            QVERIFY(img2.save(outDir + QStringLiteral("/this_computer_") + modeName2 + QStringLiteral(".png")));
+            QVERIFY(img2.save(outDir + QStringLiteral("/this_computer_logo_") + modeName2 + QStringLiteral(".png")));
+
+            // Open drive info modal for "/" and capture screenshot
+            const auto drives = bridge.systemDrives();
+            for (const auto& v : drives) {
+                const auto m = v.toMap();
+                if (m.value(QStringLiteral("mountPath")).toString() == QLatin1String("/")) {
+                    QQuickItem* compView = sysSection;
+                    while (compView && !compView->property("driveInfoVisible").isValid()) {
+                        compView = compView->parentItem();
+                    }
+                    QVERIFY(compView != nullptr);
+                    QMetaObject::invokeMethod(compView, "openDriveInfo", Q_ARG(QVariant, QVariant(m)));
+                    QVERIFY(waitForCondition([&]() { return compView->property("driveInfoVisible").toBool(); }));
+                    QTest::qWait(200);
+                    QQuickItem* modalLogo = findItemByObjectName(win->contentItem(), QStringLiteral("driveInfoSystemLogo"));
+                    QVERIFY(modalLogo != nullptr && modalLogo->isVisible());
+                    const QImage infoImg = win->grabWindow();
+                    QVERIFY(!infoImg.isNull());
+                    QVERIFY(infoImg.save(outDir + QStringLiteral("/drive_info_logo_") + modeName2 + QStringLiteral(".png")));
+                    break;
+                }
+            }
         }
 
         win->close();

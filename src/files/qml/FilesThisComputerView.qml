@@ -16,6 +16,11 @@ Rectangle {
     readonly property var sysInfo: typeof bridge !== "undefined" ? bridge.systemInfo : ({})
     readonly property var recentFiles: typeof bridge !== "undefined" ? bridge.recentFiles : []
     readonly property bool isLoadingInfo: typeof bridge !== "undefined" ? bridge.isLoadingThisComputer : false
+    readonly property string tinexusLogoUrl: (typeof bridge !== "undefined" && bridge.logoUrl) ? bridge.logoUrl : ""
+
+    function isRootSystemDrive(d) {
+        return Boolean(d && d.isMounted === true && String(d.mountPath || "") === "/");
+    }
 
     property string sortMode: "name" // "name" | "free" | "capacity"
     property bool sortMenuOpen: false
@@ -558,8 +563,29 @@ Rectangle {
                                 radius: 8
                                 color: Qt.rgba(appWin.textPrimary.r, appWin.textPrimary.g, appWin.textPrimary.b, appWin.isDark ? 0.08 : 0.05)
 
+                                Image {
+                                    id: driveSysLogo
+                                    objectName: "systemDriveLogo"
+                                    anchors.centerIn: parent
+                                    width: 24
+                                    height: 24
+                                    readonly property bool showLogo: computerRoot.isRootSystemDrive(driveCard.modelData) &&
+                                                                     computerRoot.tinexusLogoUrl.length > 0
+                                    visible: showLogo && status !== Image.Error
+                                    source: showLogo ? computerRoot.tinexusLogoUrl : ""
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                    mipmap: true
+                                    asynchronous: false
+                                    sourceSize: Qt.size(
+                                        Math.max(48, Math.ceil(width * (Screen.devicePixelRatio || 1))),
+                                        Math.max(48, Math.ceil(height * (Screen.devicePixelRatio || 1)))
+                                    )
+                                }
+
                                 TinexusVectorIcon {
                                     anchors.centerIn: parent
+                                    visible: !driveSysLogo.visible
                                     name: driveCard.modelData.iconName || "sidebar/drive"
                                     size: 18
                                     color: driveCard.isMounted ? appWin.accentColor : appWin.textMuted
@@ -1241,8 +1267,29 @@ Rectangle {
                     radius: 10
                     color: Qt.rgba(appWin.accentColor.r, appWin.accentColor.g, appWin.accentColor.b, 0.16)
 
+                    Image {
+                        id: driveInfoSysLogo
+                        objectName: "driveInfoSystemLogo"
+                        anchors.centerIn: parent
+                        width: 28
+                        height: 28
+                        readonly property bool showLogo: computerRoot.isRootSystemDrive(driveInfoModal.d) &&
+                                                         computerRoot.tinexusLogoUrl.length > 0
+                        visible: showLogo && status !== Image.Error
+                        source: showLogo ? computerRoot.tinexusLogoUrl : ""
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                        asynchronous: false
+                        sourceSize: Qt.size(
+                            Math.max(56, Math.ceil(width * (Screen.devicePixelRatio || 1))),
+                            Math.max(56, Math.ceil(height * (Screen.devicePixelRatio || 1)))
+                        )
+                    }
+
                     TinexusVectorIcon {
                         anchors.centerIn: parent
+                        visible: !driveInfoSysLogo.visible
                         name: (driveInfoModal.d && driveInfoModal.d.iconName) ? driveInfoModal.d.iconName : "sidebar/drive"
                         size: 22
                         color: appWin.accentColor

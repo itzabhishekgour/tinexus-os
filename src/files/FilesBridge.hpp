@@ -53,6 +53,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QVariantList quickFolders READ quickFolders CONSTANT)
     Q_PROPERTY(QVariantList whatsNewEntries READ whatsNewEntries CONSTANT)
     Q_PROPERTY(QString osDisplayName READ osDisplayName CONSTANT)
+    Q_PROPERTY(QString logoUrl READ logoUrl CONSTANT)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QString qtRuntimeVersion READ qtRuntimeVersion CONSTANT)
     Q_PROPERTY(QVariantList breadcrumbs READ breadcrumbs NOTIFY currentPathChanged)
@@ -153,6 +154,7 @@ public:
     QVariantList quickFolders() const;
     QVariantList whatsNewEntries() const;
     QString osDisplayName() const;
+    QString logoUrl() const;
     QString appVersion() const;
     QString qtRuntimeVersion() const;
     Q_INVOKABLE void refreshSystemDrives();

@@ -700,6 +700,28 @@ QString FilesBridge::osDisplayName() const {
     return QStringLiteral("Tinexus OS");
 }
 
+QString FilesBridge::logoUrl() const {
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        QStringLiteral("/usr/share/tinexus/tinexus-logo.png"),
+        QStringLiteral("/usr/share/pixmaps/tinexus-logo.png"),
+        QStringLiteral("/usr/share/icons/hicolor/scalable/apps/tinexus-logo.svg"),
+        QStringLiteral("/usr/share/icons/hicolor/32x32/apps/tinexus-logo.png"),
+        QStringLiteral("assets/logo/tinexus-logo.png"),
+        QStringLiteral("../assets/logo/tinexus-logo.png"),
+        QStringLiteral("../../assets/logo/tinexus-logo.png"),
+        appDir + QStringLiteral("/../assets/logo/tinexus-logo.png"),
+        appDir + QStringLiteral("/../../assets/logo/tinexus-logo.png"),
+        appDir + QStringLiteral("/../../../assets/logo/tinexus-logo.png"),
+    };
+    for (const QString& cand : candidates) {
+        if (QFileInfo::exists(cand)) {
+            return QUrl::fromLocalFile(QFileInfo(cand).absoluteFilePath()).toString();
+        }
+    }
+    return QString();
+}
+
 QVariantList FilesBridge::quickFolders() const {
     QVariantList out;
     const QString home = homePath();
