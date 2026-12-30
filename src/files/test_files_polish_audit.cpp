@@ -313,10 +313,62 @@ private slots:
                     const QImage infoImg = win->grabWindow();
                     QVERIFY(!infoImg.isNull());
                     QVERIFY(infoImg.save(outDir + QStringLiteral("/drive_info_logo_") + modeName2 + QStringLiteral(".png")));
+                    compView->setProperty("driveInfoVisible", false);
+                    QTest::qWait(60);
                     break;
                 }
             }
         }
+
+        // 6. This Computer Sort By dropdown stays above Quick Access and accepts real mouse clicks
+        QQuickItem* compView = sysSection;
+        while (compView && !compView->property("sortMenuOpen").isValid()) {
+            compView = compView->parentItem();
+        }
+        QVERIFY(compView != nullptr);
+        QQuickItem* sortBtn = findItemByObjectName(win->contentItem(), QStringLiteral("thisComputerSortBtn"));
+        QVERIFY(sortBtn != nullptr);
+        const QPointF sortPt = sortBtn->mapToScene(QPointF(sortBtn->width() * 0.5, sortBtn->height() * 0.5));
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, QPoint(qRound(sortPt.x()), qRound(sortPt.y())));
+        QVERIFY(waitForCondition([&]() { return compView->property("sortMenuOpen").toBool(); }));
+        QQuickItem* sortMenu = findItemByObjectName(win->contentItem(), QStringLiteral("thisComputerSortMenu"));
+        QQuickItem* sortBackdrop = findItemByObjectName(win->contentItem(), QStringLiteral("thisComputerSortBackdrop"));
+        QQuickItem* freeOpt = findItemByObjectName(win->contentItem(), QStringLiteral("thisComputerSortOpt_free"));
+        QVERIFY(sortMenu != nullptr && sortBackdrop != nullptr && freeOpt != nullptr);
+        QVERIFY(sortMenu->z() > sortBackdrop->z());
+        QVERIFY(sortMenu->isVisible());
+        const QPointF optPt = freeOpt->mapToScene(QPointF(freeOpt->width() * 0.5, freeOpt->height() * 0.5));
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, QPoint(qRound(optPt.x()), qRound(optPt.y())));
+        QVERIFY(waitForCondition([&]() { return !compView->property("sortMenuOpen").toBool(); }));
+        QCOMPARE(compView->property("sortMode").toString(), QStringLiteral("free"));
+        QVERIFY2(bridge.isThisComputer(), "Clicking Sort dropdown option must not click through to Quick Access behind it");
+
+        // 7. Search bar: click -> click outside clears focus -> click again & search on This Computer works immediately
+        QQuickItem* searchInput = findItemByObjectName(win->contentItem(), QStringLiteral("toolbarSearchInput"));
+        QVERIFY(searchInput != nullptr);
+        const QPointF sPt = searchInput->mapToScene(QPointF(searchInput->width() * 0.5, searchInput->height() * 0.5));
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, QPoint(qRound(sPt.x()), qRound(sPt.y())));
+        QVERIFY(waitForCondition([&]() { return searchInput->hasActiveFocus(); }));
+
+        // Click outside on empty area -> search focus clears cleanly
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, QPoint(100, 420));
+        QVERIFY(waitForCondition([&]() { return !searchInput->hasActiveFocus(); }));
+
+        // Click search again, type "report", press Enter -> searches Home from This Computer
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, QPoint(qRound(sPt.x()), qRound(sPt.y())));
+        QVERIFY(waitForCondition([&]() { return searchInput->hasActiveFocus(); }));
+        for (const char ch : {'r', 'e', 'p', 'o', 'r', 't'}) {
+            QTest::keyClick(win, Qt::Key(ch - 'a' + Qt::Key_A));
+        }
+        QTest::keyClick(win, Qt::Key_Return);
+        QVERIFY(waitForCondition([&]() { return bridge.isSearching() && bridge.isSearchFinished(); }));
+        QVERIFY2(bridge.searchResultCount() >= 1, "Searching 'report' from This Computer should search Home and find report.txt");
+        QVERIFY2(!compView->isVisible(), "This Computer view should hide while showing search results");
+
+        // Escape clears search and restores This Computer
+        QTest::keyClick(win, Qt::Key_Escape);
+        QVERIFY(waitForCondition([&]() { return !bridge.isSearching() && bridge.isThisComputer(); }));
+        QVERIFY(compView->isVisible());
 
         win->close();
     }
