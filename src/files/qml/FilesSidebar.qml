@@ -12,12 +12,19 @@ Rectangle {
     required property var appWin
 
     readonly property int targetWidth: (typeof bridge !== "undefined") ? bridge.sidebarWidth : 204
-    Layout.preferredWidth: targetWidth
-    Layout.minimumWidth: targetWidth
-    Layout.maximumWidth: targetWidth
+    readonly property bool isCollapsed: (typeof bridge !== "undefined") && bridge.sidebarCollapsed === true
+    readonly property real effectiveWidth: isCollapsed ? 0 : targetWidth
+    Layout.preferredWidth: effectiveWidth
+    Layout.minimumWidth: effectiveWidth
+    Layout.maximumWidth: effectiveWidth
     Layout.fillHeight: true
+    visible: width > 0.5 || !isCollapsed
+    clip: true
     color: appWin.sidebarBg
     z: 10
+    Behavior on Layout.preferredWidth { NumberAnimation { duration: resizeMouse.pressed ? 0 : appWin.motion.navMs; easing.type: appWin.motion.ease } }
+    Behavior on Layout.minimumWidth { NumberAnimation { duration: resizeMouse.pressed ? 0 : appWin.motion.navMs; easing.type: appWin.motion.ease } }
+    Behavior on Layout.maximumWidth { NumberAnimation { duration: resizeMouse.pressed ? 0 : appWin.motion.navMs; easing.type: appWin.motion.ease } }
 
     Rectangle {
         id: sidebarDivider
@@ -39,6 +46,7 @@ Rectangle {
         anchors.rightMargin: -3
         width: 7
         z: 20
+        enabled: !sidebarRoot.isCollapsed
         hoverEnabled: true
         preventStealing: true
         cursorShape: Qt.SplitHCursor
@@ -86,19 +94,57 @@ Rectangle {
                     width: sidebarCol.width
                     height: modelData.isHeader ? 22 : 28
 
-                    // Section Header
-                    Text {
+                    // Collapsible Section Header
+                    Rectangle {
+                        id: sectionHeaderBtn
+                        objectName: modelData.isHeader ? ("sidebarSection_" + String(modelData.sectionKey || modelData.label || "")) : ""
                         visible: modelData.isHeader
-                        anchors.left: parent.left
-                        anchors.leftMargin: 8
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        color: appWin.textMuted
-                        font.family: "Inter"
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
+                        anchors.fill: parent
+                        radius: 5
+                        color: hdrMouse.containsMouse ? appWin.hoverBg : "transparent"
+                        activeFocusOnTab: modelData.isHeader
+                        border.color: activeFocus ? appWin.accentColor : "transparent"
+                        border.width: activeFocus ? 1.5 : 0
+                        Keys.onReturnPressed: if (typeof bridge !== "undefined" && modelData.sectionKey) bridge.toggleSidebarSection(modelData.sectionKey)
+                        Keys.onEnterPressed: if (typeof bridge !== "undefined" && modelData.sectionKey) bridge.toggleSidebarSection(modelData.sectionKey)
+                        Keys.onSpacePressed: if (typeof bridge !== "undefined" && modelData.sectionKey) bridge.toggleSidebarSection(modelData.sectionKey)
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            spacing: 4
+
+                            TinexusVectorIcon {
+                                name: modelData.isCollapsed === true ? "chevron-right-small" : "chevron-down"
+                                size: 10
+                                color: appWin.textMuted
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.label
+                                color: appWin.textMuted
+                                font.family: "Inter"
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+                        }
+
+                        MouseArea {
+                            id: hdrMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge !== "undefined" && modelData.sectionKey) {
+                                    bridge.toggleSidebarSection(modelData.sectionKey);
+                                }
+                            }
+                        }
                     }
 
                     // Interactive Sidebar Item

@@ -91,6 +91,40 @@ Rectangle {
         anchors.rightMargin: 12
         spacing: 6
 
+        // ── Sidebar Toggle Button (Ctrl+B) ──────────────────────────────────
+        Rectangle {
+            id: sidebarToggleBtn
+            objectName: "sidebarToggleBtn"
+            width: 28
+            height: 28
+            radius: 7
+            readonly property bool sidebarOpen: typeof bridge === "undefined" || !bridge.sidebarCollapsed
+            color: sidebarOpen
+                   ? appWin.selectedBg
+                   : (sbToggleMouse.pressed ? appWin.pressBg : (sbToggleMouse.containsMouse ? appWin.hoverBg : "transparent"))
+            Layout.alignment: Qt.AlignVCenter
+            ToolTip.visible: sbToggleMouse.containsMouse
+            ToolTip.text: "Toggle Sidebar (Ctrl+B)"
+            ToolTip.delay: 400
+            TinexusVectorIcon {
+                anchors.centerIn: parent
+                name: "inspector"
+                size: 14
+                color: parent.sidebarOpen ? appWin.accentColor : appWin.textPrimary
+                transform: Scale { origin.x: 7; xScale: -1 }
+            }
+            MouseArea {
+                id: sbToggleMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    appWin.closeAllToolbarPopups();
+                    if (typeof bridge !== "undefined") bridge.toggleSidebar();
+                }
+            }
+        }
+
         // ── Navigation: Back / Forward ───────────────────────────────────────
         Row {
             spacing: 2

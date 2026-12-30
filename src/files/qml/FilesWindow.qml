@@ -545,6 +545,7 @@ Window {
     }
 
     Shortcut { sequence: "Ctrl+1"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 0 }
+    Shortcut { sequence: "Ctrl+B"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.toggleSidebar() }
     Shortcut { sequence: "Ctrl+2"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 1 }
     Shortcut { sequence: "Ctrl+3"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 2 }
     Shortcut { sequence: "Ctrl+4"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 3 }

@@ -1229,33 +1229,59 @@ QVariantList FilesBridge::sidebarLocations() const {
     };
 
     // FAVORITES (customizable, reorderable, atomically persisted)
-    addLoc(QStringLiteral("FAVORITES"), QString(), QString(), true);
-    const int favCount = static_cast<int>(m_favorites.size());
-    for (int fiIdx = 0; fiIdx < favCount; ++fiIdx) {
-        const auto& fav = m_favorites[static_cast<size_t>(fiIdx)];
-        QVariantMap m;
-        m[QStringLiteral("label")] = fav.label;
-        m[QStringLiteral("path")] = fav.path;
-        m[QStringLiteral("iconKind")] = QStringLiteral("sidebar");
-        m[QStringLiteral("iconName")] = fav.iconName.isEmpty() ? QStringLiteral("sidebar/home") : fav.iconName;
-        m[QStringLiteral("isHeader")] = false;
-        m[QStringLiteral("canEject")] = false;
-        m[QStringLiteral("canMount")] = false;
-        m[QStringLiteral("deviceNode")] = QString();
-        m[QStringLiteral("sizeStr")] = QString();
-        m[QStringLiteral("isFavoriteItem")] = true;
-        m[QStringLiteral("favoriteIndex")] = fiIdx;
-        m[QStringLiteral("canRemove")] = (QDir::cleanPath(fav.path) != QDir::cleanPath(home));
-        m[QStringLiteral("canMoveUp")] = (fiIdx > 1);
-        m[QStringLiteral("canMoveDown")] = (fiIdx > 0 && fiIdx + 1 < favCount);
-        locations.append(m);
+    {
+        const bool favCollapsed = m_collapsedSidebarSections.contains(QStringLiteral("FAVORITES"));
+        QVariantMap hdr;
+        hdr[QStringLiteral("label")] = QStringLiteral("FAVORITES");
+        hdr[QStringLiteral("path")] = QString();
+        hdr[QStringLiteral("iconKind")] = QString();
+        hdr[QStringLiteral("iconName")] = QString();
+        hdr[QStringLiteral("isHeader")] = true;
+        hdr[QStringLiteral("sectionKey")] = QStringLiteral("FAVORITES");
+        hdr[QStringLiteral("isCollapsed")] = favCollapsed;
+        locations.append(hdr);
+        if (!favCollapsed) {
+            const int favCount = static_cast<int>(m_favorites.size());
+            for (int fiIdx = 0; fiIdx < favCount; ++fiIdx) {
+                const auto& fav = m_favorites[static_cast<size_t>(fiIdx)];
+                QVariantMap m;
+                m[QStringLiteral("label")] = fav.label;
+                m[QStringLiteral("path")] = fav.path;
+                m[QStringLiteral("iconKind")] = QStringLiteral("sidebar");
+                m[QStringLiteral("iconName")] = fav.iconName.isEmpty() ? QStringLiteral("sidebar/home") : fav.iconName;
+                m[QStringLiteral("isHeader")] = false;
+                m[QStringLiteral("canEject")] = false;
+                m[QStringLiteral("canMount")] = false;
+                m[QStringLiteral("deviceNode")] = QString();
+                m[QStringLiteral("sizeStr")] = QString();
+                m[QStringLiteral("isFavoriteItem")] = true;
+                m[QStringLiteral("favoriteIndex")] = fiIdx;
+                m[QStringLiteral("canRemove")] = (QDir::cleanPath(fav.path) != QDir::cleanPath(home));
+                m[QStringLiteral("canMoveUp")] = (fiIdx > 1);
+                m[QStringLiteral("canMoveDown")] = (fiIdx > 0 && fiIdx + 1 < favCount);
+                locations.append(m);
+            }
+        }
     }
 
     // LOCATIONS
-    addLoc(QStringLiteral("LOCATIONS"), QString(), QString(), true);
-    addLoc(QStringLiteral("This Computer"), QStringLiteral("tinexus://computer"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/drive"));
-    addLoc(QStringLiteral("Applications"), QStringLiteral("tinexus://applications"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/apps"));
-    addLoc(QStringLiteral("File System"), QStringLiteral("/"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/filesystem"));
+    {
+        const bool locCollapsed = m_collapsedSidebarSections.contains(QStringLiteral("LOCATIONS"));
+        QVariantMap hdr;
+        hdr[QStringLiteral("label")] = QStringLiteral("LOCATIONS");
+        hdr[QStringLiteral("path")] = QString();
+        hdr[QStringLiteral("iconKind")] = QString();
+        hdr[QStringLiteral("iconName")] = QString();
+        hdr[QStringLiteral("isHeader")] = true;
+        hdr[QStringLiteral("sectionKey")] = QStringLiteral("LOCATIONS");
+        hdr[QStringLiteral("isCollapsed")] = locCollapsed;
+        locations.append(hdr);
+        if (!locCollapsed) {
+            addLoc(QStringLiteral("This Computer"), QStringLiteral("tinexus://computer"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/drive"));
+            addLoc(QStringLiteral("Applications"), QStringLiteral("tinexus://applications"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/apps"));
+            addLoc(QStringLiteral("File System"), QStringLiteral("/"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/filesystem"));
+        }
+    }
 
     // EXTERNAL STORAGE — live QStorageInfo volumes + /media /mnt /run/media fallback
     struct ExternalEntry {
@@ -1394,29 +1420,40 @@ QVariantList FilesBridge::sidebarLocations() const {
     }
 
     if (!externalVolumes.isEmpty() || !m_unmountedVolumes.empty()) {
-        addLoc(QStringLiteral("EXTERNAL STORAGE"), QString(), QString(), true);
-        for (const auto& ev : externalVolumes) {
-            addLoc(ev.label,
-                   ev.path,
-                   QStringLiteral("sidebar"),
-                   false,
-                   ev.iconName,
-                   ev.canEject,
-                   ev.deviceNode,
-                   ev.sizeStr);
-        }
-        for (const auto& uv : m_unmountedVolumes) {
-            QVariantMap m;
-            m[QStringLiteral("label")] = uv.label;
-            m[QStringLiteral("path")] = QString();
-            m[QStringLiteral("iconKind")] = QStringLiteral("sidebar");
-            m[QStringLiteral("iconName")] = QStringLiteral("sidebar/usb");
-            m[QStringLiteral("isHeader")] = false;
-            m[QStringLiteral("canEject")] = false;
-            m[QStringLiteral("canMount")] = true;
-            m[QStringLiteral("deviceNode")] = uv.deviceNode;
-            m[QStringLiteral("sizeStr")] = uv.sizeStr;
-            locations.append(m);
+        const bool extCollapsed = m_collapsedSidebarSections.contains(QStringLiteral("EXTERNAL STORAGE"));
+        QVariantMap hdr;
+        hdr[QStringLiteral("label")] = QStringLiteral("EXTERNAL STORAGE");
+        hdr[QStringLiteral("path")] = QString();
+        hdr[QStringLiteral("iconKind")] = QString();
+        hdr[QStringLiteral("iconName")] = QString();
+        hdr[QStringLiteral("isHeader")] = true;
+        hdr[QStringLiteral("sectionKey")] = QStringLiteral("EXTERNAL STORAGE");
+        hdr[QStringLiteral("isCollapsed")] = extCollapsed;
+        locations.append(hdr);
+        if (!extCollapsed) {
+            for (const auto& ev : externalVolumes) {
+                addLoc(ev.label,
+                       ev.path,
+                       QStringLiteral("sidebar"),
+                       false,
+                       ev.iconName,
+                       ev.canEject,
+                       ev.deviceNode,
+                       ev.sizeStr);
+            }
+            for (const auto& uv : m_unmountedVolumes) {
+                QVariantMap m;
+                m[QStringLiteral("label")] = uv.label;
+                m[QStringLiteral("path")] = QString();
+                m[QStringLiteral("iconKind")] = QStringLiteral("sidebar");
+                m[QStringLiteral("iconName")] = QStringLiteral("sidebar/usb");
+                m[QStringLiteral("isHeader")] = false;
+                m[QStringLiteral("canEject")] = false;
+                m[QStringLiteral("canMount")] = true;
+                m[QStringLiteral("deviceNode")] = uv.deviceNode;
+                m[QStringLiteral("sizeStr")] = uv.sizeStr;
+                locations.append(m);
+            }
         }
     }
 
@@ -1911,11 +1948,30 @@ void FilesBridge::loadSidebarState() {
     if (obj.contains(QStringLiteral("sidebarWidth"))) {
         m_sidebarWidth = std::clamp(obj.value(QStringLiteral("sidebarWidth")).toInt(204), 160, 340);
     }
+    if (obj.contains(QStringLiteral("sidebarCollapsed"))) {
+        m_sidebarCollapsed = obj.value(QStringLiteral("sidebarCollapsed")).toBool(false);
+    }
+    m_collapsedSidebarSections.clear();
+    if (obj.contains(QStringLiteral("collapsedSections")) && obj.value(QStringLiteral("collapsedSections")).isArray()) {
+        const QJsonArray arr = obj.value(QStringLiteral("collapsedSections")).toArray();
+        for (const QJsonValue& v : arr) {
+            const QString key = v.toString().trimmed();
+            if (!key.isEmpty() && !m_collapsedSidebarSections.contains(key)) {
+                m_collapsedSidebarSections.append(key);
+            }
+        }
+    }
 }
 
 void FilesBridge::saveSidebarState() const {
     QJsonObject obj;
     obj.insert(QStringLiteral("sidebarWidth"), m_sidebarWidth);
+    obj.insert(QStringLiteral("sidebarCollapsed"), m_sidebarCollapsed);
+    QJsonArray secArr;
+    for (const QString& key : m_collapsedSidebarSections) {
+        secArr.append(key);
+    }
+    obj.insert(QStringLiteral("collapsedSections"), secArr);
     atomic_write_bytes(sidebar_ui_state_path(), QJsonDocument(obj).toJson(QJsonDocument::Compact));
 }
 
@@ -1930,6 +1986,35 @@ void FilesBridge::setSidebarWidth(int width) {
 
 void FilesBridge::resetSidebarWidth() {
     setSidebarWidth(204);
+}
+
+void FilesBridge::setSidebarCollapsed(bool collapsed) {
+    if (m_sidebarCollapsed != collapsed) {
+        m_sidebarCollapsed = collapsed;
+        saveSidebarState();
+        emit sidebarStateChanged();
+    }
+}
+
+void FilesBridge::toggleSidebar() {
+    setSidebarCollapsed(!m_sidebarCollapsed);
+}
+
+bool FilesBridge::isSidebarSectionCollapsed(const QString& section) const {
+    return m_collapsedSidebarSections.contains(section.trimmed());
+}
+
+void FilesBridge::toggleSidebarSection(const QString& section) {
+    const QString key = section.trimmed();
+    if (key.isEmpty()) return;
+    if (m_collapsedSidebarSections.contains(key)) {
+        m_collapsedSidebarSections.removeAll(key);
+    } else {
+        m_collapsedSidebarSections.append(key);
+    }
+    saveSidebarState();
+    emit sidebarStateChanged();
+    emit sidebarLocationsChanged();
 }
 
 bool FilesBridge::isFavorite(const QString& path) const {

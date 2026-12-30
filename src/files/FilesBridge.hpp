@@ -116,6 +116,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY undoStateChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY previewVisibleChanged)
     Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarStateChanged)
+    Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarStateChanged)
 
     // Tabs: Multi-Tab Navigation
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
@@ -230,6 +231,11 @@ public:
     int sidebarWidth() const { return m_sidebarWidth; }
     Q_INVOKABLE void setSidebarWidth(int width);
     Q_INVOKABLE void resetSidebarWidth();
+    bool sidebarCollapsed() const { return m_sidebarCollapsed; }
+    Q_INVOKABLE void setSidebarCollapsed(bool collapsed);
+    Q_INVOKABLE void toggleSidebar();
+    Q_INVOKABLE bool isSidebarSectionCollapsed(const QString& section) const;
+    Q_INVOKABLE void toggleSidebarSection(const QString& section);
     Q_INVOKABLE void setPreviewVisible(bool visible);
     Q_INVOKABLE void togglePreview();
     Q_INVOKABLE QVariantMap getOpenWithApps(const QString& path);
@@ -692,6 +698,8 @@ private:
     void loadFavorites();
     void saveFavorites() const;
     int m_sidebarWidth{204};
+    bool m_sidebarCollapsed{false};
+    QStringList m_collapsedSidebarSections;
     void loadSidebarState();
     void saveSidebarState() const;
 
