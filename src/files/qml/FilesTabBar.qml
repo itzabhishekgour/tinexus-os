@@ -238,11 +238,12 @@ ColumnLayout {
             Text {
                 text: {
                     if (typeof bridge === "undefined") return "";
+                    const scopeName = bridge.isThisComputer ? "Home" : bridge.currentDirName;
                     if (!bridge.isSearchFinished) {
-                        return "Searching \"" + bridge.searchQuery + "\" in " + bridge.currentDirName + " (" + bridge.searchResultCount + " found)...";
+                        return "Searching \"" + bridge.searchQuery + "\" in " + scopeName + " (" + bridge.searchResultCount + " found)...";
                     }
                     const suffix = bridge.searchTruncated ? " (showing first 400)" : "";
-                    return "Searching \"" + bridge.searchQuery + "\" in " + bridge.currentDirName + " — " +
+                    return "Searching \"" + bridge.searchQuery + "\" in " + scopeName + " — " +
                            (bridge.searchResultCount === 0 ? "No items found"
                                                            : (bridge.searchResultCount + (bridge.searchResultCount === 1 ? " item found" : " items found") + suffix));
                 }
@@ -279,10 +280,12 @@ ColumnLayout {
                     onClicked: {
                         appWin.toolbarSearchDebounceTimer.stop();
                         appWin.toolbarSearchInput.text = "";
-                        appWin.toolbarSearchInput.focus = false;
                         appWin.compactSearchOpen = false;
                         if (typeof bridge !== "undefined") {
                             bridge.clearSearch();
+                        }
+                        if (typeof appWin.focusViewport === "function") {
+                            appWin.focusViewport();
                         }
                     }
                 }

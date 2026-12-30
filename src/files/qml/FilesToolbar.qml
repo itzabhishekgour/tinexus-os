@@ -13,6 +13,7 @@ Rectangle {
 
     property alias addressBarContainer: addressBarContainer
     property alias addressInput: addressInput
+    property alias searchBarBox: searchBarBox
     property alias searchInput: searchInput
     property alias searchDebounceTimer: searchDebounceTimer
     property bool compactSearchOpen: false
@@ -686,6 +687,7 @@ Rectangle {
         // ── Search Bar Box (bounded Layout.preferredWidth; never overlaps WindowControls) ──
         Rectangle {
             id: searchBarBox
+            objectName: "toolbarSearchBarBox"
             visible: toolbarRoot.showExpandedSearch
             readonly property real targetW: toolbarRoot.compactSearchMode
                                             ? Math.min(180, Math.max(120, toolbarRoot.width - 360))
@@ -724,6 +726,7 @@ Rectangle {
 
                 TextInput {
                     id: searchInput
+                    objectName: "toolbarSearchInput"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     color: appWin.textPrimary
@@ -733,7 +736,9 @@ Rectangle {
                     selectByMouse: true
 
                     Text {
-                        text: typeof bridge !== "undefined" ? ("Search " + bridge.currentDirName) : "Search"
+                        text: typeof bridge !== "undefined"
+                              ? (bridge.isThisComputer ? "Search Home" : ("Search " + bridge.currentDirName))
+                              : "Search"
                         color: appWin.textMuted
                         font.pixelSize: 12
                         anchors.fill: parent
@@ -754,13 +759,28 @@ Rectangle {
                         }
                     }
 
+                    Keys.onReturnPressed: {
+                        if (typeof bridge === "undefined") return;
+                        searchDebounceTimer.stop();
+                        if (text.trim() === "") bridge.clearSearch();
+                        else bridge.startSearch(text, true);
+                    }
+                    Keys.onEnterPressed: {
+                        if (typeof bridge === "undefined") return;
+                        searchDebounceTimer.stop();
+                        if (text.trim() === "") bridge.clearSearch();
+                        else bridge.startSearch(text, true);
+                    }
+
                     Keys.onEscapePressed: {
                         searchDebounceTimer.stop();
                         searchInput.text = "";
-                        searchInput.focus = false;
                         toolbarRoot.compactSearchOpen = false;
                         if (typeof bridge !== "undefined") {
                             bridge.clearSearch();
+                        }
+                        if (appWin && typeof appWin.focusViewport === "function") {
+                            appWin.focusViewport();
                         }
                     }
                 }
@@ -788,10 +808,12 @@ Rectangle {
                         onClicked: {
                             searchDebounceTimer.stop();
                             searchInput.text = "";
-                            searchInput.focus = false;
                             toolbarRoot.compactSearchOpen = false;
                             if (typeof bridge !== "undefined") {
                                 bridge.clearSearch();
+                            }
+                            if (appWin && typeof appWin.focusViewport === "function") {
+                                appWin.focusViewport();
                             }
                         }
                     }

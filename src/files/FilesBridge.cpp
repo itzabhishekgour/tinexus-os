@@ -6076,7 +6076,7 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
     emit fileListChanged();
     if (m_viewMode == 2) rebuildColumnsData();
 
-    QString searchDir = m_currentPath;
+    QString searchDir = isThisComputer() ? homePath() : m_currentPath;
     const QString home = homePath();
     const QString typeF = m_searchTypeFilter;
     const QString sizeF = m_searchSizeFilter;

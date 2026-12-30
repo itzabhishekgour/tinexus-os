@@ -90,6 +90,10 @@ Window {
         breadcrumbPopupVisible = false;
     }
 
+    function focusViewport() {
+        viewportArea.forceActiveFocus();
+    }
+
     // Modal dialog states
     property bool newFolderDialogVisible: false
     property string newFolderTargetDir: ""
@@ -536,11 +540,11 @@ Window {
             toolbarBar.compactSearchOpen = false;
             toolbarBar.searchDebounceTimer.stop();
             toolbarBar.searchInput.text = "";
-            toolbarBar.searchInput.focus = false;
             if (typeof bridge !== "undefined") {
                 bridge.clearAddressError();
                 bridge.clearSearch();
             }
+            rootWindow.focusViewport();
         }
     }
 
@@ -830,34 +834,55 @@ Window {
         borderColor: rootWindow.borderSubtle
         borderWidth: isSharp ? 0 : 1
 
-        // Passive outside-click observer: closes the editable path field
-        // without blocking or stealing the click from the target underneath.
+        // Passive outside-click observer: closes the editable path field and
+        // unfocuses the search bar without blocking or stealing clicks underneath.
         Item {
             id: addressBarOutsideDismissLayer
             anchors.fill: parent
             z: 900
-            enabled: rootWindow.addressBarEditMode
+            enabled: rootWindow.addressBarEditMode || toolbarBar.searchInput.activeFocus || toolbarBar.compactSearchOpen
 
             PointHandler {
                 id: addressBarOutsideDismiss
                 acceptedButtons: Qt.AllButtons
                 grabPermissions: PointerHandler.TakeOverForbidden
                 onActiveChanged: {
-                    if (!active || !rootWindow.addressBarEditMode) return;
-                    var localPt = toolbarBar.addressBarContainer.mapFromItem(
-                        addressBarOutsideDismissLayer, point.position.x, point.position.y
-                    );
-                    var inside = localPt.x >= 0 && localPt.y >= 0
-                              && localPt.x <= toolbarBar.addressBarContainer.width
-                              && localPt.y <= toolbarBar.addressBarContainer.height;
-                    if (!inside) {
-                        Qt.callLater(function() {
-                            if (rootWindow.addressBarEditMode) {
-                                rootWindow.addressBarEditMode = false;
-                                if (typeof bridge !== "undefined") bridge.clearAddressError();
-                                viewportArea.forceActiveFocus();
-                            }
-                        });
+                    if (!active) return;
+                    if (rootWindow.addressBarEditMode) {
+                        var addrPt = toolbarBar.addressBarContainer.mapFromItem(
+                            addressBarOutsideDismissLayer, point.position.x, point.position.y
+                        );
+                        var insideAddr = addrPt.x >= 0 && addrPt.y >= 0
+                                      && addrPt.x <= toolbarBar.addressBarContainer.width
+                                      && addrPt.y <= toolbarBar.addressBarContainer.height;
+                        if (!insideAddr) {
+                            Qt.callLater(function() {
+                                if (rootWindow.addressBarEditMode) {
+                                    rootWindow.addressBarEditMode = false;
+                                    if (typeof bridge !== "undefined") bridge.clearAddressError();
+                                    viewportArea.forceActiveFocus();
+                                }
+                            });
+                        }
+                    }
+                    if (toolbarBar.searchInput.activeFocus || toolbarBar.compactSearchOpen) {
+                        var sPt = toolbarBar.searchBarBox.mapFromItem(
+                            addressBarOutsideDismissLayer, point.position.x, point.position.y
+                        );
+                        var insideSearch = toolbarBar.searchBarBox.visible
+                                        && sPt.x >= 0 && sPt.y >= 0
+                                        && sPt.x <= toolbarBar.searchBarBox.width
+                                        && sPt.y <= toolbarBar.searchBarBox.height;
+                        if (!insideSearch) {
+                            Qt.callLater(function() {
+                                if (toolbarBar.searchInput.activeFocus) {
+                                    viewportArea.forceActiveFocus();
+                                }
+                                if (toolbarBar.compactSearchOpen && toolbarBar.searchInput.text.trim() === "") {
+                                    toolbarBar.compactSearchOpen = false;
+                                }
+                            });
+                        }
                     }
                 }
             }
@@ -1371,11 +1396,11 @@ Window {
                         }
                     }
 
-                    // ── STANDARD 4 FILE VIEWS (hidden on special pages) ─
+                    // ── STANDARD 4 FILE VIEWS (hidden on special pages unless searching from This Computer) ─
                     Item {
                         id: viewsContainer
                         anchors.fill: parent
-                        visible: typeof bridge === "undefined" || !bridge.isSpecialPage
+                        visible: typeof bridge === "undefined" || !bridge.isSpecialPage || (bridge.isThisComputer && bridge.isSearching)
 
                         property real navOffsetY: 0
                         transform: Translate { y: viewsContainer.navOffsetY }
@@ -1456,7 +1481,7 @@ Window {
                         appWin: rootWindow
                         anchors.fill: parent
                         z: 20
-                        visible: typeof bridge !== "undefined" && bridge.isThisComputer
+                        visible: typeof bridge !== "undefined" && bridge.isThisComputer && !bridge.isSearching
                     }
 
                     // Type-to-jump transient pill
