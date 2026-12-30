@@ -272,9 +272,9 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
             m_personalization->setFontSizeIndexSilent(idx);
         }
     } else if (lower == QStringLiteral("display_scale_idx")) {
-        bool ok = false;
-        int idx = val.toInt(&ok);
-        if (ok && idx != m_display->displayScaleIndex()) m_display->setDisplayScaleIndex(idx);
+        // displays.toml (via compositor outputs telemetry) is the single source of truth for scale.
+        // Ignore stale daemon broadcasts so settings.toml can never override or trigger layout applies.
+        (void)val;
     } else if (lower == QStringLiteral("battery_pct_mode")) {
         bool ok = false;
         int mode = val.toInt(&ok);
@@ -396,7 +396,10 @@ void SettingsBridge::loadConfig() {
             QString tm = stripQuotes(rawVal);
             if (!tm.isEmpty()) loadedTheme = tm;
         } else if (key == "display_scale_idx" && isRootOrLegacyWallpaper) {
-            try { m_display->applyLoadedScaleIndex(std::stoi(rawVal)); } catch (...) {}
+            // Live compositor telemetry (backed by displays.toml) wins over legacy settings.toml.
+            if (!m_display->hasOutputsTelemetry()) {
+                try { m_display->applyLoadedScaleIndex(std::stoi(rawVal)); } catch (...) {}
+            }
         } else if (key == "resolution" && isRootOrLegacyWallpaper) {
             QString r = stripQuotes(rawVal);
             if (!r.isEmpty()) loadedResolution = r;
@@ -540,7 +543,7 @@ void SettingsBridge::saveConfig() {
         // Emit all root-level settings BEFORE any [section] table header (valid TOML scoping).
         out << "theme_mode = \"" << tinexus::common::toml_escape(m_personalization->themeMode().toStdString()) << "\"\n";
         out << "theme = \"" << tinexus::common::toml_escape(m_personalization->themeMode().toLower().toStdString()) << "\"\n";
-        out << "display_scale_idx = " << m_display->displayScaleIndex() << "\n";
+        out << "display_scale_idx = " << m_display->committedScaleIndex() << "\n";
         out << "resolution = \"" << tinexus::common::toml_escape(resStr.toStdString()) << "\"\n";
         if (rateMhz > 0) out << "refresh_mhz = " << rateMhz << "\n";
         out << "night_light = " << (m_display->nightLight() ? "true" : "false") << "\n";

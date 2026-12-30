@@ -179,7 +179,9 @@ void DisplayController::rebuildModeLists(int activeW, int activeH, int activeMhz
 void DisplayController::parseOutputsTelemetry() {
     const QString prevConnector = m_connectorName;
     m_outputs.clear();
+    m_hasOutputsTelemetry = false;
     int parsedProjection = -1;
+    bool sawRevertPending = false;
 
     const std::string userOutputs = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
     std::ifstream ifs(userOutputs);
@@ -189,7 +191,6 @@ void DisplayController::parseOutputsTelemetry() {
 
     if (ifs.is_open()) {
         std::string line;
-        bool sawRevertPending = false;
         while (std::getline(ifs, line)) {
             if (line.starts_with("revert_pending|")) {
                 try {
@@ -285,6 +286,7 @@ void DisplayController::parseOutputsTelemetry() {
             }
 
             m_outputs.push_back(std::move(snap));
+            m_hasOutputsTelemetry = true;
         }
         if (!sawRevertPending && (m_pendingConfirm || m_revertSecondsRemaining != 0)) {
             m_pendingConfirm = false;
@@ -422,6 +424,10 @@ void DisplayController::parseOutputsTelemetry() {
     }
     m_selectedDisplayIndex = chosenIdx;
     applySelectedOutput(false);
+    // Track committed scale only when compositor telemetry has no pending confirmation.
+    if (m_hasOutputsTelemetry && !sawRevertPending) {
+        m_committedScaleIndex = m_displayScaleIndex;
+    }
 }
 
 void DisplayController::applySelectedOutput(bool emitSideSignals) {
@@ -619,6 +625,7 @@ void DisplayController::keepDisplayChanges() {
     hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_KEEP_CHANGES);
     hdr.payload_len = 0;
     if (sendIpcPacket(&hdr, sizeof(hdr))) {
+        m_committedScaleIndex = m_displayScaleIndex;
         m_pendingConfirm = false;
         m_revertSecondsRemaining = 0;
         if (m_confirmPollTimer) m_confirmPollTimer->stop();
@@ -636,9 +643,15 @@ void DisplayController::revertDisplayChanges() {
     hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_REVERT_CHANGES);
     hdr.payload_len = 0;
     if (sendIpcPacket(&hdr, sizeof(hdr))) {
+        m_displayScaleIndex = m_committedScaleIndex;
+        if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].scaleIndex = m_committedScaleIndex;
+        }
         m_pendingConfirm = false;
         m_revertSecondsRemaining = 0;
         if (m_confirmPollTimer) m_confirmPollTimer->stop();
+        emit displayScaleIndexChanged();
+        emit displayHardwareChanged();
         emit confirmStateChanged();
         emit toastRequested(QStringLiteral("Reverted display settings"), false);
     }
@@ -869,13 +882,14 @@ void DisplayController::setDisplayScaleIndex(int index) {
         }
         emit displayScaleIndexChanged();
         emit displayHardwareChanged();
-        emit settingModified(QStringLiteral("display_scale_idx"), index);
+        // displays.toml is the single source of truth: never persist scale before Keep.
         applyFullLayout(true);
     }
 }
 
 void DisplayController::applyLoadedScaleIndex(int index) {
     index = std::clamp(index, 0, 3);
+    m_committedScaleIndex = index;
     if (m_displayScaleIndex != index) {
         m_displayScaleIndex = index;
         if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {

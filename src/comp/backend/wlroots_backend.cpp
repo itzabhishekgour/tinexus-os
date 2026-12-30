@@ -3539,6 +3539,28 @@ public:
         return !m_wlr_session || m_wlr_session->active;
     }
 
+    void on_output_config_applied(struct wlr_output* output, uint8_t flags) override {
+        if (m_shutting_down) return;
+        if (output && output->enabled) {
+            rearrange_layers(output);
+            if ((flags & (1u << 1)) != 0) {
+                for (const auto& w : m_toplevels) {
+                    if (w && w->toplevel && w->toplevel->base && w->toplevel->base->surface &&
+                        get_output_for_toplevel(w.get()) == output) {
+                        wlr_fractional_scale_v1_notify_scale(w->toplevel->base->surface, output->scale);
+                    }
+                }
+            }
+        }
+        update_background_fill();
+        ensure_splash_curtains();
+        update_lock_cover_geometry();
+        update_workspace_viewport();
+        publish_display_telemetry();
+        mark_all_outputs_overlay_dirty(true);
+        schedule_all_outputs_frame();
+    }
+
     void reset_global_anim_clock() noexcept override {
         m_last_global_anim_time = {0, 0};
     }
@@ -9573,7 +9595,28 @@ private:
             ? m_display_pending_profile
             : capture_current_layout_profile();
         m_display_store.upsert_profile(to_save);
-        m_display_store.save_atomic();
+        const bool saved_ok = m_display_store.save_atomic();
+        if (saved_ok) {
+            float canonical_scale = 1.0f;
+            bool found_primary = false;
+            for (const auto& e : to_save.entries) {
+                if (e.enabled && e.primary) {
+                    canonical_scale = e.scale;
+                    found_primary = true;
+                    break;
+                }
+            }
+            if (!found_primary) {
+                for (const auto& e : to_save.entries) {
+                    if (e.enabled) {
+                        canonical_scale = e.scale;
+                        break;
+                    }
+                }
+            }
+            DisplayConfigStore::sync_legacy_scale_in_settings(
+                DisplayConfigStore::default_legacy_settings_path(), canonical_scale);
+        }
         publish_display_telemetry();
         if (TinexusServer::instance()) {
             TinexusServer::instance()->notify_display_config_result(true, false, 0, false, "Display settings saved");
@@ -13867,24 +13910,53 @@ private:
             output->set_composite_delegate(self);
 
             self->m_outputs.push_back(std::move(output));
-            // Decision 2: always cover hotplugged outputs immediately if locked or under boot curtain.
-            self->update_lock_cover_geometry();
-            self->ensure_splash_curtains();
-            // Load/migrate saved per-monitor layout profile for the current connected set.
+            // Load/migrate saved per-monitor layout profile BEFORE creating initial boot curtains
+            // so splash curtains, workspace viewport, and lock cover match the real scale from frame 1.
             {
                 const auto cur_prof = self->capture_current_layout_profile();
                 if (const auto* saved = self->m_display_store.find_profile(cur_prof.profile_key)) {
+                    float canonical_scale = 1.0f;
+                    bool found_primary = false;
+                    for (const auto& e : saved->entries) {
+                        if (e.enabled && e.primary) {
+                            canonical_scale = e.scale;
+                            found_primary = true;
+                            break;
+                        }
+                    }
+                    if (!found_primary) {
+                        for (const auto& e : saved->entries) {
+                            if (e.enabled) {
+                                canonical_scale = e.scale;
+                                break;
+                            }
+                        }
+                    }
+                    if (DisplayConfigStore::sync_legacy_scale_in_settings(
+                            DisplayConfigStore::default_legacy_settings_path(), canonical_scale)) {
+                        log::info("[DisplayConfig] Healed disagreeing legacy scale in settings.toml to {:.2f}",
+                                  canonical_scale);
+                    }
                     self->apply_profile_immediate(*saved);
+                    self->update_lock_cover_geometry();
+                    self->ensure_splash_curtains();
                     return;
                 }
                 if (self->m_display_store.empty() && self->m_legacy_display_settings.present &&
                     self->m_outputs.size() == 1) {
                     const auto migrated = self->m_display_store.build_migrated_profile(
                         cur_prof.profile_key, cur_prof.entries, self->m_legacy_display_settings);
+                    self->m_display_store.upsert_profile(migrated);
+                    self->m_display_store.save_atomic();
                     self->apply_profile_immediate(migrated);
+                    self->update_lock_cover_geometry();
+                    self->ensure_splash_curtains();
                     return;
                 }
             }
+            // Decision 2: always cover hotplugged outputs immediately if locked or under boot curtain.
+            self->update_lock_cover_geometry();
+            self->ensure_splash_curtains();
             if (self->m_outputs.size() >= 2 && self->m_projection_mode != 0) {
                 self->apply_display_projection(self->m_projection_mode, self->m_projection_external);
                 return;

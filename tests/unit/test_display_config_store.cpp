@@ -144,6 +144,52 @@ int main() {
         CHECK(p_invalid.projection_mode == static_cast<uint8_t>(DisplayProjectionMode::Extend));
     }
 
+    // 7. Single-source-of-truth scale lookup & legacy settings.toml healing
+    {
+        auto sc_exact = loaded.find_output_scale(id_b, "HDMI-A-1", {id_a, id_b, id_c});
+        CHECK(sc_exact.has_value() && std::fabs(*sc_exact - 1.25f) < 0.01f);
+        auto sc_missing = loaded.find_output_scale("conn:DP-99", "DP-99");
+        CHECK(!sc_missing.has_value());
+
+        CHECK(DisplayConfigStore::nearest_scale_index(1.0f) == 0);
+        CHECK(DisplayConfigStore::nearest_scale_index(1.25f) == 1);
+        CHECK(DisplayConfigStore::nearest_scale_index(1.5f) == 2);
+        CHECK(DisplayConfigStore::nearest_scale_index(2.0f) == 3);
+
+        const std::string heal_path = dir + "/settings_heal.toml";
+        {
+            std::ofstream out(heal_path);
+            out << "# keep comment\n"
+                << "theme_mode = \"Light\"\n"
+                << "display_scale_idx = 2\n"
+                << "[wallpaper]\n"
+                << "path = \"/usr/share/tinexus/wallpapers/test.png\"\n"
+                << "[display]\n"
+                << "scale = 1.5\n"
+                << "resolution = \"auto\"\n"
+                << "[dock]\n"
+                << "dock_icon_size = 66\n";
+        }
+        // First call heals 1.5 (idx 2) -> 1.0 (idx 0)
+        CHECK(DisplayConfigStore::sync_legacy_scale_in_settings(heal_path, 1.0f));
+        {
+            std::ifstream in(heal_path);
+            std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            CHECK(body.find("# keep comment") != std::string::npos);
+            CHECK(body.find("theme_mode = \"Light\"") != std::string::npos);
+            CHECK(body.find("display_scale_idx = 0") != std::string::npos);
+            CHECK(body.find("scale = 1\n") != std::string::npos);
+            CHECK(body.find("dock_icon_size = 66") != std::string::npos);
+            CHECK(body.find("display_scale_idx = 2") == std::string::npos);
+        }
+        // Second call is a no-op (zero rewrite)
+        CHECK(!DisplayConfigStore::sync_legacy_scale_in_settings(heal_path, 1.0f));
+        // Missing file returns false without creating it
+        const std::string missing_path = dir + "/does_not_exist.toml";
+        CHECK(!DisplayConfigStore::sync_legacy_scale_in_settings(missing_path, 1.0f));
+        CHECK(!std::filesystem::exists(missing_path, ec));
+    }
+
     std::filesystem::remove_all(dir, ec);
     std::printf("PASS: test_display_config_store\n");
     return 0;

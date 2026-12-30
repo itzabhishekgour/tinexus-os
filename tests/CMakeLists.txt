@@ -350,6 +350,46 @@ target_link_libraries(unit_test_output_frame_state PRIVATE
 
 add_test(NAME unit_test_output_frame_state COMMAND unit_test_output_frame_state)
 
+add_executable(unit_test_deferred_output_config
+    unit/test_deferred_output_config.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/output/output.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/output/output_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/output/display_config_store.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/render/frame_scheduler.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/animation_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/surface/blur_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/workspace/workspace_manager.cpp
+)
+
+target_include_directories(unit_test_deferred_output_config PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/output/include
+    ${CMAKE_SOURCE_DIR}/src/comp/render/include
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
+    ${CMAKE_SOURCE_DIR}/src/comp/surface/include
+    ${CMAKE_SOURCE_DIR}/src/comp/workspace/include
+    ${CMAKE_SOURCE_DIR}/src/comp/window/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
+)
+
+target_compile_definitions(unit_test_deferred_output_config PRIVATE
+    WLR_USE_UNSTABLE=1
+    TINEXUS_HAS_CONFIG_APPLIED_HOOK=1
+)
+
+target_link_libraries(unit_test_deferred_output_config PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+    tinexus_protocols
+    ${WAYLAND_SERVER_LIBRARIES}
+    PkgConfig::WLROOTS
+    PkgConfig::PIXMAN
+    EGL
+    GLESv2
+)
+
+add_test(NAME unit_test_deferred_output_config COMMAND unit_test_deferred_output_config)
+
 if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(unit_test_comp
     unit/test_comp.cpp

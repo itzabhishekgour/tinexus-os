@@ -89,6 +89,8 @@ public slots:
     void identifyDisplays();
     void setDisplayScaleIndex(int index);
     void applyLoadedScaleIndex(int index);
+    [[nodiscard]] int committedScaleIndex() const noexcept { return m_committedScaleIndex; }
+    [[nodiscard]] bool hasOutputsTelemetry() const noexcept { return m_hasOutputsTelemetry; }
     void setResolutionIndex(int index);
     void setRefreshIndex(int index);
     void setBrightness(int percent);
@@ -151,6 +153,8 @@ private:
     void rebuildModeLists(int activeW, int activeH, int activeMhz);
 
     int m_displayScaleIndex{0};
+    int m_committedScaleIndex{0};
+    bool m_hasOutputsTelemetry{false};
     int m_brightness{100};
     bool m_nightLight{false};
     int m_nightLightTemp{4000};

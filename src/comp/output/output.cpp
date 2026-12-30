@@ -244,7 +244,8 @@ bool TinexusOutput::initialize() {
     struct wlr_output_state state;
     wlr_output_state_init(&state);
 
-    // Load saved resolution, refresh rate, scale, and VRR preferences from settings.toml
+    // Load saved display preferences: displays.toml is the single source of truth.
+    // Only fall back to legacy top-level keys in settings.toml when displays.toml is empty.
     struct StartupDisplayPrefs {
         int width{0};
         int height{0};
@@ -254,53 +255,38 @@ bool TinexusOutput::initialize() {
         bool vrr_enabled{true};
     } prefs;
     {
-        auto read_toml = [&](const std::string& p) {
-            std::ifstream in(p);
-            if (!in.is_open()) return false;
-            std::string line;
-            while (std::getline(in, line)) {
-                auto eq = line.find('=');
-                if (eq == std::string::npos) continue;
-                auto trim = [](std::string s) {
-                    const size_t a = s.find_first_not_of(" \t\r\n\"");
-                    if (a == std::string::npos) return std::string{};
-                    const size_t b = s.find_last_not_of(" \t\r\n\"");
-                    return s.substr(a, b - a + 1);
-                };
-                const std::string k = trim(line.substr(0, eq));
-                const std::string v = trim(line.substr(eq + 1));
-                if (k == "resolution") {
-                    auto xpos = v.find('x');
-                    if (xpos != std::string::npos) {
-                        try {
-                            prefs.width = std::stoi(v.substr(0, xpos));
-                            prefs.height = std::stoi(v.substr(xpos + 1));
-                        } catch (...) {}
-                    }
-                } else if (k == "refresh_mhz") {
-                    try { prefs.refresh_mhz = std::stoi(v); } catch (...) {}
-                } else if (k == "display_scale") {
-                    try { prefs.scale = std::clamp(std::stof(v), 0.5f, 4.0f); } catch (...) {}
-                } else if (k == "display_scale_idx") {
-                    static constexpr float kScales[] = {1.0f, 1.25f, 1.5f, 2.0f};
-                    try {
-                        int idx = std::stoi(v);
-                        if (idx >= 0 && idx < 4) prefs.scale = kScales[idx];
-                    } catch (...) {}
-                } else if (k == "vrr_enabled") {
-                    prefs.has_vrr = true;
-                    prefs.vrr_enabled = (v == "true" || v == "1");
+        DisplayConfigStore store;
+        const bool has_store = store.load() && !store.empty();
+        if (has_store) {
+            const std::string out_name = m_output->name ? m_output->name : "";
+            const std::string out_id = DisplayConfigStore::make_stable_id(
+                m_output->make ? m_output->make : "",
+                m_output->model ? m_output->model : "",
+                m_output->serial ? m_output->serial : "",
+                out_name);
+            if (const auto* entry = store.find_output_entry(out_id, out_name)) {
+                if (entry->width > 0 && entry->height > 0) {
+                    prefs.width = entry->width;
+                    prefs.height = entry->height;
                 }
+                if (entry->refresh_mhz > 0) {
+                    prefs.refresh_mhz = entry->refresh_mhz;
+                }
+                prefs.scale = std::clamp(entry->scale, 0.5f, 4.0f);
+                prefs.has_vrr = true;
+                prefs.vrr_enabled = entry->vrr;
             }
-            return true;
-        };
-        const char* xdg = std::getenv("XDG_CONFIG_HOME");
-        const char* home = std::getenv("HOME");
-        std::string cfg_path = (xdg && *xdg)
-            ? (std::string(xdg) + "/tinexus/settings.toml")
-            : (std::string(home && *home ? home : "/root") + "/.config/tinexus/settings.toml");
-        if (!read_toml(cfg_path)) {
-            read_toml("/etc/tinexus/settings.toml");
+        } else {
+            const auto legacy = DisplayConfigStore::load_legacy_settings(
+                DisplayConfigStore::default_legacy_settings_path());
+            if (legacy.present) {
+                prefs.width = legacy.width;
+                prefs.height = legacy.height;
+                prefs.refresh_mhz = legacy.refresh_mhz;
+                prefs.scale = std::clamp(legacy.scale, 0.5f, 4.0f);
+                prefs.has_vrr = legacy.has_vrr;
+                prefs.vrr_enabled = legacy.vrr_enabled;
+            }
         }
     }
 
@@ -692,6 +678,7 @@ bool TinexusOutput::request_display_config(int32_t width,
     cfg.flags = flags;
     cfg.night_light_temp = night_light_temp;
     cfg.transform = static_cast<uint8_t>(transform % 8);
+    cfg.retries_left = 8;
     cfg.on_applied = std::move(on_applied);
 
     // Coalesce pure Planckian night-light temperature updates onto the next frame()
@@ -799,8 +786,18 @@ void TinexusOutput::frame() {
         PendingDisplayConfig cfg = std::move(m_pending_config);
         m_pending_config = PendingDisplayConfig{};
         const bool ok = apply_config_internal(cfg, true);
-        if (cfg.on_applied) {
-            cfg.on_applied(ok);
+        if (!ok && m_output->frame_pending && cfg.retries_left > 0) {
+            --cfg.retries_left;
+            m_pending_config = std::move(cfg);
+            wlr_output_schedule_frame(m_output);
+        } else {
+            if (cfg.on_applied) {
+                cfg.on_applied(ok);
+            }
+            constexpr uint8_t kLayoutConfigFlags = (1u << 0) | (1u << 1) | (1u << 4);
+            if (ok && m_delegate && (cfg.flags & kLayoutConfigFlags) != 0) {
+                m_delegate->on_output_config_applied(m_output, cfg.flags);
+            }
         }
         wlr_damage_ring_add_whole(&bd_scene_out->damage_ring);
         m_overlay_dirty = true;

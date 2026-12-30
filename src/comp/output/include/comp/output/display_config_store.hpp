@@ -4,6 +4,7 @@
 
 #include "ipcd/protocol/display_protocol.hpp"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -72,11 +73,22 @@ public:
     static void normalize_profile_projection(DisplayLayoutProfile& profile) noexcept;
 
     static LegacyDisplaySettings load_legacy_settings(const std::string& settings_path);
+    static int nearest_scale_index(float scale) noexcept;
+    // Heals disagreeing scale keys inside settings.toml atomically. Returns true if the file was rewritten.
+    static bool sync_legacy_scale_in_settings(const std::string& settings_path, float canonical_scale);
 
     bool load(const std::string& path = {});
     bool save_atomic(const std::string& path = {}) const;
 
     [[nodiscard]] const DisplayLayoutProfile* find_profile(const std::string& profile_key) const noexcept;
+    [[nodiscard]] std::optional<float> find_output_scale(
+        const std::string& id,
+        const std::string& connector,
+        const std::vector<std::string>& connected_ids = {}) const noexcept;
+    [[nodiscard]] const OutputProfileEntry* find_output_entry(
+        const std::string& id,
+        const std::string& connector,
+        const std::vector<std::string>& connected_ids = {}) const noexcept;
     void upsert_profile(DisplayLayoutProfile profile);
     [[nodiscard]] bool empty() const noexcept { return m_profiles.empty(); }
     [[nodiscard]] size_t profile_count() const noexcept { return m_profiles.size(); }
