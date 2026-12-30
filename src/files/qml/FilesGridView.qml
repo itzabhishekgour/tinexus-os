@@ -72,6 +72,12 @@ ScrollView {
             onReleased: function(mouse) {
                 gridScrollRoot.viewportArea.endRubberBand(gridBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
             }
+            onCanceled: gridScrollRoot.viewportArea.cancelRubberBand()
+            onWheel: function(wheel) {
+                if (!gridScrollRoot.viewportArea.handleRubberWheel(gridBgMouse, wheel.x, wheel.y, wheel)) {
+                    wheel.accepted = false;
+                }
+            }
         }
 
         delegate: Rectangle {

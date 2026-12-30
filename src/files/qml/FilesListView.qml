@@ -267,6 +267,12 @@ Item {
                 onReleased: function(mouse) {
                     listRoot.viewportArea.endRubberBand(listBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
                 }
+                onCanceled: listRoot.viewportArea.cancelRubberBand()
+                onWheel: function(wheel) {
+                    if (!listRoot.viewportArea.handleRubberWheel(listBgMouse, wheel.x, wheel.y, wheel)) {
+                        wheel.accepted = false;
+                    }
+                }
             }
 
             delegate: Rectangle {
@@ -438,17 +444,40 @@ Item {
                     property real pressX: 0
                     property real pressY: 0
                     property bool dragArmed: false
+                    property bool marqueeArmed: false
+                    property bool suppressNextClick: false
                     property bool wasMultiOnPress: false
+                    function isOverIconOrName(mx) {
+                        var textW = (nameLabel.contentWidth > 0 ? Math.min(nameLabel.contentWidth, nameLabel.width) : nameLabel.width);
+                        var tagW = ((model.tag || "") !== "") ? 18 : 0;
+                        var hitRight = 14 + 22 + 8 + textW + tagW;
+                        return mx <= hitRight;
+                    }
                     onPressed: function(mouse) {
                         listRoot.viewportArea.forceActiveFocus();
-                        wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
+                        suppressNextClick = false;
+                        marqueeArmed = false;
+                        dragArmed = false;
                         if (mouse.button === Qt.LeftButton) {
                             pressX = mouse.x;
                             pressY = mouse.y;
-                            dragArmed = true;
+                            if (isOverIconOrName(mouse.x)) {
+                                wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
+                                dragArmed = true;
+                            } else {
+                                // Blank area of a list row starts rubber-band selection
+                                marqueeArmed = true;
+                                listRoot.viewportArea.beginRubberBand(rowMouse, mouse.x, mouse.y, mouse.modifiers);
+                            }
+                        } else {
+                            wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
                         }
                     }
                     onPositionChanged: function(mouse) {
+                        if (marqueeArmed && (pressedButtons & Qt.LeftButton)) {
+                            listRoot.viewportArea.updateRubberBand(rowMouse, mouse.x, mouse.y);
+                            return;
+                        }
                         if (dragArmed && (pressedButtons & Qt.LeftButton)) {
                             if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
                                 dragArmed = false;
@@ -456,9 +485,33 @@ Item {
                             }
                         }
                     }
-                    onReleased: dragArmed = false
-                    onCanceled: dragArmed = false
+                    onReleased: function(mouse) {
+                        dragArmed = false;
+                        if (marqueeArmed) {
+                            marqueeArmed = false;
+                            var wasDragged = listRoot.viewportArea.endRubberBand(rowMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                            if (wasDragged) {
+                                suppressNextClick = true;
+                            }
+                        }
+                    }
+                    onCanceled: {
+                        dragArmed = false;
+                        if (marqueeArmed) {
+                            marqueeArmed = false;
+                            listRoot.viewportArea.cancelRubberBand();
+                        }
+                    }
+                    onWheel: function(wheel) {
+                        if (!listRoot.viewportArea.handleRubberWheel(rowMouse, wheel.x, wheel.y, wheel)) {
+                            wheel.accepted = false;
+                        }
+                    }
                     onClicked: function(mouse) {
+                        if (suppressNextClick) {
+                            suppressNextClick = false;
+                            return;
+                        }
                         listRoot.viewportArea.forceActiveFocus();
                         appWin.handleItemClick(model.path, mouse.button, mouse.modifiers, wasMultiOnPress);
                         if (mouse.button === Qt.RightButton) {

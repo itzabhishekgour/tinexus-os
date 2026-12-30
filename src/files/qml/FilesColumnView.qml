@@ -14,6 +14,13 @@ RowLayout {
     property string lastColClickPath: ""
     property double lastColClickMs: 0
 
+    function lastColumnTarget() {
+        if (!colRepeater || colRepeater.count <= 0) return null;
+        var wrap = colRepeater.itemAt(colRepeater.count - 1);
+        if (!wrap) return null;
+        return { list: wrap.colListRef, items: wrap.colData ? (wrap.colData.items || []) : [] };
+    }
+
     spacing: 0
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 2) ? 1.0 : 0.0
     visible: opacity > 0.01
@@ -59,12 +66,14 @@ RowLayout {
             spacing: 0
 
             Repeater {
+                id: colRepeater
                 model: typeof bridge !== "undefined" ? bridge.columnsData : []
 
                 delegate: Item {
                     id: colWrap
                     readonly property var colData: modelData
                     readonly property int colIdx: colData.columnIndex
+                    readonly property alias colListRef: colList
                     width: 210
                     height: parent.height
 
@@ -124,6 +133,13 @@ RowLayout {
                                     appWin.contextMenuY = pt.y;
                                     appWin.contextMenuVisible = true;
                                 }
+                            }
+                            onCanceled: if (columnsRoot.viewportArea) columnsRoot.viewportArea.cancelRubberBand()
+                            onWheel: function(wheel) {
+                                if (columnsRoot.viewportArea && columnsRoot.viewportArea.handleRubberWheel(colEmptyMouse, wheel.x, wheel.y, wheel)) {
+                                    return;
+                                }
+                                wheel.accepted = false;
                             }
                         }
 

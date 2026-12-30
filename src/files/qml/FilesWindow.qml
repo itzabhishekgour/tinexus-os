@@ -890,6 +890,7 @@ Window {
                 // Central File Viewport Area
                 Item {
                     id: viewportArea
+                    objectName: "viewportArea"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     focus: true
@@ -922,6 +923,8 @@ Window {
                     }
 
                     property var baseDragSelection: []
+                    property int dragSelectionMode: 0 // 0=replace, 1=add(Shift), 2=toggle(Ctrl)
+                    property bool rubberDragActive: false
                     property var activeRubberFlick: null
                     property var activeRubberItems: null
                     property bool activeRubberIsColumn: false
@@ -929,8 +932,8 @@ Window {
                     property real rubberAnchorContentY: 0
                     property real lastRubberViewportX: 0
                     property real lastRubberViewportY: 0
-                    property int rubberScrollDx: 0
-                    property int rubberScrollDy: 0
+                    property real rubberScrollSpeedX: 0
+                    property real rubberScrollSpeedY: 0
 
                     function currentRubberFlick() {
                         if (activeRubberIsColumn && activeRubberFlick) return activeRubberFlick;
@@ -983,11 +986,17 @@ Window {
                         rubberBand.width = 0;
                         rubberBand.height = 0;
                         rubberBand.visible = true;
-                        rubberScrollDx = 0;
-                        rubberScrollDy = 0;
-                        if (typeof bridge !== "undefined" && (modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
-                            viewportArea.baseDragSelection = bridge.selectedPaths.slice();
+                        rubberDragActive = false;
+                        rubberScrollSpeedX = 0;
+                        rubberScrollSpeedY = 0;
+                        if (modifiers & Qt.ControlModifier) {
+                            dragSelectionMode = 2; // toggle
+                            viewportArea.baseDragSelection = (typeof bridge !== "undefined") ? bridge.selectedPaths.slice() : [];
+                        } else if (modifiers & Qt.ShiftModifier) {
+                            dragSelectionMode = 1; // add
+                            viewportArea.baseDragSelection = (typeof bridge !== "undefined") ? bridge.selectedPaths.slice() : [];
                         } else {
+                            dragSelectionMode = 0; // replace
                             viewportArea.baseDragSelection = [];
                         }
                     }
@@ -997,7 +1006,13 @@ Window {
                         if (typeof bridge !== "undefined") {
                             if (bridge.currentViewMode === 0) flick = gridViewComp.grid;
                             else if (bridge.currentViewMode === 1) flick = listViewComp.listView;
-                            else if (bridge.currentViewMode === 3) flick = galleryViewComp.galleryStripList;
+                            else if (bridge.currentViewMode === 2) {
+                                var lastCol = columnViewComp.lastColumnTarget();
+                                if (lastCol && lastCol.list) {
+                                    beginRubberBandInternal(lastCol.list, true, lastCol.items, srcItem, localX, localY, modifiers);
+                                    return;
+                                }
+                            } else if (bridge.currentViewMode === 3) flick = galleryViewComp.galleryStripList;
                         }
                         beginRubberBandInternal(flick, false, null, srcItem, localX, localY, modifiers);
                     }
@@ -1011,7 +1026,7 @@ Window {
                         var flick = currentRubberFlick();
                         if (!flick || !flick.contentItem) return;
 
-                        // Map rubberBand rect directly into flick.contentItem coordinates (no double scroll offset!)
+                        // Map rubberBand rect directly into flick.contentItem coordinates
                         var rbTopLeft = viewportArea.mapToItem(flick.contentItem, rubberBand.x, rubberBand.y);
                         var rbLeft = rbTopLeft.x;
                         var rbTop = rbTopLeft.y;
@@ -1037,8 +1052,8 @@ Window {
                                     var r = Math.floor(i / cols);
                                     var itemX = c * 112;
                                     var itemY = r * 110;
-                                    if (!(rbLeft > itemX + 102 || rbRight < itemX ||
-                                          rbTop > itemY + 100 || rbBottom < itemY)) {
+                                    if (!(rbLeft > itemX + 100 || rbRight < itemX ||
+                                          rbTop > itemY + 98 || rbBottom < itemY)) {
                                         hits.push(bridge.entryPathAt(i));
                                     }
                                 }
@@ -1062,11 +1077,27 @@ Window {
                             }
                         }
 
-                        var merged = viewportArea.baseDragSelection.slice();
-                        for (var m = 0; m < hits.length; ++m) {
-                            if (merged.indexOf(hits[m]) === -1) merged.push(hits[m]);
+                        var nextSel = [];
+                        if (dragSelectionMode === 2) {
+                            // Ctrl toggles items inside the marquee relative to initial selection
+                            for (var b = 0; b < baseDragSelection.length; ++b) {
+                                var bp = baseDragSelection[b];
+                                if (hits.indexOf(bp) === -1) nextSel.push(bp);
+                            }
+                            for (var h = 0; h < hits.length; ++h) {
+                                var hp = hits[h];
+                                if (baseDragSelection.indexOf(hp) === -1 && nextSel.indexOf(hp) === -1) nextSel.push(hp);
+                            }
+                        } else if (dragSelectionMode === 1) {
+                            // Shift adds items inside the marquee to initial selection
+                            nextSel = baseDragSelection.slice();
+                            for (var m = 0; m < hits.length; ++m) {
+                                if (nextSel.indexOf(hits[m]) === -1) nextSel.push(hits[m]);
+                            }
+                        } else {
+                            nextSel = hits;
                         }
-                        bridge.setSelectedPaths(merged);
+                        bridge.setSelectedPaths(nextSel);
                     }
 
                     function updateRubberBand(srcItem, localX, localY) {
@@ -1076,53 +1107,109 @@ Window {
                         lastRubberViewportY = pt.y;
                         updateRubberBandRect();
 
-                        // Edge auto-scroll detection across all 4 views
+                        // Proportional edge auto-scroll across all 4 views
                         var flick = currentRubberFlick();
-                        rubberScrollDx = 0;
-                        rubberScrollDy = 0;
+                        rubberScrollSpeedX = 0;
+                        rubberScrollSpeedY = 0;
                         if (flick) {
-                            const fpt = viewportArea.mapToItem(flick, pt.x, pt.y);
-                            const edge = 28;
+                            var fpt = viewportArea.mapToItem(flick, pt.x, pt.y);
+                            var edge = 32;
+                            if (fpt.y < edge) {
+                                rubberScrollSpeedY = -Math.min(36, Math.max(4, Math.round((edge - fpt.y) * 0.9)));
+                            } else if (fpt.y > flick.height - edge) {
+                                rubberScrollSpeedY = Math.min(36, Math.max(4, Math.round((fpt.y - (flick.height - edge)) * 0.9)));
+                            }
                             if (typeof bridge !== "undefined" && bridge.currentViewMode === 3 && !activeRubberIsColumn) {
-                                if (fpt.x < edge) rubberScrollDx = -1;
-                                else if (fpt.x > flick.width - edge) rubberScrollDx = 1;
-                            } else {
-                                if (fpt.y < edge) rubberScrollDy = -1;
-                                else if (fpt.y > flick.height - edge) rubberScrollDy = 1;
+                                if (fpt.x < edge) {
+                                    rubberScrollSpeedX = -Math.min(36, Math.max(4, Math.round((edge - fpt.x) * 0.9)));
+                                } else if (fpt.x > flick.width - edge) {
+                                    rubberScrollSpeedX = Math.min(36, Math.max(4, Math.round((fpt.x - (flick.width - edge)) * 0.9)));
+                                }
                             }
                         }
 
-                        if (rubberBand.width > 4 || rubberBand.height > 4) {
+                        if (rubberDragActive || rubberBand.width > 4 || rubberBand.height > 4) {
+                            rubberDragActive = true;
                             computeRubberBandSelection();
                         }
                     }
 
-                    Timer {
-                        id: rubberBandScrollTimer
-                        interval: 28
-                        repeat: true
-                        running: rubberBand.visible && (viewportArea.rubberScrollDx !== 0 || viewportArea.rubberScrollDy !== 0)
-                        onTriggered: {
-                            var flick = viewportArea.currentRubberFlick();
-                            if (!flick) return;
-                            var changed = false;
-                            if (viewportArea.rubberScrollDy !== 0) {
+                    function handleRubberWheel(srcItem, localX, localY, wheel) {
+                        if (!rubberBand.visible) return false;
+                        var flick = currentRubberFlick();
+                        if (!flick) return false;
+                        var dy = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : wheel.angleDelta.y * 0.5;
+                        var dx = wheel.pixelDelta.x !== 0 ? wheel.pixelDelta.x : wheel.angleDelta.x * 0.5;
+                        var changed = false;
+                        if (typeof bridge !== "undefined" && bridge.currentViewMode === 3 && !activeRubberIsColumn) {
+                            var d = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+                            if (d !== 0) {
+                                var maxGX = Math.max(0, flick.contentWidth - flick.width);
+                                var nextGX = Math.max(0, Math.min(maxGX, flick.contentX - d));
+                                if (nextGX !== flick.contentX) {
+                                    flick.contentX = nextGX;
+                                    changed = true;
+                                }
+                            }
+                        } else {
+                            if (dy !== 0) {
                                 var maxY = Math.max(0, flick.contentHeight - flick.height);
-                                var nextY = Math.max(0, Math.min(maxY, flick.contentY + viewportArea.rubberScrollDy * 16));
+                                var nextY = Math.max(0, Math.min(maxY, flick.contentY - dy));
                                 if (nextY !== flick.contentY) {
                                     flick.contentY = nextY;
                                     changed = true;
                                 }
                             }
-                            if (viewportArea.rubberScrollDx !== 0) {
+                        }
+                        var pt = srcItem.mapToItem(viewportArea, localX, localY);
+                        lastRubberViewportX = pt.x;
+                        lastRubberViewportY = pt.y;
+                        updateRubberBandRect();
+                        if (changed || rubberDragActive || rubberBand.width > 4 || rubberBand.height > 4) {
+                            rubberDragActive = true;
+                            computeRubberBandSelection();
+                        }
+                        wheel.accepted = true;
+                        return true;
+                    }
+
+                    function cancelRubberBand() {
+                        rubberScrollSpeedX = 0;
+                        rubberScrollSpeedY = 0;
+                        rubberDragActive = false;
+                        rubberBand.visible = false;
+                        activeRubberFlick = null;
+                        activeRubberItems = null;
+                        activeRubberIsColumn = false;
+                    }
+
+                    Timer {
+                        id: rubberBandScrollTimer
+                        interval: 20
+                        repeat: true
+                        running: rubberBand.visible && (viewportArea.rubberScrollSpeedX !== 0 || viewportArea.rubberScrollSpeedY !== 0)
+                        onTriggered: {
+                            var flick = viewportArea.currentRubberFlick();
+                            if (!flick) return;
+                            var changed = false;
+                            if (viewportArea.rubberScrollSpeedY !== 0) {
+                                var maxY = Math.max(0, flick.contentHeight - flick.height);
+                                var nextY = Math.max(0, Math.min(maxY, flick.contentY + viewportArea.rubberScrollSpeedY));
+                                if (nextY !== flick.contentY) {
+                                    flick.contentY = nextY;
+                                    changed = true;
+                                }
+                            }
+                            if (viewportArea.rubberScrollSpeedX !== 0) {
                                 var maxX = Math.max(0, flick.contentWidth - flick.width);
-                                var nextX = Math.max(0, Math.min(maxX, flick.contentX + viewportArea.rubberScrollDx * 16));
+                                var nextX = Math.max(0, Math.min(maxX, flick.contentX + viewportArea.rubberScrollSpeedX));
                                 if (nextX !== flick.contentX) {
                                     flick.contentX = nextX;
                                     changed = true;
                                 }
                             }
                             if (changed) {
+                                viewportArea.rubberDragActive = true;
                                 viewportArea.updateRubberBandRect();
                                 viewportArea.computeRubberBandSelection();
                             }
@@ -1130,18 +1217,13 @@ Window {
                     }
 
                     function endRubberBand(srcItem, localX, localY, button, modifiers) {
-                        rubberScrollDx = 0;
-                        rubberScrollDy = 0;
+                        var wasDragged = rubberBand.visible && (rubberDragActive || rubberBand.width > 5 || rubberBand.height > 5);
                         if (rubberBand.visible) {
-                            var wasDragged = rubberBand.width > 5 || rubberBand.height > 5;
                             if (wasDragged) {
                                 computeRubberBandSelection();
                             }
-                            rubberBand.visible = false;
-                            activeRubberFlick = null;
-                            activeRubberItems = null;
-                            activeRubberIsColumn = false;
-                            if (wasDragged) return;
+                            cancelRubberBand();
+                            if (wasDragged) return true;
                         }
                         if (button === Qt.RightButton) {
                             rootWindow.contextMenuTarget = typeof bridge !== "undefined" ? bridge.currentPath : "";
@@ -1158,11 +1240,13 @@ Window {
                                 bridge.clearSelection();
                             }
                         }
+                        return false;
                     }
 
                     // Background click & marquee rubberband selection catcher
                     Rectangle {
                         id: rubberBand
+                        objectName: "rubberBandRect"
                         visible: false
                         color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.12)
                         border.color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.65)
@@ -1191,6 +1275,13 @@ Window {
 
                         onReleased: function(mouse) {
                             viewportArea.endRubberBand(bgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                        }
+
+                        onCanceled: viewportArea.cancelRubberBand()
+                        onWheel: function(wheel) {
+                            if (!viewportArea.handleRubberWheel(bgMouse, wheel.x, wheel.y, wheel)) {
+                                wheel.accepted = false;
+                            }
                         }
                     }
 

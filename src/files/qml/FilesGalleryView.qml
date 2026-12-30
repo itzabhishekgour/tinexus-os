@@ -92,10 +92,49 @@ ColumnLayout {
         }
 
         MouseArea {
+            id: heroMouse
             anchors.fill: parent
-            enabled: Boolean(galleryHeroCard.details && galleryHeroCard.details.path && galleryHeroCard.details.path !== "")
-            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: appWin.openQuickLook(galleryHeroCard.details.path)
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            preventStealing: true
+            property bool marqueeActive: false
+            property bool wasDragged: false
+            cursorShape: (galleryHeroCard.details && galleryHeroCard.details.path && galleryHeroCard.details.path !== "")
+                         ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onPressed: function(mouse) {
+                wasDragged = false;
+                if (mouse.button === Qt.LeftButton) {
+                    marqueeActive = true;
+                    galleryRoot.viewportArea.beginRubberBand(heroMouse, mouse.x, mouse.y, mouse.modifiers);
+                }
+            }
+            onPositionChanged: function(mouse) {
+                if (marqueeActive && (pressedButtons & Qt.LeftButton)) {
+                    galleryRoot.viewportArea.updateRubberBand(heroMouse, mouse.x, mouse.y);
+                }
+            }
+            onReleased: function(mouse) {
+                if (marqueeActive) {
+                    marqueeActive = false;
+                    wasDragged = galleryRoot.viewportArea.endRubberBand(heroMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                }
+                if (!wasDragged && mouse.button === Qt.LeftButton &&
+                    galleryHeroCard.details && galleryHeroCard.details.path && galleryHeroCard.details.path !== "") {
+                    appWin.openQuickLook(galleryHeroCard.details.path);
+                } else if (mouse.button === Qt.RightButton) {
+                    galleryRoot.viewportArea.endRubberBand(heroMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                }
+            }
+            onCanceled: {
+                if (marqueeActive) {
+                    marqueeActive = false;
+                    galleryRoot.viewportArea.cancelRubberBand();
+                }
+            }
+            onWheel: function(wheel) {
+                if (!galleryRoot.viewportArea.handleRubberWheel(heroMouse, wheel.x, wheel.y, wheel)) {
+                    wheel.accepted = false;
+                }
+            }
         }
     }
 
@@ -139,6 +178,12 @@ ColumnLayout {
                     }
                     onReleased: function(mouse) {
                         galleryRoot.viewportArea.endRubberBand(galleryBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                    }
+                    onCanceled: galleryRoot.viewportArea.cancelRubberBand()
+                    onWheel: function(wheel) {
+                        if (!galleryRoot.viewportArea.handleRubberWheel(galleryBgMouse, wheel.x, wheel.y, wheel)) {
+                            wheel.accepted = false;
+                        }
                     }
                 }
 
