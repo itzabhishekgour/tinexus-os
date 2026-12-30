@@ -227,7 +227,7 @@ Item {
             id: listView
             width: parent.width
             keyNavigationEnabled: false
-            interactive: !listRoot.rubberBandVisible
+            interactive: false
             model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
             add: appWin.motion.animateItems ? listAddTrans : null

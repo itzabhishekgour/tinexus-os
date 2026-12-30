@@ -31,7 +31,7 @@ ScrollView {
         cellWidth: 112
         cellHeight: 110
         keyNavigationEnabled: false
-        interactive: !gridScrollRoot.rubberBandVisible
+        interactive: false
         model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
         add: appWin.motion.animateItems ? gridAddTrans : null

@@ -40,6 +40,42 @@ RowLayout {
 
         ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
 
+        Component.onCompleted: {
+            if (contentItem && "interactive" in contentItem) {
+                contentItem.interactive = false;
+            }
+        }
+
+        MouseArea {
+            id: colOuterBgMouse
+            anchors.fill: parent
+            z: -1
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            preventStealing: true
+            onPressed: function(mouse) {
+                if (mouse.button === Qt.LeftButton && columnsRoot.viewportArea) {
+                    columnsRoot.viewportArea.beginRubberBand(colOuterBgMouse, mouse.x, mouse.y, mouse.modifiers);
+                }
+            }
+            onPositionChanged: function(mouse) {
+                if (columnsRoot.viewportArea) {
+                    columnsRoot.viewportArea.updateRubberBand(colOuterBgMouse, mouse.x, mouse.y);
+                }
+            }
+            onReleased: function(mouse) {
+                if (columnsRoot.viewportArea) {
+                    columnsRoot.viewportArea.endRubberBand(colOuterBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                }
+            }
+            onCanceled: if (columnsRoot.viewportArea) columnsRoot.viewportArea.cancelRubberBand()
+            onWheel: function(wheel) {
+                if (columnsRoot.viewportArea && columnsRoot.viewportArea.handleRubberWheel(colOuterBgMouse, wheel.x, wheel.y, wheel)) {
+                    return;
+                }
+                wheel.accepted = false;
+            }
+        }
+
         Connections {
             target: typeof bridge !== "undefined" ? bridge : null
             function onColumnsDataChanged() {
@@ -93,7 +129,7 @@ RowLayout {
                         anchors.rightMargin: 7
                         clip: true
                         spacing: 2
-                        interactive: !columnsRoot.rubberBandVisible
+                        interactive: false
                         model: colData.items || []
                         boundsBehavior: Flickable.StopAtBounds
 

@@ -342,5 +342,26 @@ target_link_libraries(test-files-polish-audit PRIVATE
 set_target_properties(test-files-polish-audit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME test-files-polish-audit COMMAND test-files-polish-audit)
 
+# ── Marquee Selection & Sidebar Suite: Real mouse drag, clip/clamp, resize, toggle, tooltips ─
+add_executable(test-files-marquee-sidebar
+    test_files_marquee_sidebar.cpp
+    FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
+)
+target_compile_definitions(test-files-marquee-sidebar PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
+target_link_libraries(test-files-marquee-sidebar PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::Test
+)
+set_target_properties(test-files-marquee-sidebar PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-marquee-sidebar COMMAND test-files-marquee-sidebar)
+
 
 

@@ -156,7 +156,7 @@ ColumnLayout {
                 orientation: ListView.Horizontal
                 spacing: 10
                 keyNavigationEnabled: false
-                interactive: !galleryRoot.rubberBandVisible
+                interactive: false
                 model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
                 MouseArea {
