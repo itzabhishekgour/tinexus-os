@@ -42,6 +42,11 @@ class FilesBridge : public QObject {
     Q_PROPERTY(bool isThisComputer READ isThisComputer NOTIFY currentPathChanged)
     Q_PROPERTY(bool isSpecialPage READ isSpecialPage NOTIFY currentPathChanged)
     Q_PROPERTY(QVariantList systemDrives READ systemDrives NOTIFY sidebarLocationsChanged)
+    Q_PROPERTY(int systemDriveCount READ systemDriveCount NOTIFY sidebarLocationsChanged)
+    Q_PROPERTY(bool isLoadingDirectory READ isLoadingDirectory NOTIFY isLoadingDirectoryChanged)
+    Q_PROPERTY(QString textPreviewContent READ textPreviewContent NOTIFY textPreviewChanged)
+    Q_PROPERTY(QString textPreviewPath READ textPreviewPath NOTIFY textPreviewChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY appearanceChanged)
     Q_PROPERTY(QVariantList quickFolders READ quickFolders CONSTANT)
     Q_PROPERTY(QVariantList whatsNewEntries READ whatsNewEntries CONSTANT)
     Q_PROPERTY(QString osDisplayName READ osDisplayName CONSTANT)
@@ -133,6 +138,11 @@ public:
     bool isThisComputer() const;
     bool isSpecialPage() const;
     QVariantList systemDrives() const;
+    int systemDriveCount() const;
+    bool isLoadingDirectory() const { return m_isLoadingDirectory; }
+    QString textPreviewContent() const { return m_textPreviewContent; }
+    QString textPreviewPath() const { return m_textPreviewPath; }
+    Q_INVOKABLE void requestTextPreviewAsync(const QString& path, int maxBytes = 4096);
     QVariantList quickFolders() const;
     QVariantList whatsNewEntries() const;
     QString osDisplayName() const;
@@ -364,6 +374,7 @@ public:
     int accentIndex() const { return m_accentIndex; }
     QString accentBtnText() const { return m_accentBtnText; }
     bool darkMode() const { return m_darkMode; }
+    bool reducedMotion() const { return m_reducedMotion; }
 
 public slots:
     void reloadAppearance();
@@ -416,6 +427,8 @@ signals:
     void externalDragFinished(int dropAction);
     void desktopModeChanged();
     void desktopPositionsChanged();
+    void isLoadingDirectoryChanged();
+    void textPreviewChanged();
 
 private:
     void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true);
@@ -450,10 +463,31 @@ private:
     void watchDirectory(const QString& path);
     void unwatchDirectory();
     void onInotifyEvent();
+    void flushInotifyEvents();
 
     int m_inotifyFd{-1};
     int m_watchDescriptor{-1};
     QSocketNotifier* m_inotifyNotifier{nullptr};
+    QTimer m_inotifyDebounceTimer;
+    struct PendingFsEvent {
+        bool created{false};
+        bool deleted{false};
+        bool modified{false};
+    };
+    std::unordered_map<QString, PendingFsEvent> m_pendingFsEvents;
+    bool m_pendingFsOverflow{false};
+    bool m_pendingFsSelfRemoved{false};
+
+    bool m_isLoadingDirectory{false};
+    uint64_t m_loadGeneration{0};
+    std::shared_ptr<std::atomic<bool>> m_loadStopFlag;
+
+    QString m_textPreviewPath;
+    QString m_textPreviewContent;
+    uint64_t m_textPreviewGeneration{0};
+    std::shared_ptr<std::atomic<bool>> m_textPreviewStopFlag;
+
+    mutable int m_cachedSystemDriveCount{-1};
 
     QString m_currentPath;
     FileEntryListModel m_fileModel;
@@ -614,6 +648,7 @@ private:
     int m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};
     bool m_darkMode{true};
+    bool m_reducedMotion{false};
     QFileSystemWatcher m_settingsWatcher;
     QFileSystemWatcher m_mediaWatcher;
     QTimer m_storageDebounceTimer;

@@ -101,12 +101,17 @@ QVariantMap FileEntryListModel::get(int row) const {
     return m_entries[static_cast<size_t>(row)].toVariantMap();
 }
 
+void FileEntryListModel::rebuildPathIndex() {
+    m_pathIndex.clear();
+    m_pathIndex.reserve(static_cast<qsizetype>(m_entries.size()));
+    for (int i = 0; i < static_cast<int>(m_entries.size()); ++i) {
+        m_pathIndex.insert(m_entries[static_cast<size_t>(i)].path, i);
+    }
+}
+
 int FileEntryListModel::indexOfPath(const QString& path) const {
     if (path.isEmpty()) return -1;
-    for (int i = 0; i < static_cast<int>(m_entries.size()); ++i) {
-        if (m_entries[static_cast<size_t>(i)].path == path) return i;
-    }
-    return -1;
+    return m_pathIndex.value(path, -1);
 }
 
 QString FileEntryListModel::pathAt(int row) const {
@@ -117,6 +122,7 @@ QString FileEntryListModel::pathAt(int row) const {
 void FileEntryListModel::resetEntries(std::vector<FileEntryRecord> entries) {
     beginResetModel();
     m_entries = std::move(entries);
+    rebuildPathIndex();
     endResetModel();
     emit countChanged();
 }
@@ -127,6 +133,9 @@ void FileEntryListModel::appendEntries(const std::vector<FileEntryRecord>& extra
     const int last = first + static_cast<int>(extra.size()) - 1;
     beginInsertRows(QModelIndex(), first, last);
     m_entries.insert(m_entries.end(), extra.begin(), extra.end());
+    for (int i = first; i <= last; ++i) {
+        m_pathIndex.insert(m_entries[static_cast<size_t>(i)].path, i);
+    }
     endInsertRows();
     emit countChanged();
 }
@@ -135,6 +144,13 @@ void FileEntryListModel::insertEntry(int row, FileEntryRecord entry) {
     const int clamped = std::max(0, std::min(row, static_cast<int>(m_entries.size())));
     beginInsertRows(QModelIndex(), clamped, clamped);
     m_entries.insert(m_entries.begin() + clamped, std::move(entry));
+    if (clamped + 1 == static_cast<int>(m_entries.size())) {
+        m_pathIndex.insert(m_entries[static_cast<size_t>(clamped)].path, clamped);
+    } else {
+        for (int i = clamped; i < static_cast<int>(m_entries.size()); ++i) {
+            m_pathIndex.insert(m_entries[static_cast<size_t>(i)].path, i);
+        }
+    }
     endInsertRows();
     emit countChanged();
 }
@@ -142,13 +158,22 @@ void FileEntryListModel::insertEntry(int row, FileEntryRecord entry) {
 void FileEntryListModel::removeRowAt(int row) {
     if (row < 0 || row >= static_cast<int>(m_entries.size())) return;
     beginRemoveRows(QModelIndex(), row, row);
+    m_pathIndex.remove(m_entries[static_cast<size_t>(row)].path);
     m_entries.erase(m_entries.begin() + row);
+    for (int i = row; i < static_cast<int>(m_entries.size()); ++i) {
+        m_pathIndex.insert(m_entries[static_cast<size_t>(i)].path, i);
+    }
     endRemoveRows();
     emit countChanged();
 }
 
 void FileEntryListModel::updateEntryAt(int row, FileEntryRecord entry, const QList<int>& roles) {
     if (row < 0 || row >= static_cast<int>(m_entries.size())) return;
+    const QString oldPath = m_entries[static_cast<size_t>(row)].path;
+    if (oldPath != entry.path) {
+        m_pathIndex.remove(oldPath);
+        m_pathIndex.insert(entry.path, row);
+    }
     m_entries[static_cast<size_t>(row)] = std::move(entry);
     const QModelIndex idx = index(row, 0);
     emit dataChanged(idx, idx, roles);

@@ -290,33 +290,87 @@ QStringList expand_desktop_exec_args(const QString& execTemplate, const QString&
     return out;
 }
 
+int natural_compare_names(const QString& a, const QString& b) {
+    qsizetype i = 0;
+    qsizetype j = 0;
+    const qsizetype na = a.size();
+    const qsizetype nb = b.size();
+    while (i < na && j < nb) {
+        const bool da = a[i].isDigit();
+        const bool db = b[j].isDigit();
+        if (da && db) {
+            const qsizetype si = i;
+            const qsizetype sj = j;
+            while (i < na && a[i].isDigit()) ++i;
+            while (j < nb && b[j].isDigit()) ++j;
+            qsizetype zi = si;
+            qsizetype zj = sj;
+            while (zi < i && a[zi] == QLatin1Char('0')) ++zi;
+            while (zj < j && b[zj] == QLatin1Char('0')) ++zj;
+            const qsizetype lenA = i - zi;
+            const qsizetype lenB = j - zj;
+            if (lenA != lenB) return (lenA < lenB) ? -1 : 1;
+            for (qsizetype k = 0; k < lenA; ++k) {
+                if (a[zi + k] != b[zj + k]) {
+                    return (a[zi + k] < b[zj + k]) ? -1 : 1;
+                }
+            }
+            // Same numeric value (e.g. "01" vs "1"): shorter leading-zero run first.
+            if ((i - si) != (j - sj)) {
+                return ((i - si) < (j - sj)) ? -1 : 1;
+            }
+            continue;
+        }
+        const QChar ca = a[i].toLower();
+        const QChar cb = b[j].toLower();
+        if (ca != cb) return (ca < cb) ? -1 : 1;
+        ++i;
+        ++j;
+    }
+    if (i < na) return 1;
+    if (j < nb) return -1;
+    return 0;
+}
+
+bool entry_less_than(const FileEntryRecord& a, const FileEntryRecord& b,
+                     const QString& col, bool asc) {
+    if (a.isDir != b.isDir) return a.isDir;
+
+    const int nameCmp = natural_compare_names(a.name, b.name);
+    if (col == QStringLiteral("modified")) {
+        if (a.modifiedMs != b.modifiedMs) {
+            return asc ? (a.modifiedMs < b.modifiedMs) : (a.modifiedMs > b.modifiedMs);
+        }
+        return nameCmp < 0;
+    }
+    if (col == QStringLiteral("size")) {
+        if (a.sizeBytes != b.sizeBytes) {
+            return asc ? (a.sizeBytes < b.sizeBytes) : (a.sizeBytes > b.sizeBytes);
+        }
+        return nameCmp < 0;
+    }
+    if (col == QStringLiteral("kind")) {
+        const int kindCmp = QString::compare(a.kind, b.kind, Qt::CaseInsensitive);
+        if (kindCmp != 0) {
+            return asc ? (kindCmp < 0) : (kindCmp > 0);
+        }
+        return nameCmp < 0;
+    }
+    return asc ? (nameCmp < 0) : (nameCmp > 0);
+}
+
 void sort_entry_records(std::vector<FileEntryRecord>& items, const QString& col, bool asc) {
     std::stable_sort(items.begin(), items.end(),
         [&col, asc](const FileEntryRecord& a, const FileEntryRecord& b) -> bool {
-            if (a.isDir != b.isDir) return a.isDir;
-
-            const int nameCmp = QString::compare(a.name, b.name, Qt::CaseInsensitive);
-            if (col == QStringLiteral("modified")) {
-                if (a.modifiedMs != b.modifiedMs) {
-                    return asc ? (a.modifiedMs < b.modifiedMs) : (a.modifiedMs > b.modifiedMs);
-                }
-                return nameCmp < 0;
-            }
-            if (col == QStringLiteral("size")) {
-                if (a.sizeBytes != b.sizeBytes) {
-                    return asc ? (a.sizeBytes < b.sizeBytes) : (a.sizeBytes > b.sizeBytes);
-                }
-                return nameCmp < 0;
-            }
-            if (col == QStringLiteral("kind")) {
-                const int kindCmp = QString::compare(a.kind, b.kind, Qt::CaseInsensitive);
-                if (kindCmp != 0) {
-                    return asc ? (kindCmp < 0) : (kindCmp > 0);
-                }
-                return nameCmp < 0;
-            }
-            return asc ? (nameCmp < 0) : (nameCmp > 0);
+            return entry_less_than(a, b, col, asc);
         });
+}
+
+bool is_internal_staging_name(const QString& name) {
+    return name.startsWith(QStringLiteral(".tinexus-copy-")) ||
+           name.startsWith(QStringLiteral(".tinexus-sym.")) ||
+           name.startsWith(QStringLiteral(".tinexus-bak.")) ||
+           name.startsWith(QStringLiteral(".tinexus-dir-stage."));
 }
 
 void classify_file_entry(const QFileInfo& info,
@@ -495,6 +549,12 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
         publishOperationsSnapshot(false);
     });
 
+    m_inotifyDebounceTimer.setInterval(65);
+    m_inotifyDebounceTimer.setSingleShot(true);
+    connect(&m_inotifyDebounceTimer, &QTimer::timeout, this, [this]() {
+        flushInotifyEvents();
+    });
+
     if (QClipboard* cb = QGuiApplication::clipboard()) {
         connect(cb, &QClipboard::dataChanged, this, &FilesBridge::onSystemClipboardChanged);
     }
@@ -508,12 +568,14 @@ void FilesBridge::reloadAppearance() {
     const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
     const int nextIndex = st.accent_index;
     const bool nextDark = st.dark_mode;
+    const bool nextReduced = st.reduced_motion;
     if (m_accentColor != nextAccent || m_accentBtnText != nextBtnText ||
-        m_accentIndex != nextIndex || m_darkMode != nextDark) {
+        m_accentIndex != nextIndex || m_darkMode != nextDark || m_reducedMotion != nextReduced) {
         m_accentColor = nextAccent;
         m_accentBtnText = nextBtnText;
         m_accentIndex = nextIndex;
         m_darkMode = nextDark;
+        m_reducedMotion = nextReduced;
         emit appearanceChanged();
     }
 }
@@ -523,6 +585,15 @@ FilesBridge::~FilesBridge() {
         std::lock_guard<std::mutex> lock(m_storageAlive->mu);
         m_storageAlive->owner = nullptr;
     }
+    if (m_loadStopFlag) {
+        m_loadStopFlag->store(true, std::memory_order_release);
+        m_loadStopFlag.reset();
+    }
+    if (m_textPreviewStopFlag) {
+        m_textPreviewStopFlag->store(true, std::memory_order_release);
+        m_textPreviewStopFlag.reset();
+    }
+    m_inotifyDebounceTimer.stop();
     unwatchDirectory();
     if (m_inotifyFd >= 0) {
         ::close(m_inotifyFd);
@@ -783,6 +854,7 @@ QVariantList FilesBridge::systemDrives() const {
             m[QStringLiteral("usedStr")] = usedB > 0 ? formatBytes(usedB) : QString();
             m[QStringLiteral("isSystem")] = false;
             m[QStringLiteral("isRemovable")] = true;
+            m[QStringLiteral("isReadOnly")] = st.isValid() && st.isReadOnly();
             m[QStringLiteral("isMounted")] = true;
             m[QStringLiteral("canMount")] = false;
             m[QStringLiteral("canEject")] = true;
@@ -814,7 +886,15 @@ QVariantList FilesBridge::systemDrives() const {
         out.append(m);
     }
 
+    m_cachedSystemDriveCount = static_cast<int>(out.size());
     return out;
+}
+
+int FilesBridge::systemDriveCount() const {
+    if (m_cachedSystemDriveCount < 0) {
+        (void)systemDrives();
+    }
+    return std::max(0, m_cachedSystemDriveCount);
 }
 
 void FilesBridge::refreshSystemDrives() {
@@ -1223,6 +1303,7 @@ void FilesBridge::setupStorageMonitor() {
 }
 
 void FilesBridge::onStorageMountsChanged() {
+    m_cachedSystemDriveCount = -1;
     const QString userName = qEnvironmentVariable("USER");
     const QString rtDir = qEnvironmentVariable("XDG_RUNTIME_DIR",
                                                QStringLiteral("/run/user/%1").arg(static_cast<qulonglong>(::getuid())));
@@ -2116,12 +2197,27 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
         emit navigationChanged();
     }
 
+    // Cancel any in-flight async directory scan & pending debounced inotify batch.
+    m_loadGeneration++;
+    if (m_loadStopFlag) {
+        m_loadStopFlag->store(true, std::memory_order_release);
+        m_loadStopFlag.reset();
+    }
+    if (m_isLoadingDirectory) {
+        m_isLoadingDirectory = false;
+        emit isLoadingDirectoryChanged();
+    }
+    m_pendingFsEvents.clear();
+    m_pendingFsOverflow = false;
+    m_pendingFsSelfRemoved = false;
+    m_inotifyDebounceTimer.stop();
+
     m_dirEntries.clear();
 
     // Detect unreadable folders (e.g. chmod 000) explicitly instead of showing an empty folder.
     const QByteArray dirNative = QFile::encodeName(canonical);
-    if (DIR* probe = ::opendir(dirNative.constData())) {
-        ::closedir(probe);
+    DIR* probe = ::opendir(dirNative.constData());
+    if (probe) {
         if (m_operationError.startsWith(QStringLiteral("Permission denied opening folder ")) ||
             m_operationError.startsWith(QStringLiteral("Cannot open folder "))) {
             clearOperationError();
@@ -2136,15 +2232,28 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
         }
     }
 
-    QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System;
-    if (m_showHiddenFiles || isInTrash()) {
-        filters |= QDir::Hidden;
-    }
-    const QFileInfoList entries = dir.entryInfoList(filters, QDir::NoSort);
-    m_dirEntries.reserve(static_cast<size_t>(entries.size()));
+    const bool includeHidden = m_showHiddenFiles || isInTrash();
+    constexpr size_t kSyncFastLimit = 250;
+    bool moreRemaining = false;
 
-    for (const auto& info : entries) {
-        m_dirEntries.push_back(buildEntryRecord(info));
+    if (probe) {
+        while (struct dirent* de = ::readdir(probe)) {
+            const char* dname = de->d_name;
+            if (!dname || (dname[0] == '.' && (dname[1] == '\0' || (dname[1] == '.' && dname[2] == '\0')))) {
+                continue;
+            }
+            const QString name = QFile::decodeName(dname);
+            if (!includeHidden && name.startsWith(QLatin1Char('.'))) continue;
+            if (m_dirEntries.size() >= kSyncFastLimit) {
+                moreRemaining = true;
+                break;
+            }
+            const QString fullPath = (canonical == QStringLiteral("/"))
+                ? (QStringLiteral("/") + name)
+                : (canonical + QLatin1Char('/') + name);
+            m_dirEntries.push_back(buildEntryRecord(QFileInfo(fullPath)));
+        }
+        ::closedir(probe);
     }
 
     sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
@@ -2179,6 +2288,82 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
         active.historyIndex = m_historyIndex;
         active.selectedPaths = m_selectedPaths;
         emit tabsChanged();
+    }
+
+    // Large directory (>250 entries): stream & sort full listing off the UI thread.
+    if (moreRemaining) {
+        const uint64_t loadGen = m_loadGeneration;
+        const QString sortCol = m_sortColumn;
+        const bool sortAsc = m_sortAscending;
+        auto stopFlag = std::make_shared<std::atomic<bool>>(false);
+        m_loadStopFlag = stopFlag;
+        m_isLoadingDirectory = true;
+        emit isLoadingDirectoryChanged();
+
+        const auto guard = m_storageAlive;
+        const QByteArray dirPathNative = dirNative;
+        const QString home = homePath();
+        std::thread([this, guard, stopFlag, loadGen, canonical, dirPathNative, includeHidden, sortCol, sortAsc]() {
+            DIR* d = ::opendir(dirPathNative.constData());
+            if (!d) {
+                std::lock_guard<std::mutex> lock(guard->mu);
+                if (!guard->owner) return;
+                QMetaObject::invokeMethod(guard->owner, [this, loadGen]() {
+                    if (m_loadGeneration != loadGen) return;
+                    m_isLoadingDirectory = false;
+                    emit isLoadingDirectoryChanged();
+                }, Qt::QueuedConnection);
+                return;
+            }
+            std::vector<FileEntryRecord> all;
+            all.reserve(1024);
+            while (struct dirent* de = ::readdir(d)) {
+                if (stopFlag->load(std::memory_order_acquire)) {
+                    ::closedir(d);
+                    return;
+                }
+                const char* dname = de->d_name;
+                if (!dname || (dname[0] == '.' && (dname[1] == '\0' || (dname[1] == '.' && dname[2] == '\0')))) {
+                    continue;
+                }
+                const QString name = QFile::decodeName(dname);
+                if (!includeHidden && name.startsWith(QLatin1Char('.'))) continue;
+                const QString fullPath = (canonical == QStringLiteral("/"))
+                    ? (QStringLiteral("/") + name)
+                    : (canonical + QLatin1Char('/') + name);
+                all.push_back(buildEntryRecord(QFileInfo(fullPath)));
+            }
+            ::closedir(d);
+            if (stopFlag->load(std::memory_order_acquire)) return;
+
+            sort_entry_records(all, sortCol, sortAsc);
+            if (stopFlag->load(std::memory_order_acquire)) return;
+
+            auto result = std::make_shared<std::vector<FileEntryRecord>>(std::move(all));
+            std::lock_guard<std::mutex> lock(guard->mu);
+            if (!guard->owner) return;
+            QMetaObject::invokeMethod(guard->owner, [this, loadGen, canonical, result]() {
+                if (m_loadGeneration != loadGen || m_currentPath != canonical) return;
+                m_dirEntries = std::move(*result);
+                if (!m_isSearching) {
+                    m_fileModel.resetEntries(m_dirEntries);
+                }
+                if (!m_desktopMode && !m_dirEntries.empty() && m_selectedPaths.isEmpty()) {
+                    m_selectedPaths = QStringList{m_dirEntries.front().path};
+                    m_selectionAnchorPath = m_selectedPaths.first();
+                    m_selectionLeadPath = m_selectedPaths.first();
+                    emit selectedPathsChanged();
+                    emit selectedPathChanged();
+                }
+                if (m_desktopMode) {
+                    syncDesktopLayout(false);
+                }
+                m_isLoadingDirectory = false;
+                emit isLoadingDirectoryChanged();
+                emit fileListChanged();
+                if (m_viewMode == 2) rebuildColumnsData();
+            }, Qt::QueuedConnection);
+        }).detach();
     }
 }
 
@@ -2537,7 +2722,7 @@ void FilesBridge::toggleHiddenFiles() {
 QString FilesBridge::readTextPreview(const QString& path, int maxBytes) const {
     if (path.isEmpty()) return {};
     QFileInfo fi(path);
-    if (!fi.exists() || fi.isDir() || !fi.isReadable()) return {};
+    if (!fi.exists() || !fi.isFile() || !fi.isReadable()) return {};
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return {};
     QByteArray raw = f.read(std::clamp(maxBytes, 512, 65536));
@@ -2547,6 +2732,56 @@ QString FilesBridge::readTextPreview(const QString& path, int maxBytes) const {
             : QStringLiteral("%1 KB").arg(fi.size() / 1024));
     }
     return QString::fromUtf8(raw);
+}
+
+void FilesBridge::requestTextPreviewAsync(const QString& path, int maxBytes) {
+    m_textPreviewGeneration++;
+    if (m_textPreviewStopFlag) {
+        m_textPreviewStopFlag->store(true, std::memory_order_release);
+        m_textPreviewStopFlag.reset();
+    }
+    if (path.isEmpty()) {
+        if (!m_textPreviewPath.isEmpty() || !m_textPreviewContent.isEmpty()) {
+            m_textPreviewPath.clear();
+            m_textPreviewContent.clear();
+            emit textPreviewChanged();
+        }
+        return;
+    }
+    if (m_textPreviewPath == path) return;
+
+    const uint64_t gen = m_textPreviewGeneration;
+    const int clampedBytes = std::clamp(maxBytes, 512, 65536);
+    auto stopFlag = std::make_shared<std::atomic<bool>>(false);
+    m_textPreviewStopFlag = stopFlag;
+    auto guard = m_storageAlive;
+    std::thread([this, guard, stopFlag, gen, path, clampedBytes]() {
+        if (stopFlag->load(std::memory_order_acquire)) return;
+        QString result;
+        QFileInfo fi(path);
+        if (fi.exists() && fi.isFile() && fi.isReadable()) {
+            QFile f(path);
+            if (f.open(QIODevice::ReadOnly)) {
+                const QByteArray raw = f.read(clampedBytes);
+                if (raw.contains('\0')) {
+                    result = QStringLiteral("[Binary file — %1]").arg(fi.size() < 1024
+                        ? QStringLiteral("%1 B").arg(fi.size())
+                        : QStringLiteral("%1 KB").arg(fi.size() / 1024));
+                } else {
+                    result = QString::fromUtf8(raw);
+                }
+            }
+        }
+        if (stopFlag->load(std::memory_order_acquire)) return;
+        std::lock_guard<std::mutex> lock(guard->mu);
+        if (!guard->owner) return;
+        QMetaObject::invokeMethod(guard->owner, [this, gen, path, result]() {
+            if (m_textPreviewGeneration != gen) return;
+            m_textPreviewPath = path;
+            m_textPreviewContent = result;
+            emit textPreviewChanged();
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void FilesBridge::openInTerminal(const QString& path) {
@@ -5992,9 +6227,9 @@ void FilesBridge::watchDirectory(const QString& path) {
     if (m_inotifyFd < 0 || path.isEmpty()) return;
     unwatchDirectory();
 
-    QByteArray p = path.toUtf8();
+    QByteArray p = QFile::encodeName(path);
     m_watchDescriptor = inotify_add_watch(m_inotifyFd, p.constData(),
-        IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_MODIFY | IN_ATTRIB);
+        IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_MODIFY | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
     if (m_watchDescriptor < 0) {
         tinexus::log::warn("[files] Failed to add inotify watch on: {}", path.toStdString());
     } else {
@@ -6007,83 +6242,191 @@ void FilesBridge::unwatchDirectory() {
         inotify_rm_watch(m_inotifyFd, m_watchDescriptor);
         m_watchDescriptor = -1;
     }
+    m_pendingFsEvents.clear();
+    m_pendingFsOverflow = false;
+    m_pendingFsSelfRemoved = false;
+    m_inotifyDebounceTimer.stop();
 }
 
 void FilesBridge::onInotifyEvent() {
     if (m_inotifyFd < 0) return;
 
-    alignas(struct inotify_event) char buffer[4096];
-    ssize_t len = ::read(m_inotifyFd, buffer, sizeof(buffer));
-    if (len <= 0) return;
+    alignas(struct inotify_event) char buffer[16384];
+    bool anyQueued = false;
+    while (true) {
+        const ssize_t len = ::read(m_inotifyFd, buffer, sizeof(buffer));
+        if (len <= 0) break;
 
-    bool modifiedList = false;
-    const struct inotify_event* event = nullptr;
+        const struct inotify_event* event = nullptr;
+        for (char* ptr = buffer; ptr < buffer + len;
+             ptr += sizeof(struct inotify_event) + event->len) {
+            event = reinterpret_cast<const struct inotify_event*>(ptr);
 
-    for (char* ptr = buffer; ptr < buffer + len;
-         ptr += sizeof(struct inotify_event) + event->len) {
-        event = reinterpret_cast<const struct inotify_event*>(ptr);
+            if (event->mask & IN_Q_OVERFLOW) {
+                m_pendingFsOverflow = true;
+                anyQueued = true;
+                continue;
+            }
+            if (event->wd != m_watchDescriptor) continue;
+            if ((event->mask & IN_DELETE_SELF) || (event->mask & IN_MOVE_SELF)) {
+                m_pendingFsSelfRemoved = true;
+                anyQueued = true;
+                continue;
+            }
+            if (event->len == 0) continue;
+            const QString name = QFile::decodeName(event->name);
+            if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..") ||
+                is_internal_staging_name(name)) {
+                continue;
+            }
 
-        if (event->wd != m_watchDescriptor || event->len == 0) continue;
-        QString name = QString::fromUtf8(event->name);
-        if (name.isEmpty() || name == "." || name == ".." || name.endsWith(".tmp")) continue;
-
-        QString fullPath = m_currentPath + "/" + name;
-        QFileInfo fi(fullPath);
-        const bool includeHidden = m_showHiddenFiles || isInTrash();
-        const bool isHiddenEntry = name.startsWith(QLatin1Char('.')) || fi.isHidden();
-
-        if ((event->mask & IN_CREATE) || (event->mask & IN_MOVED_TO)) {
-            if (!includeHidden && isHiddenEntry) continue;
-            bool alreadyExists = false;
-            for (const auto& item : m_dirEntries) {
-                if (item.name == name) {
-                    alreadyExists = true;
-                    break;
-                }
+            PendingFsEvent& pe = m_pendingFsEvents[name];
+            if ((event->mask & IN_CREATE) || (event->mask & IN_MOVED_TO)) {
+                pe.created = true;
+                pe.deleted = false;
             }
-            if (!alreadyExists && (fi.exists() || fi.isSymLink())) {
-                m_dirEntries.push_back(buildEntryRecord(fi));
-                modifiedList = true;
+            if ((event->mask & IN_DELETE) || (event->mask & IN_MOVED_FROM)) {
+                pe.deleted = true;
+                pe.created = false;
             }
-        } else if ((event->mask & IN_DELETE) || (event->mask & IN_MOVED_FROM)) {
-            for (size_t i = 0; i < m_dirEntries.size(); ++i) {
-                if (m_dirEntries[i].name == name) {
-                    m_dirEntries.erase(m_dirEntries.begin() + static_cast<ptrdiff_t>(i));
-                    modifiedList = true;
-                    break;
-                }
+            if ((event->mask & IN_MODIFY) || (event->mask & IN_ATTRIB)) {
+                pe.modified = true;
             }
-            if (m_selectedPaths.contains(fullPath)) {
-                m_selectedPaths.removeAll(fullPath);
-                if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
-                    m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
-                }
-                emit selectedPathsChanged();
-                emit selectedPathChanged();
-            }
-        } else if ((event->mask & IN_MODIFY) || (event->mask & IN_ATTRIB)) {
-            for (size_t i = 0; i < m_dirEntries.size(); ++i) {
-                if (m_dirEntries[i].name == name) {
-                    if (fi.exists() || fi.isSymLink()) {
-                        m_dirEntries[i] = buildEntryRecord(fi);
-                        if (!m_isSearching) {
-                            const int modelRow = m_fileModel.indexOfPath(m_dirEntries[i].path);
-                            if (modelRow >= 0) {
-                                m_fileModel.updateEntryAt(modelRow, m_dirEntries[i]);
-                            }
-                        }
-                        modifiedList = true;
-                    }
-                    break;
-                }
-            }
+            anyQueued = true;
         }
     }
 
-    if (modifiedList) {
-        sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
-        if (!m_isSearching) {
-            m_fileModel.resetEntries(m_dirEntries);
+    if (anyQueued && !m_inotifyDebounceTimer.isActive()) {
+        m_inotifyDebounceTimer.start();
+    }
+}
+
+void FilesBridge::flushInotifyEvents() {
+    if (m_pendingFsSelfRemoved) {
+        m_pendingFsSelfRemoved = false;
+        m_pendingFsOverflow = false;
+        m_pendingFsEvents.clear();
+        unwatchDirectory();
+        setOperationError(QStringLiteral("Current folder was moved or deleted."));
+        return;
+    }
+    if (m_pendingFsOverflow) {
+        m_pendingFsOverflow = false;
+        m_pendingFsEvents.clear();
+        refresh();
+        return;
+    }
+    if (m_pendingFsEvents.empty()) return;
+
+    const auto batch = std::move(m_pendingFsEvents);
+    m_pendingFsEvents.clear();
+
+    const bool includeHidden = m_showHiddenFiles || isInTrash();
+    bool anyListChanged = false;
+    bool selChanged = false;
+
+    auto dirPathIndex = [&]() {
+        std::unordered_map<QString, size_t> idx;
+        idx.reserve(m_dirEntries.size());
+        for (size_t i = 0; i < m_dirEntries.size(); ++i) {
+            idx.emplace(m_dirEntries[i].path, i);
+        }
+        return idx;
+    };
+    auto pathMap = dirPathIndex();
+
+    for (const auto& [name, pe] : batch) {
+        const QString fullPath = (m_currentPath == QStringLiteral("/"))
+            ? (QStringLiteral("/") + name)
+            : (m_currentPath + QLatin1Char('/') + name);
+        const QFileInfo fi(fullPath);
+        const bool existsNow = fi.exists() || fi.isSymLink();
+        const bool isHiddenEntry = name.startsWith(QLatin1Char('.')) || (existsNow && fi.isHidden());
+
+        auto existingIt = pathMap.find(fullPath);
+
+        if (pe.deleted && !existsNow) {
+            if (existingIt != pathMap.end()) {
+                const int modelRow = m_fileModel.indexOfPath(fullPath);
+                if (!m_isSearching && modelRow >= 0) {
+                    m_fileModel.removeRowAt(modelRow);
+                }
+                const size_t eraseIdx = existingIt->second;
+                m_dirEntries.erase(m_dirEntries.begin() + static_cast<ptrdiff_t>(eraseIdx));
+                pathMap = dirPathIndex();
+                anyListChanged = true;
+            }
+            if (m_selectedPaths.removeAll(fullPath) > 0) {
+                selChanged = true;
+            }
+            if (m_selectionAnchorPath == fullPath) m_selectionAnchorPath.clear();
+            if (m_selectionLeadPath == fullPath) m_selectionLeadPath.clear();
+            continue;
+        }
+
+        if (!existsNow) continue;
+        if (!includeHidden && isHiddenEntry) continue;
+
+        FileEntryRecord rec = buildEntryRecord(fi);
+        if (existingIt != pathMap.end()) {
+            if (pe.modified || pe.created) {
+                const size_t curIdx = existingIt->second;
+                const bool sortKeyChanged =
+                    (m_dirEntries[curIdx].isDir != rec.isDir) ||
+                    (m_sortColumn == QLatin1String("modified") && m_dirEntries[curIdx].modifiedMs != rec.modifiedMs) ||
+                    (m_sortColumn == QLatin1String("size") && m_dirEntries[curIdx].sizeBytes != rec.sizeBytes) ||
+                    (m_sortColumn == QLatin1String("kind") && m_dirEntries[curIdx].kind != rec.kind) ||
+                    (m_dirEntries[curIdx].name != rec.name);
+
+                m_dirEntries[curIdx] = rec;
+                if (!m_isSearching) {
+                    const int modelRow = m_fileModel.indexOfPath(fullPath);
+                    if (sortKeyChanged && modelRow >= 0) {
+                        m_fileModel.removeRowAt(modelRow);
+                        auto insIt = std::lower_bound(
+                            m_fileModel.entries().begin(), m_fileModel.entries().end(), rec,
+                            [&](const FileEntryRecord& a, const FileEntryRecord& b) {
+                                return entry_less_than(a, b, m_sortColumn, m_sortAscending);
+                            });
+                        const int insRow = static_cast<int>(insIt - m_fileModel.entries().begin());
+                        m_fileModel.insertEntry(insRow, rec);
+                    } else if (modelRow >= 0) {
+                        m_fileModel.updateEntryAt(modelRow, rec);
+                    }
+                }
+                anyListChanged = true;
+            }
+        } else {
+            auto insIt = std::lower_bound(
+                m_dirEntries.begin(), m_dirEntries.end(), rec,
+                [&](const FileEntryRecord& a, const FileEntryRecord& b) {
+                    return entry_less_than(a, b, m_sortColumn, m_sortAscending);
+                });
+            m_dirEntries.insert(insIt, rec);
+            pathMap = dirPathIndex();
+            if (!m_isSearching) {
+                auto mIt = std::lower_bound(
+                    m_fileModel.entries().begin(), m_fileModel.entries().end(), rec,
+                    [&](const FileEntryRecord& a, const FileEntryRecord& b) {
+                        return entry_less_than(a, b, m_sortColumn, m_sortAscending);
+                    });
+                const int mRow = static_cast<int>(mIt - m_fileModel.entries().begin());
+                m_fileModel.insertEntry(mRow, rec);
+            }
+            anyListChanged = true;
+        }
+    }
+
+    if (selChanged) {
+        if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
+            m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
+        }
+        emit selectedPathsChanged();
+        emit selectedPathChanged();
+    }
+    if (anyListChanged) {
+        if (m_desktopMode) {
+            syncDesktopLayout(false);
         }
         emit fileListChanged();
         if (m_viewMode == 2) rebuildColumnsData();

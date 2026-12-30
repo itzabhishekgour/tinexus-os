@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QtCore/QAbstractListModel>
+#include <QtCore/QHash>
 #include <QtCore/QString>
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
@@ -80,7 +81,9 @@ signals:
     void countChanged();
 
 private:
+    void rebuildPathIndex();
     std::vector<FileEntryRecord> m_entries;
+    QHash<QString, int> m_pathIndex;
 };
 
 } // namespace tinexus::files
