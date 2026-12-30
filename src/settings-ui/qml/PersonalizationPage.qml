@@ -357,6 +357,7 @@ Item {
                             showValueDot: true
                             valueDotColor: root.acc.primary
                             valueText: qsTr("%1 · %2").arg(root.accentLabel).arg(root.fontLabel)
+                            isFirst: true
                             showSeparator: true
                             onClicked: pageStack.pushSubPage(accentSubPage)
                         }
@@ -397,6 +398,7 @@ Item {
                             iconName: "preferences-system-windows-symbolic"
                             iconColor: "#38BDF8"
                             valueText: root.switcherLabel
+                            isLast: true
                             showSeparator: false
                             onClicked: pageStack.pushSubPage(switcherSubPage)
                         }

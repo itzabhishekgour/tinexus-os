@@ -21,11 +21,15 @@ Item {
     property bool showIcon: iconName.length > 0 || iconText.length > 0 || iconId.length > 0
     property bool showSeparator: true
     property bool showChevron: true
+    property bool isFirst: false
+    property bool isLast: false
     property int indentSeparator: 16
+    property int cardRadius: 11
     property color valueDotColor: "transparent"
     property bool showValueDot: false
     property string badgeText: ""
     property color badgeColor: pal.error
+    property bool forceHovered: false
 
     default property alias trailing: trailingSlot.data
 
@@ -51,20 +55,23 @@ Item {
 
     opacity: root.enabled ? 1.0 : 0.52
 
-    // Subtle full-row hover / press background (rounded on hover inside cards)
+    // Concentric full-row hover / press background matching TinexusCard's 12px outer radius (1px border)
     Rectangle {
         id: rowBg
         anchors.fill: parent
-        anchors.leftMargin: 4
-        anchors.rightMargin: 4
-        anchors.topMargin: 2
-        anchors.bottomMargin: 2
-        radius: 8
+        anchors.leftMargin: 1
+        anchors.rightMargin: 1
+        anchors.topMargin: root.isFirst ? 1 : 0
+        anchors.bottomMargin: root.isLast ? 1 : 0
+        topLeftRadius: root.isFirst ? root.cardRadius : 0
+        topRightRadius: root.isFirst ? root.cardRadius : 0
+        bottomLeftRadius: root.isLast ? root.cardRadius : 0
+        bottomRightRadius: root.isLast ? root.cardRadius : 0
         color: !root.enabled
                ? "transparent"
                : (rowArea.pressed
                   ? root.pal.pressedFill
-                  : (rowArea.containsMouse ? root.pal.hoverFill : "transparent"))
+                  : ((rowArea.containsMouse || root.forceHovered) ? root.pal.hoverFill : "transparent"))
         border.color: root.activeFocus ? root.acc.focus_ring : "transparent"
         border.width: root.activeFocus ? 2 : 0
 
@@ -218,14 +225,14 @@ Item {
             Layout.preferredHeight: 12
             sourceSize: Qt.size(24, 24)
             source: "image://tinexus/go-next-symbolic?color=" + encodeURIComponent(
-                        rowArea.containsMouse ? root.pal.textPrimary : root.pal.textSecondary)
+                        (rowArea.containsMouse || root.forceHovered) ? root.pal.textPrimary : root.pal.textSecondary)
             fillMode: Image.PreserveAspectFit
-            opacity: rowArea.containsMouse ? 0.92 : 0.62
+            opacity: (rowArea.containsMouse || root.forceHovered) ? 0.92 : 0.62
             Layout.alignment: Qt.AlignVCenter
             Accessible.ignored: true
 
             transform: Translate {
-                x: rowArea.containsMouse && !root.reduceMotion ? 2 : 0
+                x: (rowArea.containsMouse || root.forceHovered) && !root.reduceMotion ? 2 : 0
                 Behavior on x {
                     enabled: !root.reduceMotion
                     NumberAnimation { duration: 120; easing.type: Easing.OutCubic }

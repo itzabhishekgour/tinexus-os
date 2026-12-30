@@ -9,7 +9,7 @@ ApplicationWindow {
     visible: true
     visibility: Window.Windowed
     width: 880
-    height: 560
+    height: 640
     minimumWidth: 740
     minimumHeight: 480
     title: "Tinexus Settings"
@@ -63,7 +63,7 @@ ApplicationWindow {
             case 4: return "Battery & Power"
             case 5: return "Keyboard Shortcuts"
             case 6: return "Privacy & Security"
-            case 7: return "About Tinexus"
+            case 7: return "General"
             case 8: return "Bluetooth"
             case 9: return "Users & Accounts"
             case 10: return "RestInTray"

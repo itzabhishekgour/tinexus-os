@@ -2,6 +2,7 @@
 #include "common/DisplayUtils.hpp"
 #include "common/GraphicsProbe.hpp"
 #include "common/RuntimePaths.hpp"
+#include "common/version.hpp"
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
@@ -14,7 +15,7 @@
 namespace fs = std::filesystem;
 
 #ifndef TINEXUS_WLROOTS_VERSION
-#define TINEXUS_WLROOTS_VERSION "0.19.2"
+#define TINEXUS_WLROOTS_VERSION ""
 #endif
 
 namespace tinexus::hardware {
@@ -39,7 +40,7 @@ std::string resolve_active_renderer() {
                 line.pop_back();
             }
             if (line == "vulkan" || line == "vk") return "Vulkan";
-            if (line == "gles2" || line == "gl") return "OpenGL";
+            if (line == "gles2" || line == "gl") return "OpenGL ES 2";
             if (line == "pixman") return "Pixman";
         }
     }
@@ -49,7 +50,7 @@ std::string resolve_active_renderer() {
     if (env_renderer) {
         std::string r = env_renderer;
         if (r == "vulkan" || r == "vk") return "Vulkan";
-        if (r == "gles2" || r == "gl") return "OpenGL";
+        if (r == "gles2" || r == "gl") return "OpenGL ES 2";
         if (r == "pixman") return "Pixman";
     }
 
@@ -57,7 +58,7 @@ std::string resolve_active_renderer() {
     if (fs::exists("/dev/dri", ec)) {
         for (const auto& entry : fs::directory_iterator("/dev/dri", ec)) {
             if (entry.path().filename().string().rfind("card", 0) == 0) {
-                return "OpenGL";
+                return "OpenGL ES 2";
             }
         }
     }
@@ -65,43 +66,37 @@ std::string resolve_active_renderer() {
     return "Pixman";
 }
 
-std::string resolve_active_gpu_name() {
-    std::error_code ec;
-    std::string dyn_gpu = tinexus::common::RuntimePaths::get_runtime_dir() + "/gpu";
-    std::string path_to_check;
-    if (fs::exists(dyn_gpu, ec)) {
-        path_to_check = dyn_gpu;
-    } else if (fs::exists("/run/tinexus/gpu", ec)) {
-        path_to_check = "/run/tinexus/gpu";
-    }
+std::string wlroots_label() {
+    const std::string ver = TINEXUS_WLROOTS_VERSION;
+    return ver.empty() ? std::string("wlroots") : ("wlroots " + ver);
+}
 
-    if (!path_to_check.empty()) {
-        std::ifstream f(path_to_check);
-        std::string line;
-        if (std::getline(f, line) && !line.empty()) {
-            while (!line.empty() && (line.back() == '\n' || line.back() == '\r' || line.back() == ' ')) {
-                line.pop_back();
-            }
-            if (!line.empty()) return line;
-        }
+bool is_generic_gpu_placeholder(const std::string& s) {
+    return s.empty() ||
+           s == "Hardware GPU" ||
+           s == "Software Rasterizer" ||
+           s.rfind("Hardware GPU (", 0) == 0;
+}
+
+void append_unique_gpu(std::vector<std::string>& out, const std::string& name) {
+    if (is_generic_gpu_placeholder(name)) return;
+    if (std::find(out.begin(), out.end(), name) == out.end()) {
+        out.push_back(name);
     }
-    return "Hardware GPU";
 }
 } // namespace
 
 std::string DisplayUtils::get_renderer_backend_string() {
-    std::string renderer = resolve_active_renderer();
+    const std::string renderer = resolve_active_renderer();
     if (renderer == "Pixman") {
-        return "Pixman Software Rasterizer (wlroots " + std::string(TINEXUS_WLROOTS_VERSION) + ")";
+        return "Pixman Software Rasterizer (" + wlroots_label() + ")";
     }
-    std::string gpu = resolve_active_gpu_name();
-    return gpu + " • " + renderer + " Direct Scanout (wlroots " + std::string(TINEXUS_WLROOTS_VERSION) + ")";
+    return renderer + " (" + wlroots_label() + ")";
 }
 
 std::string DisplayUtils::get_compositor_version_string() {
-    std::string renderer = resolve_active_renderer();
-    std::string tag = (renderer == "OpenGL" || renderer == "Vulkan") ? "Hardware Renderer" : "Renderer";
-    return "tinexus-comp (wlroots " + std::string(TINEXUS_WLROOTS_VERSION) + " + " + renderer + " " + tag + ")";
+    const std::string renderer = resolve_active_renderer();
+    return "tinexus-comp (" + wlroots_label() + " • " + renderer + ")";
 }
 
 namespace {
@@ -221,32 +216,76 @@ std::string DisplayUtils::sanitize_gpu_name(const std::string& raw_renderer) {
 }
 
 std::string DisplayUtils::get_gpu_hardware_string() {
-    // Prefer live compositor-reported sanitized GPU name when available
-    const std::string runtime_gpu = read_first_nonempty_line(
-        tinexus::common::RuntimePaths::get_runtime_dir() + "/gpu");
-    if (!runtime_gpu.empty()) {
-        return runtime_gpu;
-    }
-    const std::string legacy_gpu = read_first_nonempty_line("/run/tinexus/gpu");
-    if (!legacy_gpu.empty()) {
-        return legacy_gpu;
+    const std::string active_renderer = resolve_active_renderer();
+    if (active_renderer == "Pixman") {
+        const std::string runtime_gpu = read_first_nonempty_line(
+            tinexus::common::RuntimePaths::get_runtime_dir() + "/gpu");
+        return !runtime_gpu.empty() ? runtime_gpu : "Pixman Software Rasterizer";
     }
 
-    std::string gpu = resolve_active_gpu_name();
-    if (!gpu.empty() && gpu != "Hardware GPU" && gpu != "Software Rasterizer") {
-        return sanitize_gpu_name(gpu);
+    std::vector<std::string> gpus;
+
+    // 1. Live compositor-reported GPU label(s), split on " / " when multi-GPU
+    const std::string runtime_gpu = read_first_nonempty_line(
+        tinexus::common::RuntimePaths::get_runtime_dir() + "/gpu");
+    auto ingest_joined = [&](const std::string& raw) {
+        size_t pos = 0;
+        while (pos < raw.size()) {
+            size_t sep = raw.find(" / ", pos);
+            std::string part = (sep == std::string::npos) ? raw.substr(pos) : raw.substr(pos, sep - pos);
+            append_unique_gpu(gpus, trim_copy(part));
+            if (sep == std::string::npos) break;
+            pos = sep + 3;
+        }
+    };
+    if (!runtime_gpu.empty()) {
+        ingest_joined(runtime_gpu);
+    }
+
+    // 2. Hardware probe cached primary GPU name (written at boot by tinexus-hardware-probe)
+    const std::string legacy_gpu = read_first_nonempty_line("/run/tinexus/gpu");
+    if (!legacy_gpu.empty()) {
+        ingest_joined(legacy_gpu);
+    }
+
+    // 3. Dynamically enumerate all DRM GPUs so secondary GPUs are never hidden
+    auto devices = GraphicsProbe::enumerate_gpus();
+    std::stable_sort(devices.begin(), devices.end(), [](const GpuDeviceInfo& a, const GpuDeviceInfo& b) {
+        if (a.display_connected != b.display_connected) return a.display_connected > b.display_connected;
+        return a.card_name < b.card_name;
+    });
+
+    if (gpus.empty() || devices.size() > gpus.size()) {
+        for (const auto& dev : devices) {
+            const std::string node = !dev.render_path.empty() ? dev.render_path : dev.card_path;
+            if (node.empty()) continue;
+            std::string egl_ver, probed_name, err;
+            if (GraphicsProbe::probe_egl_gbm(node, egl_ver, probed_name, err)) {
+                std::string clean = sanitize_gpu_name(probed_name);
+                if (clean.find("Software Rasterizer") == std::string::npos) {
+                    append_unique_gpu(gpus, clean);
+                }
+            }
+        }
+    }
+
+    if (!gpus.empty()) {
+        std::string joined;
+        for (size_t i = 0; i < gpus.size(); ++i) {
+            if (i > 0) joined += " / ";
+            joined += gpus[i];
+        }
+        return joined;
     }
 
     auto probe = GraphicsProbe::evaluate();
     if (!probe.gpu_name.empty()) {
         std::string sanitized = sanitize_gpu_name(probe.gpu_name);
-        if (!sanitized.empty()) return sanitized;
-        return probe.gpu_name;
+        if (!is_generic_gpu_placeholder(sanitized)) return sanitized;
+        if (!is_generic_gpu_placeholder(probe.gpu_name)) return probe.gpu_name;
     }
 
-    return (resolve_active_renderer() == "Pixman")
-        ? "Pixman Software Rasterizer"
-        : "Hardware GPU";
+    return "Unknown GPU";
 }
 
 std::string DisplayUtils::get_os_pretty_name(const std::string& os_release_path) {
@@ -278,7 +317,7 @@ std::string DisplayUtils::get_os_pretty_name(const std::string& os_release_path)
             return version_val.empty() ? name_val : (name_val + " " + version_val);
         }
     }
-    return "Tinexus OS 1.0 (Aura)";
+    return std::string(tinexus::PLATFORM_NAME) + " " + std::string(tinexus::VERSION_STRING);
 }
 
 DisplayInfo DisplayUtils::get_primary_display(const std::string& base_drm) {

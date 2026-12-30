@@ -180,20 +180,29 @@ EOF
 stage_bin() {
     local bin_name="$1"
     local dest_dir="$2"
+    local src_path=""
     if [ -f "$BIN_DIR/$bin_name" ]; then
-        cp -L "$BIN_DIR/$bin_name" "$dest_dir/"
-        chmod 0755 "$dest_dir/$bin_name"
-        return 0
-    fi
-    if [ "$STRICT_PACKAGING" -eq 1 ]; then
+        src_path="$BIN_DIR/$bin_name"
+    elif [ "$STRICT_PACKAGING" -eq 1 ]; then
         fatal "STRICT_PACKAGING: Required binary '$bin_name' missing from BIN_DIR ($BIN_DIR)"
+    elif [ -f "$BUILD_DIR/$bin_name" ]; then
+        src_path="$BUILD_DIR/$bin_name"
+    else
+        fatal "Required binary '$bin_name' not found in $BIN_DIR or $BUILD_DIR"
     fi
-    if [ -f "$BUILD_DIR/$bin_name" ]; then
-        cp -L "$BUILD_DIR/$bin_name" "$dest_dir/"
-        chmod 0755 "$dest_dir/$bin_name"
-        return 0
+    cp -L "$src_path" "$dest_dir/"
+    chmod 0755 "$dest_dir/$bin_name"
+    if command -v readelf >/dev/null 2>&1; then
+        local rpath_line
+        rpath_line="$(readelf -d "$dest_dir/$bin_name" 2>/dev/null | grep -E '\((RPATH|RUNPATH)\)' || true)"
+        if [ -n "$rpath_line" ] && (echo "$rpath_line" | grep -Fq "$PROJECT_DIR" || echo "$rpath_line" | grep -Fq "$BUILD_DIR"); then
+            if [ "$STRICT_PACKAGING" -eq 1 ]; then
+                fatal "STRICT_PACKAGING: Binary '$bin_name' leaks build-tree RPATH/RUNPATH: $rpath_line"
+            fi
+            echo -e "\e[1;33m[WARN]\e[0m Binary '$bin_name' has build-tree RPATH/RUNPATH: $rpath_line" >&2
+        fi
     fi
-    fatal "Required binary '$bin_name' not found in $BIN_DIR or $BUILD_DIR"
+    return 0
 }
 
 # Copy binaries
@@ -247,13 +256,17 @@ for search_dir in "${LIB_SEARCH_DIRS[@]}"; do
     fi
 done
 
+RELEASE_CHANNEL="${TINEXUS_CHANNEL:-}"
+if [ -z "$RELEASE_CHANNEL" ] && [ -f "$APT_SOURCES_FILE" ]; then
+    RELEASE_CHANNEL="$(awk 'tolower($1)=="suites:" {print $2; exit}' "$APT_SOURCES_FILE" 2>/dev/null || true)"
+fi
 mkdir -p "$CORE_DIR/etc/tinexus"
-cat > "$CORE_DIR/etc/tinexus/release" << EOF_REL
-NAME="Tinexus OS"
-VERSION="${VERSION}"
-CODENAME="Aura"
-CHANNEL="stable"
-EOF_REL
+{
+    echo 'NAME="Tinexus OS"'
+    echo "VERSION=\"${VERSION}\""
+    echo 'CODENAME="Aura"'
+    [ -n "$RELEASE_CHANNEL" ] && echo "CHANNEL=\"${RELEASE_CHANNEL}\""
+} > "$CORE_DIR/etc/tinexus/release"
 chmod 0644 "$CORE_DIR/etc/tinexus/release"
 
 # Ensure ld.so configuration file for Tinexus libraries
@@ -456,10 +469,15 @@ interest-noawait /usr/bin/sddm-greeter-qt6
 EOF_TRIGGERS
 chmod 0644 "$CORE_DIR/DEBIAN/triggers"
 
-# Stage Tinexus os-release payload (separate from base-files' /usr/lib/os-release)
+# Stage Tinexus os-release payload (separate from base-files' /usr/lib/os-release),
+# stamping VERSION/VERSION_ID/PRETTY_NAME from repo VERSION so they never drift.
 if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
     mkdir -p "$CORE_DIR/usr/lib"
-    cp -f "$PROJECT_DIR/data/branding/tinexus-os-release" "$CORE_DIR/usr/lib/tinexus-os-release"
+    sed -E \
+        -e "s|^VERSION=\"[^\"]*\"|VERSION=\"${DEFAULT_VERSION} (Aura)\"|" \
+        -e "s|^VERSION_ID=\"[^\"]*\"|VERSION_ID=\"${DEFAULT_VERSION}\"|" \
+        -e "s|^PRETTY_NAME=\"[^\"]*\"|PRETTY_NAME=\"Tinexus OS ${DEFAULT_VERSION} (Aura)\"|" \
+        "$PROJECT_DIR/data/branding/tinexus-os-release" > "$CORE_DIR/usr/lib/tinexus-os-release"
     chmod 0644 "$CORE_DIR/usr/lib/tinexus-os-release"
 fi
 
@@ -865,6 +883,10 @@ fi
 if [ -f "$PROJECT_DIR/assets/logo/tinexus-logo.png" ]; then
     cp -L "$PROJECT_DIR/assets/logo/tinexus-logo.png" "$DESK_DIR/usr/share/tinexus/tinexus-logo.png"
     cp -L "$PROJECT_DIR/assets/logo/tinexus-logo.png" "$DESK_DIR/usr/share/pixmaps/tinexus-logo.png"
+fi
+if ls "$PROJECT_DIR"/assets/logo/tinexus-wordmark-*.png >/dev/null 2>&1; then
+    mkdir -p "$DESK_DIR/usr/share/tinexus/logo"
+    cp -L "$PROJECT_DIR"/assets/logo/tinexus-wordmark-*.png "$DESK_DIR/usr/share/tinexus/logo/"
 fi
 if [ -f "$PROJECT_DIR/assets/logo/tinexus-logo-32.png" ]; then
     cp -L "$PROJECT_DIR/assets/logo/tinexus-logo-32.png" "$DESK_DIR/usr/share/icons/hicolor/32x32/apps/tinexus-logo.png"

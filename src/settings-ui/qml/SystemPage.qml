@@ -285,6 +285,7 @@ Item {
                             iconName: root.profileIconName + "-symbolic"
                             iconColor: root.pal.success
                             valueText: root.profileLabel
+                            isFirst: true
                             showSeparator: true
                             onClicked: pageStack.pushSubPage(energySubPage)
                         }
@@ -305,6 +306,7 @@ Item {
                             iconName: "edit-paste-symbolic"
                             iconColor: "#AF52DE"
                             valueText: qsTr("%1 max").arg(root.curClipSize)
+                            isLast: true
                             showSeparator: false
                             onClicked: pageStack.pushSubPage(clipboardSubPage)
                         }

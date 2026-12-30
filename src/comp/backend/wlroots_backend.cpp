@@ -667,6 +667,7 @@ public:
                 m_wlr_renderer = is_headless_backend ? wlr_renderer_autocreate(m_wlr_backend)
                                                      : try_create_hw_renderer(m_wlr_backend);
                 if (m_wlr_renderer) {
+                    (void)is_software_gles2_renderer(m_wlr_renderer);
                     m_wlr_allocator = wlr_allocator_autocreate(m_wlr_backend, m_wlr_renderer);
                 }
             }
@@ -701,6 +702,7 @@ public:
             if (m_wlr_backend) {
                 m_wlr_renderer = try_create_hw_renderer(m_wlr_backend);
                 if (m_wlr_renderer) {
+                    (void)is_software_gles2_renderer(m_wlr_renderer);
                     m_wlr_allocator = wlr_allocator_autocreate(m_wlr_backend, m_wlr_renderer);
                 }
             }

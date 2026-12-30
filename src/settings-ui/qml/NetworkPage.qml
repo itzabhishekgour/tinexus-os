@@ -847,6 +847,8 @@ Item {
                         iconName: "network-wireless-signal-good-symbolic"
                         iconColor: root.acc.primary
                         valueText: qsTr("%1 saved").arg(root.curSavedWifiNets.length)
+                        isFirst: true
+                        isLast: true
                         showSeparator: false
                         onClicked: pageStack.pushSubPage(savedNetworksSubPage)
                     }

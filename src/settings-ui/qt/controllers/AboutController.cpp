@@ -6,11 +6,19 @@
 #include <common/version.hpp>
 #include <common/logger.hpp>
 
+#include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QSet>
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
+#include <QtCore/QRegularExpression>
+#include <QtDBus/QDBusConnection>
+#include <QtDBus/QDBusMessage>
+#include <QtDBus/QDBusPendingCall>
+#include <QtDBus/QDBusPendingCallWatcher>
+#include <QtDBus/QDBusPendingReply>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
 #include <sys/utsname.h>
@@ -29,7 +37,6 @@ AboutController::AboutController(QObject* parent)
     : QObject(parent)
 {
     m_platformVersion = QString::fromUtf8(tinexus::VERSION_STRING.data(), tinexus::VERSION_STRING.size());
-    refreshSystemInfo();
     refreshUserInfo();
     refreshSystemReport();
 }
@@ -65,56 +72,340 @@ void AboutController::refreshUserInfo() {
     emit userInfoChanged();
 }
 
+namespace {
+QString readAptSuiteFromSources(const QString& sourcesPath = QStringLiteral("/etc/apt/sources.list.d/tinexus.sources")) {
+    QFile f(sourcesPath);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+    const QString txt = QString::fromUtf8(f.readAll());
+    for (const QString& rawLine : txt.split(QLatin1Char('\n'))) {
+        const QString line = rawLine.trimmed();
+        if (line.startsWith(QLatin1Char('#')) || line.isEmpty()) continue;
+        if (line.startsWith(QStringLiteral("Suites:"), Qt::CaseInsensitive)) {
+            const QString val = line.mid(7).trimmed();
+            const QStringList parts = val.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            if (!parts.isEmpty()) return parts.first();
+        }
+    }
+    return {};
+}
+QString readSysfsTrimmed(const QString& path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+    return QString::fromUtf8(f.readAll()).trimmed();
+}
+
+QString cleanHardwareModelString(const QString& vendor, const QString& product) {
+    const auto isPlaceholder = [](const QString& s) {
+        const QString low = s.toLower();
+        return s.isEmpty() ||
+               low == QStringLiteral("to be filled by o.e.m.") ||
+               low == QStringLiteral("system product name") ||
+               low == QStringLiteral("system manufacturer") ||
+               low == QStringLiteral("default string") ||
+               low == QStringLiteral("none");
+    };
+    const bool vOk = !isPlaceholder(vendor);
+    const bool pOk = !isPlaceholder(product);
+    QString cleanProd = pOk ? product.trimmed() : QString();
+    // Trim duplicated "_SKU" tail when the suffix repeats an existing token (e.g. "Model ABC_ABC")
+    const qsizetype under = cleanProd.indexOf(QLatin1Char('_'));
+    if (under > 0) {
+        const QString left = cleanProd.left(under).trimmed();
+        const QString right = cleanProd.mid(under + 1).trimmed();
+        if (!right.isEmpty() && left.contains(right, Qt::CaseInsensitive)) {
+            cleanProd = left;
+        }
+    }
+    if (vOk && !cleanProd.isEmpty()) {
+        if (cleanProd.startsWith(vendor, Qt::CaseInsensitive)) return cleanProd;
+        const QString firstVendorToken = vendor.section(QLatin1Char(' '), 0, 0);
+        if (firstVendorToken.size() >= 3 &&
+            cleanProd.startsWith(firstVendorToken.left(std::min<qsizetype>(4, firstVendorToken.size())), Qt::CaseInsensitive)) {
+            return cleanProd;
+        }
+        return vendor + QLatin1Char(' ') + cleanProd;
+    }
+    if (!cleanProd.isEmpty()) return cleanProd;
+    if (vOk) return vendor;
+    return {};
+}
+
+QString readHardwareModel() {
+    const QString vendor = readSysfsTrimmed(QStringLiteral("/sys/class/dmi/id/sys_vendor"));
+    const QString product = readSysfsTrimmed(QStringLiteral("/sys/class/dmi/id/product_name"));
+    return cleanHardwareModelString(vendor, product);
+}
+
+QString formatCpuDisplayName(const QString& raw) {
+    QString s = raw.trimmed();
+    s.replace(QStringLiteral("(R)"), QStringLiteral("\u00AE"));
+    s.replace(QStringLiteral("(r)"), QStringLiteral("\u00AE"));
+    s.replace(QStringLiteral("(TM)"), QStringLiteral("\u2122"));
+    s.replace(QStringLiteral("(tm)"), QStringLiteral("\u2122"));
+    const qsizetype cpuTag = s.indexOf(QStringLiteral(" CPU @ "));
+    if (cpuTag > 0) {
+        s = s.left(cpuTag).trimmed();
+    }
+    return s;
+}
+
+QString formatKhzAsGhz(const QString& rawKhz) {
+    bool ok = false;
+    const qlonglong khz = rawKhz.trimmed().toLongLong(&ok);
+    if (!ok || khz <= 0) return {};
+    const double ghz = static_cast<double>(khz) / 1000000.0;
+    return QStringLiteral("%1 GHz").arg(QString::number(ghz, 'f', 2));
+}
+
+QString readCpuFrequencyText() {
+    const QString baseStr = formatKhzAsGhz(readSysfsTrimmed(QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/base_frequency")));
+    const QString maxStr = formatKhzAsGhz(readSysfsTrimmed(QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")));
+    if (!baseStr.isEmpty() && !maxStr.isEmpty()) {
+        if (baseStr == maxStr) return baseStr;
+        return QStringLiteral("%1 Base · %2 Max").arg(baseStr, maxStr);
+    }
+    if (!maxStr.isEmpty()) return QStringLiteral("%1 Max").arg(maxStr);
+    if (!baseStr.isEmpty()) return baseStr;
+    return {};
+}
+
+QString formatCacheSize(const QString& raw) {
+    const QString s = raw.trimmed();
+    if (s.endsWith(QLatin1Char('K'), Qt::CaseInsensitive) || s.endsWith(QStringLiteral("KB"), Qt::CaseInsensitive)) {
+        QString num = s;
+        while (!num.isEmpty() && !num.back().isDigit()) num.chop(1);
+        bool ok = false;
+        const double kb = num.trimmed().toDouble(&ok);
+        if (ok && kb >= 1024.0) {
+            const double mib = kb / 1024.0;
+            const int decimals = (std::fabs(mib - std::round(mib)) < 0.05) ? 0 : 1;
+            return QStringLiteral("%1 MiB").arg(QString::number(mib, 'f', decimals));
+        }
+        if (ok && kb > 0.0) {
+            return QStringLiteral("%1 KiB").arg(QString::number(kb, 'f', 0));
+        }
+    }
+    return s;
+}
+
+QString readCpuCacheText(const QString& fallbackProcCache) {
+    QString l2, l3;
+    QDir cacheDir(QStringLiteral("/sys/devices/system/cpu/cpu0/cache"));
+    if (cacheDir.exists()) {
+        const QStringList entries = cacheDir.entryList({QStringLiteral("index*")}, QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString& entry : entries) {
+            const QString base = cacheDir.filePath(entry);
+            const QString level = readSysfsTrimmed(base + QStringLiteral("/level"));
+            const QString size = formatCacheSize(readSysfsTrimmed(base + QStringLiteral("/size")));
+            if (size.isEmpty()) continue;
+            if (level == QStringLiteral("2") && l2.isEmpty()) l2 = QStringLiteral("%1 L2").arg(size);
+            else if (level == QStringLiteral("3") && l3.isEmpty()) l3 = QStringLiteral("%1 L3").arg(size);
+        }
+    }
+    if (!l3.isEmpty() && !l2.isEmpty()) return QStringLiteral("%1 · %2").arg(l2, l3);
+    if (!l3.isEmpty()) return l3;
+    if (!l2.isEmpty()) return l2;
+    return formatCacheSize(fallbackProcCache);
+}
+
+QString detectVirtualization() {
+    if (!QFileInfo::exists(QStringLiteral("/usr/bin/systemd-detect-virt"))) return {};
+    QProcess p;
+    p.start(QStringLiteral("/usr/bin/systemd-detect-virt"), {});
+    if (!p.waitForFinished(800)) {
+        p.kill();
+        return {};
+    }
+    const QString out = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0 ||
+        out.isEmpty() || out.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0) {
+        return {};
+    }
+    return out.toUpper();
+}
+
+QString detectWindowingSystem() {
+    const QString sess = QString::fromLocal8Bit(qgetenv("XDG_SESSION_TYPE")).trimmed().toLower();
+    if (sess == QStringLiteral("wayland") || !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
+        return QStringLiteral("Wayland");
+    }
+    if (sess == QStringLiteral("x11") || !qEnvironmentVariableIsEmpty("DISPLAY")) {
+        return QStringLiteral("X11");
+    }
+    if (!sess.isEmpty()) {
+        return sess.left(1).toUpper() + sess.mid(1);
+    }
+    return QStringLiteral("Unknown");
+}
+
+QString detectOsType(const QString& machine) {
+    if (machine == QStringLiteral("x86_64") || machine == QStringLiteral("aarch64") ||
+        machine == QStringLiteral("amd64") || machine == QStringLiteral("arm64") ||
+        machine == QStringLiteral("ppc64le") || machine == QStringLiteral("riscv64") ||
+        machine == QStringLiteral("s390x") || machine.endsWith(QStringLiteral("64"))) {
+        return QStringLiteral("64-bit");
+    }
+    if (machine.isEmpty()) return {};
+    return QStringLiteral("32-bit");
+}
+} // namespace
+
 void AboutController::refreshSystemInfo() {
     const QString pretty_os = QString::fromStdString(hardware::DisplayUtils::get_os_pretty_name());
+    m_osName = pretty_os;
+    m_windowingSystem = detectWindowingSystem();
+    m_hardwareModel = readHardwareModel();
+    m_virtualization = detectVirtualization();
+
     struct utsname uts;
     if (uname(&uts) == 0) {
-        m_osVersion = QStringLiteral("%1 • Linux %2 (%3)").arg(pretty_os, QString::fromLatin1(uts.release), QString::fromLatin1(uts.machine));
+        const QString sysname = QString::fromLatin1(uts.sysname);
+        const QString release = QString::fromLatin1(uts.release);
+        const QString machine = QString::fromLatin1(uts.machine);
+        m_kernelRelease = release;
+        m_osArch = machine;
+        m_kernelVersion = QStringLiteral("%1 %2").arg(sysname, release);
+        m_osType = detectOsType(machine);
+        m_osVersion = QStringLiteral("%1 • %2 (%3)").arg(pretty_os, m_kernelVersion, machine);
         m_deviceHostname = QString::fromLatin1(uts.nodename);
     } else {
-        m_osVersion = pretty_os + QStringLiteral(" (x86_64)");
-        m_deviceHostname = QStringLiteral("tinexus");
+        m_kernelRelease = QString();
+        m_osArch = QString();
+        m_kernelVersion = QString();
+        m_osType = QString();
+        m_osVersion = pretty_os;
+        m_deviceHostname = QString();
     }
 
-    QString relVer = QStringLiteral("1.0");
-    QString relCode = QStringLiteral("Aura");
-    QString relChan = QStringLiteral("Stable");
+    QString relVer = m_platformVersion;
+    QString relCode;
+    QString relChan;
     QFile relFile(QStringLiteral("/etc/tinexus/release"));
     if (relFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
         const QString relTxt = QString::fromUtf8(relFile.readAll());
         for (const QString& l : relTxt.split(QLatin1Char('\n'))) {
-            if (l.startsWith(QStringLiteral("VERSION="))) relVer = l.mid(8).trimmed().remove(QLatin1Char('"'));
-            else if (l.startsWith(QStringLiteral("CODENAME="))) relCode = l.mid(9).trimmed().remove(QLatin1Char('"'));
-            else if (l.startsWith(QStringLiteral("CHANNEL="))) {
-                QString ch = l.mid(8).trimmed().remove(QLatin1Char('"'));
-                if (!ch.isEmpty()) { ch[0] = ch[0].toUpper(); relChan = ch; }
+            if (l.startsWith(QStringLiteral("VERSION="))) {
+                const QString v = l.mid(8).trimmed().remove(QLatin1Char('"'));
+                if (!v.isEmpty()) relVer = v;
+            } else if (l.startsWith(QStringLiteral("CODENAME="))) {
+                relCode = l.mid(9).trimmed().remove(QLatin1Char('"'));
+            } else if (l.startsWith(QStringLiteral("CHANNEL="))) {
+                relChan = l.mid(8).trimmed().remove(QLatin1Char('"'));
             }
         }
     }
-    m_osReleaseVersion = QStringLiteral("%1 (%2) • %3").arg(relVer, relCode, relChan);
+    const QString liveSuite = readAptSuiteFromSources();
+    if (!liveSuite.isEmpty()) {
+        relChan = liveSuite;
+    }
+    if (!relChan.isEmpty()) {
+        relChan[0] = relChan[0].toUpper();
+    }
+    m_releaseCodename = relCode;
+    m_releaseChannel = relChan;
+    QString formattedRel = relVer;
+    if (!relCode.isEmpty()) formattedRel += QStringLiteral(" (%1)").arg(relCode);
+    if (!relChan.isEmpty()) formattedRel += QStringLiteral(" • %1").arg(relChan);
+    m_osReleaseVersion = formattedRel;
 
     const auto mem = tinexus::common::read_memory_info();
     if (mem.valid) {
         int pct = static_cast<int>(std::llround(mem.used_percent()));
-        m_memInfo = QStringLiteral("%1 GB / %2 GB (%3% used)").arg(QString::number(mem.used_gib(), 'f', 1), QString::number(mem.total_gib(), 'f', 1), QString::number(pct));
+        m_memUsedPercent = std::clamp(pct, 0, 100);
+        m_memUsedText = QStringLiteral("%1 GiB").arg(QString::number(mem.used_gib(), 'f', 1));
+        m_memTotalText = QStringLiteral("%1 GiB").arg(QString::number(mem.total_gib(), 'f', 1));
+        m_memInfo = QStringLiteral("%1 GiB / %2 GiB (%3% used)").arg(QString::number(mem.used_gib(), 'f', 1), QString::number(mem.total_gib(), 'f', 1), QString::number(pct));
     } else {
+        m_memUsedPercent = 0;
+        m_memUsedText = QString();
+        m_memTotalText = QStringLiteral("Unknown");
         m_memInfo = QStringLiteral("Unknown RAM");
     }
 
+    int cpuCount = 0;
+    m_cpuModel.clear();
+    m_cpuPhysicalCores = 0;
+    m_cpuTopologyText.clear();
+    m_cpuFrequencyText.clear();
+    m_cpuCacheText.clear();
+    m_cpuSteppingText.clear();
+    m_cpuMicrocodeText.clear();
+
+    QSet<QString> uniqueCores;
+    QString curPhysId = QStringLiteral("0");
+    QString curCoreId;
+    QString cpuFamily, cpuModelNum, cpuStepping, procCache, procMhz;
     std::ifstream cpuinfo("/proc/cpuinfo");
     if (cpuinfo.is_open()) {
         std::string line;
+        auto valueAfterColon = [](const std::string& l) -> QString {
+            const auto colon = l.find(':');
+            return (colon != std::string::npos) ? QString::fromStdString(l.substr(colon + 1)).trimmed() : QString();
+        };
         while (std::getline(cpuinfo, line)) {
-            if (line.starts_with("model name") || line.starts_with("Hardware")) {
-                auto colon = line.find(':');
-                if (colon != std::string::npos) {
-                    m_cpuModel = QString::fromStdString(line.substr(colon + 2)).trimmed();
-                    break;
+            if (line.starts_with("processor")) {
+                ++cpuCount;
+                curPhysId = QStringLiteral("0");
+                curCoreId.clear();
+            } else if (m_cpuModel.isEmpty() && (line.starts_with("model name") || line.starts_with("Hardware"))) {
+                m_cpuModel = valueAfterColon(line);
+            } else if (cpuFamily.isEmpty() && line.starts_with("cpu family")) {
+                cpuFamily = valueAfterColon(line);
+            } else if (cpuModelNum.isEmpty() && line.starts_with("model\t")) {
+                cpuModelNum = valueAfterColon(line);
+            } else if (cpuStepping.isEmpty() && line.starts_with("stepping")) {
+                cpuStepping = valueAfterColon(line);
+            } else if (m_cpuMicrocodeText.isEmpty() && line.starts_with("microcode")) {
+                m_cpuMicrocodeText = valueAfterColon(line);
+            } else if (procCache.isEmpty() && line.starts_with("cache size")) {
+                procCache = valueAfterColon(line);
+            } else if (procMhz.isEmpty() && line.starts_with("cpu MHz")) {
+                procMhz = valueAfterColon(line);
+            } else if (line.starts_with("physical id")) {
+                curPhysId = valueAfterColon(line);
+            } else if (line.starts_with("core id")) {
+                curCoreId = valueAfterColon(line);
+                if (!curCoreId.isEmpty()) {
+                    uniqueCores.insert(curPhysId + QLatin1Char(':') + curCoreId);
                 }
             }
         }
     }
-    if (m_cpuModel.isEmpty()) m_cpuModel = QStringLiteral("Generic x86_64 Processor");
+    if (cpuCount <= 0) {
+        cpuCount = static_cast<int>(std::thread::hardware_concurrency());
+    }
+    m_cpuCores = cpuCount;
+    m_cpuPhysicalCores = static_cast<int>(uniqueCores.size());
+    if (m_cpuPhysicalCores > 0 && m_cpuCores > 0) {
+        m_cpuTopologyText = QStringLiteral("%1 %2 · %3 %4")
+                                .arg(m_cpuPhysicalCores)
+                                .arg(m_cpuPhysicalCores == 1 ? QStringLiteral("Core") : QStringLiteral("Cores"))
+                                .arg(m_cpuCores)
+                                .arg(m_cpuCores == 1 ? QStringLiteral("Thread") : QStringLiteral("Threads"));
+    } else if (m_cpuCores > 0) {
+        m_cpuTopologyText = QStringLiteral("%1 %2")
+                                .arg(m_cpuCores)
+                                .arg(m_cpuCores == 1 ? QStringLiteral("Thread") : QStringLiteral("Threads"));
+    }
+
+    m_cpuFrequencyText = readCpuFrequencyText();
+    if (m_cpuFrequencyText.isEmpty() && !procMhz.isEmpty()) {
+        bool ok = false;
+        const double mhz = procMhz.toDouble(&ok);
+        if (ok && mhz > 0.0) {
+            m_cpuFrequencyText = QStringLiteral("%1 GHz").arg(QString::number(mhz / 1000.0, 'f', 2));
+        }
+    }
+    m_cpuCacheText = readCpuCacheText(procCache);
+
+    QStringList idParts;
+    if (!cpuFamily.isEmpty()) idParts << QStringLiteral("Family %1").arg(cpuFamily);
+    if (!cpuModelNum.isEmpty()) idParts << QStringLiteral("Model %1").arg(cpuModelNum);
+    if (!cpuStepping.isEmpty()) idParts << QStringLiteral("Stepping %1").arg(cpuStepping);
+    m_cpuSteppingText = idParts.join(QStringLiteral(" · "));
+
+    if (m_cpuModel.isEmpty()) m_cpuModel = QStringLiteral("Unknown Processor");
+    m_cpuDisplayName = formatCpuDisplayName(m_cpuModel);
 
     bool rootIsOverlay = false;
     std::ifstream mounts("/proc/mounts");
@@ -130,19 +421,38 @@ void AboutController::refreshSystemInfo() {
 
     struct statvfs vfs;
     if (statvfs("/", &vfs) == 0) {
-        double total_bytes = static_cast<double>(vfs.f_blocks) * static_cast<double>(vfs.f_frsize);
-        double free_bytes = static_cast<double>(vfs.f_bavail) * static_cast<double>(vfs.f_frsize);
-        double used_bytes = total_bytes - free_bytes;
-        double total_gb = total_bytes / (1024.0 * 1024.0 * 1024.0);
-        double used_gb = used_bytes / (1024.0 * 1024.0 * 1024.0);
+        const double total_bytes = static_cast<double>(vfs.f_blocks) * static_cast<double>(vfs.f_frsize);
+        const double free_bytes = static_cast<double>(vfs.f_bfree) * static_cast<double>(vfs.f_frsize);
+        const double avail_bytes = static_cast<double>(vfs.f_bavail) * static_cast<double>(vfs.f_frsize);
+        const double used_bytes = total_bytes - free_bytes;
+        const double gib = 1024.0 * 1024.0 * 1024.0;
+        const double total_gib = total_bytes / gib;
+        const double used_gib = used_bytes / gib;
+        const double avail_gib = avail_bytes / gib;
         if (rootIsOverlay) {
             const double usedMb = used_bytes / (1024.0 * 1024.0);
-            m_storageInfo = QStringLiteral("Live Session RAM (%1 MB / %2 GB)").arg(QString::number(static_cast<int>(std::llround(usedMb))), QString::number(total_gb, 'f', 1));
+            m_diskUsedPercent = total_gib > 0.0 ? std::clamp(static_cast<int>(std::llround((used_gib / total_gib) * 100.0)), 0, 100) : 0;
+            m_diskUsedText = QStringLiteral("%1 MiB").arg(QString::number(static_cast<int>(std::llround(usedMb))));
+            m_diskFreeText = QStringLiteral("%1 GiB").arg(QString::number(avail_gib, 'f', 1));
+            m_diskCapacityText = QStringLiteral("%1 GiB (Live)").arg(QString::number(total_gib, 'f', 1));
+            m_storageInfo = QStringLiteral("Live Session RAM (%1 MiB / %2 GiB)").arg(QString::number(static_cast<int>(std::llround(usedMb))), QString::number(total_gib, 'f', 1));
         } else {
-            int pct = total_gb > 0.0 ? static_cast<int>((used_gb / total_gb) * 100.0) : 0;
-            m_storageInfo = QStringLiteral("%1 GB / %2 GB (%3% used)").arg(QString::number(used_gb, 'f', 1), QString::number(total_gb, 'f', 1), QString::number(pct));
+            const int pct = total_gib > 0.0 ? static_cast<int>(std::llround((used_gib / total_gib) * 100.0)) : 0;
+            m_diskUsedPercent = std::clamp(pct, 0, 100);
+            m_diskUsedText = QStringLiteral("%1 GiB").arg(QString::number(used_gib, 'f', 1));
+            m_diskFreeText = QStringLiteral("%1 GiB").arg(QString::number(avail_gib, 'f', 1));
+            m_diskCapacityText = QStringLiteral("%1 GiB").arg(QString::number(total_gib, 'f', 1));
+            m_storageInfo = QStringLiteral("%1 GiB / %2 GiB (%3% used · %4 GiB free)")
+                                .arg(QString::number(used_gib, 'f', 1),
+                                     QString::number(total_gib, 'f', 1),
+                                     QString::number(pct),
+                                     QString::number(avail_gib, 'f', 1));
         }
     } else {
+        m_diskUsedPercent = 0;
+        m_diskUsedText = QString();
+        m_diskFreeText = QString();
+        m_diskCapacityText = QStringLiteral("Unknown");
         m_storageInfo = QStringLiteral("Unknown Storage");
     }
 
@@ -163,11 +473,22 @@ void AboutController::refreshSystemInfo() {
 
 void AboutController::refreshSystemReport() {
     refreshSystemInfo();
+    const std::string report_title = hardware::DisplayUtils::get_os_pretty_name();
     std::ostringstream rep;
-    rep << "Tinexus OS 1.0 (Aura) System Report (Build " << m_platformVersion.toStdString() << ")\n"
+    rep << report_title << " System Report (Build " << m_platformVersion.toStdString() << ")\n"
         << "==================================================\n"
-        << "OS & Kernel : " << m_osVersion.toStdString() << "\n"
-        << "Processor   : " << m_cpuModel.toStdString() << "\n"
+        << "OS Name     : " << m_osName.toStdString() << "\n"
+        << "OS Type     : " << m_osType.toStdString() << "\n"
+        << "Kernel      : " << m_kernelVersion.toStdString() << "\n"
+        << "Windowing   : " << m_windowingSystem.toStdString() << "\n";
+    if (!m_hardwareModel.isEmpty()) {
+        rep << "Model       : " << m_hardwareModel.toStdString() << "\n";
+    }
+    if (!m_virtualization.isEmpty()) {
+        rep << "Virtualize  : " << m_virtualization.toStdString() << "\n";
+    }
+    rep << "Processor   : " << m_cpuModel.toStdString()
+        << (m_cpuCores > 0 ? (" × " + std::to_string(m_cpuCores)) : "") << "\n"
         << "Memory      : " << m_memInfo.toStdString() << "\n"
         << "Root Storage: " << m_storageInfo.toStdString() << "\n"
         << "Display     : " << m_displayInfo.toStdString() << "\n"
@@ -194,6 +515,62 @@ void AboutController::copySystemReport() {
     emit toastRequested(QStringLiteral("System diagnostic report copied to clipboard"), false);
 }
 
+void AboutController::copyVersionString() {
+    if (m_osReleaseVersion.isEmpty()) return;
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(m_osReleaseVersion);
+    }
+    emit toastRequested(QStringLiteral("Version & build copied to clipboard"), false);
+}
+
+void AboutController::copySoftwareDetails() {
+    refreshSystemInfo();
+    std::ostringstream out;
+    if (!m_deviceHostname.isEmpty())  out << "Device Name      : " << m_deviceHostname.toStdString() << "\n";
+    if (!m_osName.isEmpty())          out << "Operating System : " << m_osName.toStdString() << "\n";
+    if (!m_osType.isEmpty())          out << "OS Type          : " << m_osType.toStdString() << "\n";
+    if (!m_osReleaseVersion.isEmpty())out << "Version & Channel: " << m_osReleaseVersion.toStdString() << "\n";
+    if (!m_kernelVersion.isEmpty())   out << "Kernel           : " << m_kernelVersion.toStdString() << "\n";
+    if (!m_windowingSystem.isEmpty()) out << "Windowing System : " << m_windowingSystem.toStdString() << "\n";
+    if (!m_compositorInfo.isEmpty())  out << "Compositor       : " << m_compositorInfo.toStdString() << "\n";
+    if (!m_virtualization.isEmpty())  out << "Virtualization   : " << m_virtualization.toStdString() << "\n";
+    out << "License          : GPL-2.0-or-later / Apache-2.0\n";
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(QString::fromStdString(out.str()).trimmed());
+    }
+    emit toastRequested(QStringLiteral("Software details copied to clipboard"), false);
+}
+
+void AboutController::copyHardwareDetails() {
+    refreshSystemInfo();
+    std::ostringstream out;
+    if (!m_hardwareModel.isEmpty())  out << "Hardware Model : " << m_hardwareModel.toStdString() << "\n";
+    if (!m_memInfo.isEmpty())        out << "Memory         : " << m_memInfo.toStdString() << "\n";
+    if (!m_storageInfo.isEmpty())    out << "Storage        : " << m_storageInfo.toStdString() << "\n";
+    if (!m_graphicsEngine.isEmpty()) out << "Graphics       : " << m_graphicsEngine.toStdString() << "\n";
+    if (!m_displayInfo.isEmpty())    out << "Display        : " << m_displayInfo.toStdString() << "\n";
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(QString::fromStdString(out.str()).trimmed());
+    }
+    emit toastRequested(QStringLiteral("Hardware details copied to clipboard"), false);
+}
+
+void AboutController::copyProcessorDetails() {
+    refreshSystemInfo();
+    std::ostringstream out;
+    if (!m_cpuModel.isEmpty())         out << "Model           : " << m_cpuModel.toStdString() << "\n";
+    if (!m_cpuTopologyText.isEmpty())  out << "Cores & Threads : " << m_cpuTopologyText.toStdString() << "\n";
+    if (!m_osArch.isEmpty())           out << "Architecture    : " << m_osArch.toStdString() << "\n";
+    if (!m_cpuFrequencyText.isEmpty()) out << "Clock Speed     : " << m_cpuFrequencyText.toStdString() << "\n";
+    if (!m_cpuCacheText.isEmpty())     out << "Cache           : " << m_cpuCacheText.toStdString() << "\n";
+    if (!m_cpuSteppingText.isEmpty())  out << "Identifier      : " << m_cpuSteppingText.toStdString() << "\n";
+    if (!m_cpuMicrocodeText.isEmpty()) out << "Microcode       : " << m_cpuMicrocodeText.toStdString() << "\n";
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(QString::fromStdString(out.str()).trimmed());
+    }
+    emit toastRequested(QStringLiteral("Processor details copied to clipboard"), false);
+}
+
 void AboutController::checkForUpdates() {
     if (m_updateChecking || m_updateInstalling) return;
     m_updateChecking = true;
@@ -202,7 +579,8 @@ void AboutController::checkForUpdates() {
     emit updateStateChanged();
 
     QPointer<AboutController> self(this);
-    std::thread([self]() {
+    const QString fallbackVer = m_platformVersion;
+    std::thread([self, fallbackVer]() {
         const bool hasPkexec = QFileInfo::exists(QStringLiteral("/usr/bin/pkexec"));
         const bool hasHelper = QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-apt-refresh"));
         if (!hasPkexec || !hasHelper) {
@@ -334,8 +712,10 @@ void AboutController::checkForUpdates() {
                         coreVer = QString::fromUtf8(dpkg.readAllStandardOutput()).trimmed();
                     }
                 }
-                if (coreVer.isEmpty()) coreVer = QStringLiteral("1.0 (Aura)");
-                msg = QStringLiteral("Tinexus OS is up to date (v%1)").arg(coreVer);
+                if (coreVer.isEmpty()) coreVer = fallbackVer;
+                msg = coreVer.isEmpty()
+                    ? QStringLiteral("Tinexus OS is up to date")
+                    : QStringLiteral("Tinexus OS is up to date (v%1)").arg(coreVer);
             }
         }
         if (!self) return;
@@ -357,7 +737,8 @@ void AboutController::installUpdates() {
     emit updateStateChanged();
 
     QPointer<AboutController> self(this);
-    std::thread([self]() {
+    const QString fallbackVer = m_platformVersion;
+    std::thread([self, fallbackVer]() {
         const bool hasPkexec = QFileInfo::exists(QStringLiteral("/usr/bin/pkexec"));
         const bool hasHelper = QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-apt-upgrade"));
         if (!hasPkexec || !hasHelper) {
@@ -404,6 +785,64 @@ void AboutController::installUpdates() {
             emit self->toastRequested(msg, isErr);
         }, Qt::QueuedConnection);
     }).detach();
+}
+
+void AboutController::setDeviceHostname(const QString& newName) {
+    if (m_hostnameChanging) return;
+    const QString cleaned = newName.trimmed();
+    static const QRegularExpression kValidHostname(QStringLiteral("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"));
+    if (cleaned.isEmpty() || cleaned.size() > 63 || !kValidHostname.match(cleaned).hasMatch()) {
+        emit toastRequested(QStringLiteral("Invalid device name (use letters, digits, and '-', max 63 chars)"), true);
+        return;
+    }
+    if (cleaned == m_deviceHostname) {
+        return;
+    }
+
+    QDBusConnection sysBus = QDBusConnection::systemBus();
+    if (!sysBus.isConnected()) {
+        emit toastRequested(QStringLiteral("Cannot change device name: system D-Bus is unavailable"), true);
+        return;
+    }
+
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.hostname1"),
+        QStringLiteral("/org/freedesktop/hostname1"),
+        QStringLiteral("org.freedesktop.hostname1"),
+        QStringLiteral("SetStaticHostname"));
+    msg << cleaned << true; // interactive=true for polkit authorization
+
+    m_hostnameChanging = true;
+    emit hostnameChangingChanged();
+
+    QDBusPendingCall call = sysBus.asyncCall(msg, 60000);
+    auto* watcher = new QDBusPendingCallWatcher(call, this);
+    QPointer<AboutController> self(this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [self, cleaned](QDBusPendingCallWatcher* w) {
+        w->deleteLater();
+        if (!self) return;
+        self->m_hostnameChanging = false;
+        emit self->hostnameChangingChanged();
+
+        QDBusPendingReply<> reply = *w;
+        if (reply.isError()) {
+            const QString errName = reply.error().name();
+            const QString errMsg = reply.error().message();
+            const bool cancelled = errName.contains(QLatin1String("AccessDenied")) ||
+                                   errMsg.contains(QLatin1String("cancel"), Qt::CaseInsensitive) ||
+                                   errMsg.contains(QLatin1String("not authorized"), Qt::CaseInsensitive);
+            emit self->toastRequested(
+                cancelled
+                    ? QStringLiteral("Device name change cancelled")
+                    : QStringLiteral("Failed to change device name: %1").arg(errMsg),
+                true);
+            return;
+        }
+
+        self->m_deviceHostname = cleaned;
+        emit self->aboutInfoChanged();
+        emit self->toastRequested(QStringLiteral("Device name updated to %1").arg(cleaned), false);
+    });
 }
 
 } // namespace tinexus::settings_ui

@@ -26,7 +26,7 @@ public:
     static std::string get_compositor_version_string();
 
     /**
-     * @brief Returns the active renderer display backend string (e.g. "Pixman Direct Scanout (wlroots 0.19.2)").
+     * @brief Returns the active renderer display backend string (e.g. "OpenGL ES 2 (wlroots 0.19.2)").
      */
     static std::string get_renderer_backend_string();
 
@@ -36,12 +36,12 @@ public:
     static std::string sanitize_gpu_name(const std::string& raw_renderer);
 
     /**
-     * @brief Returns the clean hardware GPU name for user-facing About / Settings views.
+     * @brief Returns the clean hardware GPU name(s) for user-facing About / Settings views.
      */
     static std::string get_gpu_hardware_string();
 
     /**
-     * @brief Reads PRETTY_NAME from /etc/os-release (defaulting to "Tinexus OS 1.0 (Aura)").
+     * @brief Reads PRETTY_NAME from /etc/os-release (falling back to build-time platform name + version).
      */
     static std::string get_os_pretty_name(const std::string& os_release_path = "/etc/os-release");
 };

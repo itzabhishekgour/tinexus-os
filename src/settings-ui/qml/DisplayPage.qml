@@ -594,6 +594,7 @@ Item {
                             iconName: "weather-clear-night-symbolic"
                             iconColor: "#F2994A"
                             valueText: root.curNightLight ? qsTr("%1K").arg(root.curNightTemp) : qsTr("Off")
+                            isFirst: true
                             showSeparator: true
                             onClicked: pageStack.pushSubPage(colorSubPage)
                         }
@@ -604,6 +605,7 @@ Item {
                             iconName: "video-display-symbolic"
                             iconColor: root.acc.primary
                             valueText: root.curRefreshText + " · " + root.transformShortLabel
+                            isLast: true
                             showSeparator: false
                             onClicked: pageStack.pushSubPage(optionsSubPage)
                         }

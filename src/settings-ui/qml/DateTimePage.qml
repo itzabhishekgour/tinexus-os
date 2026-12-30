@@ -393,6 +393,7 @@ Item {
                             iconName: "preferences-system-time-symbolic"
                             iconColor: root.acc.primary
                             valueText: root.tzId.replace(/_/g, " ")
+                            isFirst: true
                             showSeparator: true
                             onClicked: root.openTimezonePicker()
                         }
@@ -405,6 +406,7 @@ Item {
                             iconName: "x-office-calendar-symbolic"
                             iconColor: "#30D158"
                             valueText: root.autoTime ? qsTr("Automatic") : qsTr("Manual")
+                            isLast: true
                             showSeparator: false
                             onClicked: pageStack.pushSubPage(manualSubPage)
                         }
