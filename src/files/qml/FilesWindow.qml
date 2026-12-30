@@ -1111,10 +1111,10 @@ Window {
                     Rectangle {
                         id: rubberBand
                         visible: false
-                        color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.20)
-                        border.color: rootWindow.accentColor
-                        border.width: 1.5
-                        radius: 3
+                        color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.12)
+                        border.color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.65)
+                        border.width: 1
+                        radius: 2
                         z: 999
                         property real startX: 0
                         property real startY: 0
