@@ -206,8 +206,8 @@ ScrollView {
                         visible: !gridInlineRename.visible
                         textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                         text: (typeof bridge !== "undefined" && bridge.isSearching)
-                              ? appWin.highlightMatch(model.name, bridge.searchQuery)
-                              : model.name
+                              ? appWin.highlightMatch(model.name || "", bridge.searchQuery)
+                              : (model.name || "")
                         color: appWin.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 12

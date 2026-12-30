@@ -120,10 +120,26 @@ QString FileEntryListModel::pathAt(int row) const {
 }
 
 void FileEntryListModel::resetEntries(std::vector<FileEntryRecord> entries) {
-    beginResetModel();
-    m_entries = std::move(entries);
-    rebuildPathIndex();
-    endResetModel();
+    // Avoid beginResetModel()/endResetModel(): Qt 6.10 leaks destroyed delegates
+    // on full model resets (QTBUG-141963 / QTBUG-143473). Incremental remove/insert
+    // keeps memory flat while preserving reset semantics (contentY -> 0, currentIndex -> -1).
+    const int oldCount = static_cast<int>(m_entries.size());
+    const int newCount = static_cast<int>(entries.size());
+    if (oldCount == 0 && newCount == 0) {
+        return;
+    }
+    if (oldCount > 0) {
+        beginRemoveRows(QModelIndex(), 0, oldCount - 1);
+        m_entries.clear();
+        m_pathIndex.clear();
+        endRemoveRows();
+    }
+    if (newCount > 0) {
+        beginInsertRows(QModelIndex(), 0, newCount - 1);
+        m_entries = std::move(entries);
+        rebuildPathIndex();
+        endInsertRows();
+    }
     emit countChanged();
 }
 
