@@ -6,5 +6,6 @@ TinexusSlider 1.0 TinexusSlider.qml
 RoundedWindowFrame 1.0 RoundedWindowFrame.qml
 BaseModal 1.0 BaseModal.qml
 TinexusContextMenu 1.0 TinexusContextMenu.qml
+TinexusToolTip 1.0 TinexusToolTip.qml
 TinexusAboutWindow 1.0 TinexusAboutWindow.qml
 WindowResizeEdges 1.0 WindowResizeEdges.qml

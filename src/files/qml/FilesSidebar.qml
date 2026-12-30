@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 Rectangle {
     id: sidebarRoot
@@ -158,12 +159,12 @@ Rectangle {
                         readonly property bool anyDragHover: sidebarDropTarget.activeDragHover || appDropTarget.activeAppDragHover
                         readonly property bool anyDropAllowed: appDropTarget.activeAppDragHover ? appDropTarget.appDropAllowed : sidebarDropTarget.dropAllowed
                         color: sidebarItemRect.anyDragHover
-                               ? (sidebarItemRect.anyDropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                               ? (sidebarItemRect.anyDropAllowed ? appWin.selectedBg : Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.16))
                                : (sidebarItemRect.isCurrent
                                   ? appWin.selectedBg
                                   : (sbMouse.pressed ? appWin.pressBg : (sbMouse.containsMouse ? appWin.hoverBg : "transparent")))
                         border.color: sidebarItemRect.anyDragHover
-                                      ? (sidebarItemRect.anyDropAllowed ? appWin.accentColor : "#FF453A")
+                                      ? (sidebarItemRect.anyDropAllowed ? appWin.accentColor : appWin.errorColor)
                                       : "transparent"
                         border.width: sidebarItemRect.anyDragHover ? 2 : 0
                         Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
@@ -327,11 +328,14 @@ Rectangle {
                                 radius: 5
                                 Layout.alignment: Qt.AlignVCenter
                                 color: mountMouse.pressed ? appWin.pressBg : (mountMouse.containsMouse ? appWin.hoverBg : "transparent")
-                                ToolTip.visible: mountMouse.containsMouse
-                                ToolTip.text: modelData.sizeStr && modelData.sizeStr.length > 0
-                                              ? ("Mount " + modelData.label + " (" + modelData.sizeStr + ")")
-                                              : ("Mount " + modelData.label)
-                                ToolTip.delay: 350
+                                TinexusToolTip {
+                                    darkMode: appWin.isDark
+                                    visible: mountMouse.containsMouse
+                                    text: modelData.sizeStr && modelData.sizeStr.length > 0
+                                          ? ("Mount " + modelData.label + " (" + modelData.sizeStr + ")")
+                                          : ("Mount " + modelData.label)
+                                    delay: 350
+                                }
 
                                 TinexusVectorIcon {
                                     anchors.centerIn: parent
@@ -364,11 +368,14 @@ Rectangle {
                                 color: ejectMouse.pressed
                                        ? appWin.pressBg
                                        : (ejectMouse.containsMouse ? appWin.hoverBg : "transparent")
-                                ToolTip.visible: ejectMouse.containsMouse
-                                ToolTip.text: modelData.sizeStr && modelData.sizeStr.length > 0
-                                              ? ("Eject " + modelData.label + " (" + modelData.sizeStr + ")")
-                                              : ("Eject " + modelData.label)
-                                ToolTip.delay: 350
+                                TinexusToolTip {
+                                    darkMode: appWin.isDark
+                                    visible: ejectMouse.containsMouse
+                                    text: modelData.sizeStr && modelData.sizeStr.length > 0
+                                          ? ("Eject " + modelData.label + " (" + modelData.sizeStr + ")")
+                                          : ("Eject " + modelData.label)
+                                    delay: 350
+                                }
 
                                 TinexusVectorIcon {
                                     anchors.centerIn: parent

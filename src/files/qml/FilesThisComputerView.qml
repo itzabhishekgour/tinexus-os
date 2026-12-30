@@ -666,9 +666,12 @@ Rectangle {
                                 color: ejMouse.containsMouse ? appWin.pressBg : "transparent"
                                 border.color: activeFocus ? appWin.accentColor : "transparent"
                                 border.width: activeFocus ? 2 : 0
-                                ToolTip.visible: ejMouse.containsMouse
-                                ToolTip.text: "Safely Eject"
-                                ToolTip.delay: 300
+                                TinexusToolTip {
+                                    darkMode: appWin.isDark
+                                    visible: ejMouse.containsMouse
+                                    text: "Safely Eject"
+                                    delay: 300
+                                }
                                 Keys.onReturnPressed: if (typeof bridge !== "undefined") bridge.ejectDevice(driveCard.modelData.mountPath || "", driveCard.modelData.deviceNode || "")
                                 Keys.onEnterPressed: if (typeof bridge !== "undefined") bridge.ejectDevice(driveCard.modelData.mountPath || "", driveCard.modelData.deviceNode || "")
                                 Keys.onSpacePressed: if (typeof bridge !== "undefined") bridge.ejectDevice(driveCard.modelData.mountPath || "", driveCard.modelData.deviceNode || "")

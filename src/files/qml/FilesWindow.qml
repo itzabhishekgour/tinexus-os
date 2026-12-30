@@ -43,8 +43,8 @@ Window {
     readonly property color borderSubtle: pal.borderHairline
     readonly property color hoverBg: pal.hoverFill
     readonly property color pressBg: pal.pressedFill
-    readonly property color selectedBg: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.30 : 0.22)
-    readonly property color selectedBorder: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.70 : 0.58)
+    readonly property color selectedBg: acc.selected_tint
+    readonly property color selectedBorder: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.55 : 0.45)
     readonly property color menuBg: pal.bgCard
     readonly property color modalBg: pal.bgCard
     readonly property color errorColor: pal.error

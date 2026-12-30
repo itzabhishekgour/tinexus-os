@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 Rectangle {
     id: universalInspector
@@ -328,11 +329,14 @@ Rectangle {
 
                     Rectangle {
                         width: 26; height: 26; radius: 6
-                        color: inspTrashMouse.pressed ? appWin.pressBg : (inspTrashMouse.containsMouse ? Qt.rgba(1, 0.27, 0.23, 0.14) : appWin.inputBg)
+                        color: inspTrashMouse.pressed ? appWin.pressBg : (inspTrashMouse.containsMouse ? Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.14) : appWin.inputBg)
                         border.color: appWin.borderSubtle; border.width: 1
-                        ToolTip.visible: inspTrashMouse.containsMouse
-                        ToolTip.text: (typeof bridge !== "undefined" && bridge.isInTrash) ? "Delete Permanently" : "Move to Trash"
-                        ToolTip.delay: 350
+                        TinexusToolTip {
+                            darkMode: appWin.isDark
+                            visible: inspTrashMouse.containsMouse
+                            text: (typeof bridge !== "undefined" && bridge.isInTrash) ? "Delete Permanently" : "Move to Trash"
+                            delay: 350
+                        }
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: (typeof bridge !== "undefined" && bridge.isInTrash) ? "actions/empty-trash" : "actions/delete"

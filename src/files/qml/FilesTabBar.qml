@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ColumnLayout {
     id: tabBannerRoot
@@ -174,9 +175,12 @@ ColumnLayout {
                 border.color: newTabMouse.containsMouse ? appWin.borderSubtle : "transparent"
                 border.width: 1
                 Layout.alignment: Qt.AlignVCenter
-                ToolTip.visible: newTabMouse.containsMouse
-                ToolTip.text: "New Tab (Ctrl+T)"
-                ToolTip.delay: 400
+                TinexusToolTip {
+                    darkMode: appWin.isDark
+                    visible: newTabMouse.containsMouse
+                    text: "New Tab (Ctrl+T)"
+                    delay: 400
+                }
 
                 TinexusVectorIcon {
                     anchors.centerIn: parent

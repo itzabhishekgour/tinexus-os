@@ -103,9 +103,13 @@ Rectangle {
                    ? appWin.selectedBg
                    : (sbToggleMouse.pressed ? appWin.pressBg : (sbToggleMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-            ToolTip.visible: sbToggleMouse.containsMouse
-            ToolTip.text: "Toggle Sidebar (Ctrl+B)"
-            ToolTip.delay: 400
+            TinexusToolTip {
+                objectName: "sidebarToggleToolTip"
+                darkMode: appWin.isDark
+                visible: sbToggleMouse.containsMouse
+                text: "Toggle Sidebar (Ctrl+B)"
+                delay: 400
+            }
             TinexusVectorIcon {
                 anchors.centerIn: parent
                 name: "inspector"
@@ -136,9 +140,12 @@ Rectangle {
                        ? (bMouse.pressed ? appWin.pressBg : (bMouse.containsMouse ? appWin.hoverBg : "transparent"))
                        : "transparent"
                 opacity: (typeof bridge !== "undefined" && bridge.canGoBack) ? 1.0 : 0.35
-                ToolTip.visible: bMouse.containsMouse && bMouse.enabled
-                ToolTip.text: "Back (Alt+Left)"
-                ToolTip.delay: 400
+                TinexusToolTip {
+                    darkMode: appWin.isDark
+                    visible: bMouse.containsMouse && bMouse.enabled
+                    text: "Back (Alt+Left)"
+                    delay: 400
+                }
                 TinexusVectorIcon {
                     anchors.centerIn: parent
                     name: "back"
@@ -158,9 +165,12 @@ Rectangle {
                        ? (fMouse.pressed ? appWin.pressBg : (fMouse.containsMouse ? appWin.hoverBg : "transparent"))
                        : "transparent"
                 opacity: (typeof bridge !== "undefined" && bridge.canGoForward) ? 1.0 : 0.35
-                ToolTip.visible: fMouse.containsMouse && fMouse.enabled
-                ToolTip.text: "Forward (Alt+Right)"
-                ToolTip.delay: 400
+                TinexusToolTip {
+                    darkMode: appWin.isDark
+                    visible: fMouse.containsMouse && fMouse.enabled
+                    text: "Forward (Alt+Right)"
+                    delay: 400
+                }
                 TinexusVectorIcon {
                     anchors.centerIn: parent
                     name: "forward"
@@ -359,10 +369,10 @@ Rectangle {
                                     radius: 5
                                     anchors.verticalCenter: parent.verticalCenter
                                     color: crumbDropTarget.activeDragHover
-                                           ? (crumbDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                                           ? (crumbDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.16))
                                            : (crumbMouse.containsMouse ? appWin.hoverBg : "transparent")
                                     border.color: crumbDropTarget.activeDragHover
-                                                  ? (crumbDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
+                                                  ? (crumbDropTarget.dropAllowed ? appWin.accentColor : appWin.errorColor)
                                                   : "transparent"
                                     border.width: crumbDropTarget.activeDragHover ? 1.5 : 0
 
@@ -510,9 +520,12 @@ Rectangle {
                             color: isActive ? appWin.accentColor : appWin.textSecondary
                         }
 
-                        ToolTip.visible: segMouse.containsMouse
-                        ToolTip.text: modelData.tip
-                        ToolTip.delay: 400
+                        TinexusToolTip {
+                            darkMode: appWin.isDark
+                            visible: segMouse.containsMouse
+                            text: modelData.tip
+                            delay: 400
+                        }
 
                         MouseArea {
                             id: segMouse
@@ -541,9 +554,12 @@ Rectangle {
                    ? appWin.selectedBg
                    : (sortMouse.pressed ? appWin.pressBg : (sortMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-            ToolTip.visible: sortMouse.containsMouse
-            ToolTip.text: "Sort By"
-            ToolTip.delay: 400
+            TinexusToolTip {
+                darkMode: appWin.isDark
+                visible: sortMouse.containsMouse
+                text: "Sort By"
+                delay: 400
+            }
 
             TinexusVectorIcon {
                 anchors.centerIn: parent
@@ -578,9 +594,13 @@ Rectangle {
             color: activePreview ? appWin.selectedBg
                                  : (prevToggleMouse.pressed ? appWin.pressBg : (prevToggleMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-            ToolTip.visible: prevToggleMouse.containsMouse
-            ToolTip.text: "Toggle Preview Inspector (Ctrl+I)"
-            ToolTip.delay: 400
+            TinexusToolTip {
+                objectName: "inspectorToggleToolTip"
+                darkMode: appWin.isDark
+                visible: prevToggleMouse.containsMouse
+                text: "Toggle Preview Inspector (Ctrl+I)"
+                delay: 400
+            }
             TinexusVectorIcon {
                 anchors.centerIn: parent
                 name: "inspector"
@@ -601,9 +621,12 @@ Rectangle {
                    ? appWin.selectedBg
                    : (moreMouse.pressed ? appWin.pressBg : (moreMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-            ToolTip.visible: moreMouse.containsMouse
-            ToolTip.text: "More Actions"
-            ToolTip.delay: 400
+            TinexusToolTip {
+                darkMode: appWin.isDark
+                visible: moreMouse.containsMouse
+                text: "More Actions"
+                delay: 400
+            }
 
             TinexusVectorIcon {
                 anchors.centerIn: parent
@@ -636,9 +659,12 @@ Rectangle {
                    ? appWin.selectedBg
                    : (sBtnMouse.pressed ? appWin.pressBg : (sBtnMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-            ToolTip.visible: sBtnMouse.containsMouse
-            ToolTip.text: "Search (Ctrl+F)"
-            ToolTip.delay: 400
+            TinexusToolTip {
+                darkMode: appWin.isDark
+                visible: sBtnMouse.containsMouse
+                text: "Search (Ctrl+F)"
+                delay: 400
+            }
 
             TinexusVectorIcon {
                 anchors.centerIn: parent
