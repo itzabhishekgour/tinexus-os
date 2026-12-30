@@ -284,6 +284,58 @@ Item {
                         }
                     }
                 }
+
+                Rectangle {
+                    id: clearTagBtn
+                    objectName: "contextMenuClearTagBtn"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: clearTagLbl.implicitWidth + 10
+                    height: 18
+                    radius: 9
+                    readonly property bool hasAnyTag: {
+                        if (typeof bridge === "undefined") return false;
+                        const _rev = bridge.tagRevision;
+                        if (bridge.selectedCount > 1) {
+                            const paths = bridge.selectedPaths;
+                            for (let i = 0; i < paths.length; ++i) {
+                                if (bridge.getTagForItem(paths[i]) !== "") return true;
+                            }
+                            return false;
+                        }
+                        return appWin.contextMenuTarget !== "" && bridge.getTagForItem(appWin.contextMenuTarget) !== "";
+                    }
+                    visible: hasAnyTag
+                    color: clearTagMouse.pressed ? appWin.pressBg : (clearTagMouse.containsMouse ? appWin.hoverBg : "transparent")
+                    border.color: clearTagMouse.containsMouse ? appWin.textSecondary : appWin.borderSubtle
+                    border.width: 1
+
+                    Text {
+                        id: clearTagLbl
+                        anchors.centerIn: parent
+                        text: "Clear"
+                        color: clearTagMouse.containsMouse ? appWin.textPrimary : appWin.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 10
+                        font.weight: Font.Medium
+                    }
+
+                    MouseArea {
+                        id: clearTagMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (typeof bridge !== "undefined") {
+                                if (bridge.selectedCount > 1) {
+                                    bridge.setTagOnSelected("");
+                                } else if (appWin.contextMenuTarget !== "") {
+                                    bridge.setTagOnItem(appWin.contextMenuTarget, "");
+                                }
+                            }
+                            appWin.contextMenuVisible = false;
+                        }
+                    }
+                }
             }
         }
     }
