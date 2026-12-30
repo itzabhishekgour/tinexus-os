@@ -2,9 +2,12 @@
 #include "files/file_operations.hpp"
 #include "files/trash_manager.hpp"
 #include <fcntl.h>
+#include <linux/fs.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -119,13 +122,28 @@ void fsync_dir_best_effort(const fs::path& dir) noexcept {
 }
 
 std::string make_unique_sibling_name(const fs::path& dir, const std::string& prefix) {
-    static uint64_t s_counter = 0;
+    static std::atomic<uint64_t> s_counter{0};
     for (int i = 0; i < 10000; ++i) {
+        const uint64_t seq = ++s_counter;
         const std::string name = prefix + std::to_string(::getpid()) + "." +
-                                 std::to_string(++s_counter) + "." + std::to_string(i);
+                                 std::to_string(seq) + "." + std::to_string(i);
         if (!exists_nofollow(dir / name)) return name;
     }
     return prefix + std::to_string(::getpid()) + ".tmp";
+}
+
+int rename_noreplace(const fs::path& src, const fs::path& dst) noexcept {
+#ifdef SYS_renameat2
+    if (::syscall(SYS_renameat2, AT_FDCWD, src.c_str(), AT_FDCWD, dst.c_str(), RENAME_NOREPLACE) == 0) {
+        return 0;
+    }
+    if (errno != ENOSYS && errno != EINVAL) {
+        return errno;
+    }
+#endif
+    if (exists_nofollow(dst)) return EEXIST;
+    if (::rename(src.c_str(), dst.c_str()) == 0) return 0;
+    return errno;
 }
 
 // Roll back only entries created by this operation; NEVER delete a pre-existing directory.
@@ -292,8 +310,13 @@ OperationResult copy_regular_file_atomic(
     const std::string cur_file_name = src.filename().string();
     auto last_emit = std::chrono::steady_clock::time_point{};
 
+    int delay_ms = 0;
+#if !defined(NDEBUG) || defined(TINEXUS_DEV_BUILD)
     const char* delay_env = std::getenv("TINEXUS_COPY_CHUNK_DELAY_MS");
-    const int delay_ms = (delay_env && *delay_env) ? std::atoi(delay_env) : 0;
+    if (delay_env && *delay_env) {
+        delay_ms = std::clamp(std::atoi(delay_env), 0, 500);
+    }
+#endif
 
     auto emit_prog = [&](bool force) {
         if (!on_progress) return;
@@ -403,7 +426,9 @@ OperationResult copy_path_internal(
     ConflictCallback on_conflict,
     const fs::path* explicit_target,
     bool* out_had_skip,
-    bool* out_incomplete
+    bool* out_incomplete,
+    std::vector<fs::path>* out_copied_src_files = nullptr,
+    std::vector<fs::path>* out_copied_src_dirs = nullptr
 ) {
     if (out_had_skip) *out_had_skip = false;
     if (out_incomplete) *out_incomplete = false;
@@ -473,7 +498,9 @@ OperationResult copy_path_internal(
     }
 
     if (is_symlink) {
-        return copy_symlink_atomic(src, target);
+        auto res = copy_symlink_atomic(src, target);
+        if (res.success && out_copied_src_files) out_copied_src_files->push_back(src);
+        return res;
     }
 
     if (!is_dir) {
@@ -487,6 +514,9 @@ OperationResult copy_path_internal(
         uint64_t transferred = 0;
         auto res = copy_regular_file_atomic(src, target, stop_token, on_progress, transferred, total_bytes,
                                             std::chrono::steady_clock::now(), 0, 1);
+        if (res.success && out_copied_src_files) {
+            out_copied_src_files->push_back(src);
+        }
         if (res.success && on_progress) {
             on_progress({transferred, total_bytes, 1.0, 0.0, src.filename().string(), 1, 1});
         }
@@ -528,6 +558,26 @@ OperationResult copy_path_internal(
     bool had_skip = false;
     bool had_error = false;
     std::string first_error;
+    // Inner file/symlink -> directory replacements staged as backups until copy succeeds.
+    std::vector<std::pair<fs::path, fs::path>> staged_inner_backups;
+
+    auto rollback_inner_backups = [&]() noexcept {
+        for (auto bit = staged_inner_backups.rbegin(); bit != staged_inner_backups.rend(); ++bit) {
+            std::error_code rm_ec;
+            if (is_dir_nofollow(bit->second)) {
+                fs::remove_all(bit->second, rm_ec);
+            }
+            ::rename(bit->first.c_str(), bit->second.c_str());
+        }
+        staged_inner_backups.clear();
+    };
+    auto commit_inner_backups = [&]() noexcept {
+        for (const auto& b : staged_inner_backups) {
+            std::error_code rm_ec;
+            fs::remove_all(b.first, rm_ec);
+        }
+        staged_inner_backups.clear();
+    };
 
     // Do NOT pass skip_permission_denied silently: detect unreadable directories explicitly.
     ec.clear();
@@ -541,6 +591,7 @@ OperationResult copy_path_internal(
     while (it != end) {
         if (stop_token.stop_requested()) {
             cleanup_created_entries(target, target_dir_existed, created_files, created_dirs);
+            rollback_inner_backups();
             return {false, "Operation cancelled by user.", {}};
         }
 
@@ -576,7 +627,10 @@ OperationResult copy_path_internal(
         fs::path dest_item = target / rel;
 
         if (st.type() == fs::file_type::directory) {
+            if (out_copied_src_dirs) out_copied_src_dirs->push_back(cur_src);
             if (!is_dir_nofollow(dest_item)) {
+                bool staged_replace_here = false;
+                fs::path backup_path;
                 if (exists_nofollow(dest_item)) {
                     // Existing file/symlink colliding with directory inside merge.
                     if (on_conflict) {
@@ -585,35 +639,72 @@ OperationResult copy_path_internal(
                         auto resolution = on_conflict(info, stop_token);
                         if (stop_token.stop_requested() || resolution == ConflictResolution::Abort) {
                             cleanup_created_entries(target, target_dir_existed, created_files, created_dirs);
+                            rollback_inner_backups();
                             return {false, "Operation cancelled by user.", {}};
                         }
                         if (resolution == ConflictResolution::Skip) {
                             had_skip = true;
                             it.disable_recursion_pending();
+                            ec.clear();
                             it.increment(ec);
+                            if (ec) {
+                                had_error = true;
+                                if (first_error.empty()) first_error = describe_errno(ec.value(), "Cannot read subfolder");
+                                break;
+                            }
                             continue;
                         }
                         if (resolution == ConflictResolution::KeepBoth) {
                             dest_item = FileOperations::get_unique_destination_path(dest_item.parent_path(), dest_item.filename().string());
                         } else if (resolution == ConflictResolution::Replace) {
-                            std::error_code rm_ec;
-                            fs::remove(dest_item, rm_ec);
+                            // Stage existing file/symlink aside instead of deleting before copy succeeds.
+                            backup_path = dest_item.parent_path() / make_unique_sibling_name(dest_item.parent_path(), ".tinexus-bak.");
+                            if (::rename(dest_item.c_str(), backup_path.c_str()) != 0) {
+                                had_error = true;
+                                if (first_error.empty()) first_error = describe_errno(errno, "Failed to replace existing item");
+                                it.disable_recursion_pending();
+                                ec.clear();
+                                it.increment(ec);
+                                if (ec) {
+                                    if (first_error.empty()) first_error = describe_errno(ec.value(), "Cannot read subfolder");
+                                    break;
+                                }
+                                continue;
+                            }
+                            staged_replace_here = true;
                         }
                     } else {
                         had_error = true;
                         if (first_error.empty()) first_error = "Destination contains a file where a directory is expected.";
                         it.disable_recursion_pending();
+                        ec.clear();
                         it.increment(ec);
+                        if (ec) {
+                            if (first_error.empty()) first_error = describe_errno(ec.value(), "Cannot read subfolder");
+                            break;
+                        }
                         continue;
                     }
                 }
                 entry_ec.clear();
                 if (!fs::create_directories(dest_item, entry_ec) && entry_ec) {
+                    if (staged_replace_here) {
+                        ::rename(backup_path.c_str(), dest_item.c_str());
+                    }
                     had_error = true;
                     if (first_error.empty()) first_error = describe_errno(entry_ec.value(), "Failed to create subfolder");
                     it.disable_recursion_pending();
                 } else if (!entry_ec) {
                     created_dirs.push_back(dest_item);
+                    if (staged_replace_here) {
+                        staged_inner_backups.emplace_back(std::move(backup_path), dest_item);
+                    }
+                } else if (staged_replace_here) {
+                    // Directory already existed unexpectedly — restore backup and report error.
+                    ::rename(backup_path.c_str(), dest_item.c_str());
+                    had_error = true;
+                    if (first_error.empty()) first_error = "Destination directory unexpectedly appeared during replace.";
+                    it.disable_recursion_pending();
                 }
             }
         } else if (st.type() == fs::file_type::symlink || st.type() == fs::file_type::regular) {
@@ -626,6 +717,7 @@ OperationResult copy_path_internal(
                     auto resolution = on_conflict(info, stop_token);
                     if (stop_token.stop_requested() || resolution == ConflictResolution::Abort) {
                         cleanup_created_entries(target, target_dir_existed, created_files, created_dirs);
+                        rollback_inner_backups();
                         return {false, "Operation cancelled by user.", {}};
                     }
                     if (resolution == ConflictResolution::Skip) {
@@ -650,12 +742,14 @@ OperationResult copy_path_internal(
                 if (!item_res.success) {
                     if (stop_token.stop_requested()) {
                         cleanup_created_entries(target, target_dir_existed, created_files, created_dirs);
+                        rollback_inner_backups();
                         return {false, "Operation cancelled by user.", {}};
                     }
                     had_error = true;
                     if (first_error.empty()) first_error = item_res.error_message;
                 } else {
                     ++items_done;
+                    if (out_copied_src_files) out_copied_src_files->push_back(cur_src);
                     if (!dest_existed) {
                         created_files.push_back(dest_item);
                     }
@@ -677,6 +771,7 @@ OperationResult copy_path_internal(
     }
 
     if (had_error) {
+        rollback_inner_backups();
         if (target_existed_as_file_or_link) {
             std::error_code rm_ec;
             fs::remove_all(target, rm_ec);
@@ -685,6 +780,8 @@ OperationResult copy_path_internal(
         if (out_incomplete) *out_incomplete = true;
         return {false, first_error.empty() ? "Some items could not be copied." : first_error, final_target};
     }
+
+    commit_inner_backups();
 
     if (target_existed_as_file_or_link) {
         replaced_backup = dest_dir / make_unique_sibling_name(dest_dir, ".tinexus-bak.");
@@ -742,13 +839,25 @@ OperationResult FileOperations::create_folder(const fs::path& parent_dir, const 
     if (!fs::exists(parent_dir, ec) || !fs::is_directory(parent_dir, ec)) {
         return {false, "Parent directory does not exist or is not a directory.", {}};
     }
-
-    fs::path target = get_unique_destination_path(parent_dir, base_name);
-    if (!fs::create_directory(target, ec)) {
-        return {false, describe_errno(ec.value(), "Cannot create folder"), {}};
+    if (base_name.empty() || base_name == "." || base_name == ".." || base_name.find('/') != std::string::npos) {
+        return {false, "Invalid folder name.", {}};
     }
 
-    return {true, "", target};
+    const fs::path base_p(base_name);
+    const std::string stem = base_p.stem().string();
+    const std::string ext = base_p.extension().string();
+
+    for (int attempt = 0; attempt < 10000; ++attempt) {
+        fs::path target = (attempt == 0)
+            ? get_unique_destination_path(parent_dir, base_name)
+            : (parent_dir / (stem + " (" + std::to_string(attempt) + ")" + ext));
+        if (::mkdir(target.c_str(), 0755) == 0) {
+            return {true, "", target};
+        }
+        if (errno == EEXIST) continue;
+        return {false, describe_errno(errno, "Cannot create folder"), {}};
+    }
+    return {false, "Failed to find an unused destination folder name.", {}};
 }
 
 OperationResult FileOperations::create_file(const fs::path& parent_dir, const std::string& base_name) {
@@ -792,14 +901,9 @@ OperationResult FileOperations::rename_path(const fs::path& old_path, const std:
     }
 
     fs::path target = old_path.parent_path() / new_name;
-    if (exists_nofollow(target)) {
-        return {false, "An item with that name already exists.", {}};
-    }
-
-    std::error_code ec;
-    fs::rename(old_path, target, ec);
-    if (ec) {
-        return {false, describe_errno(ec.value(), "Failed to rename"), {}};
+    const int rerr = rename_noreplace(old_path, target);
+    if (rerr != 0) {
+        return {false, describe_errno(rerr, "Failed to rename"), {}};
     }
 
     return {true, "", target};
@@ -952,8 +1056,11 @@ OperationResult FileOperations::move_path(
 
     bool had_skip = false;
     bool incomplete = false;
+    std::vector<fs::path> copied_src_files;
+    std::vector<fs::path> copied_src_dirs;
     auto copy_res = copy_path_internal(src, dest_dir, stop_token, on_progress, on_conflict,
-                                       &target, &had_skip, &incomplete);
+                                       &target, &had_skip, &incomplete,
+                                       &copied_src_files, &copied_src_dirs);
     if (!copy_res.success) {
         return copy_res;
     }
@@ -962,10 +1069,32 @@ OperationResult FileOperations::move_path(
         return {false, "Some items were skipped or could not be copied; source was kept intact.", copy_res.resulting_path};
     }
 
+    // Remove only the entries that were actually copied; files added mid-copy stay intact.
     std::error_code rm_ec;
-    fs::remove_all(src, rm_ec);
-    if (rm_ec) {
-        return {false, describe_errno(rm_ec.value(), "Copied successfully, but failed to remove source"), copy_res.resulting_path};
+    bool had_leftover = false;
+    for (auto rit = copied_src_files.rbegin(); rit != copied_src_files.rend(); ++rit) {
+        rm_ec.clear();
+        fs::remove(*rit, rm_ec);
+        if (rm_ec && rm_ec != std::errc::no_such_file_or_directory) {
+            return {false, describe_errno(rm_ec.value(), "Copied successfully, but failed to remove source file"), copy_res.resulting_path};
+        }
+    }
+    for (auto rit = copied_src_dirs.rbegin(); rit != copied_src_dirs.rend(); ++rit) {
+        rm_ec.clear();
+        if (!fs::remove(*rit, rm_ec)) {
+            if (rm_ec == std::errc::directory_not_empty) {
+                had_leftover = true;
+            }
+        }
+    }
+    if (is_dir_nofollow(src)) {
+        rm_ec.clear();
+        if (!fs::remove(src, rm_ec) && rm_ec == std::errc::directory_not_empty) {
+            had_leftover = true;
+        }
+    }
+    if (had_leftover) {
+        return {false, "Copied successfully, but new files appeared in source folder; source was kept.", copy_res.resulting_path};
     }
     return copy_res;
 }
@@ -1008,8 +1137,11 @@ OperationResult move_path_exact_verified(const fs::path& src, const fs::path& ex
 
     bool had_skip = false;
     bool incomplete = false;
+    std::vector<fs::path> copied_src_files;
+    std::vector<fs::path> copied_src_dirs;
     auto copy_res = copy_path_internal(src, dest_dir, {}, nullptr, nullptr,
-                                       &exact_target, &had_skip, &incomplete);
+                                       &exact_target, &had_skip, &incomplete,
+                                       &copied_src_files, &copied_src_dirs);
     if (!copy_res.success) {
         return copy_res;
     }
@@ -1018,9 +1150,24 @@ OperationResult move_path_exact_verified(const fs::path& src, const fs::path& ex
     }
 
     std::error_code rm_ec;
-    fs::remove_all(src, rm_ec);
-    if (rm_ec) {
-        return {false, describe_errno(rm_ec.value(), "Copied successfully, but failed to remove source"), copy_res.resulting_path};
+    bool had_leftover = false;
+    for (auto rit = copied_src_files.rbegin(); rit != copied_src_files.rend(); ++rit) {
+        rm_ec.clear();
+        fs::remove(*rit, rm_ec);
+        if (rm_ec && rm_ec != std::errc::no_such_file_or_directory) {
+            return {false, describe_errno(rm_ec.value(), "Copied successfully, but failed to remove source file"), copy_res.resulting_path};
+        }
+    }
+    for (auto rit = copied_src_dirs.rbegin(); rit != copied_src_dirs.rend(); ++rit) {
+        rm_ec.clear();
+        if (!fs::remove(*rit, rm_ec) && rm_ec == std::errc::directory_not_empty) had_leftover = true;
+    }
+    if (is_dir_nofollow(src)) {
+        rm_ec.clear();
+        if (!fs::remove(src, rm_ec) && rm_ec == std::errc::directory_not_empty) had_leftover = true;
+    }
+    if (had_leftover) {
+        return {false, "Copied successfully, but new files appeared in source folder; source was kept.", copy_res.resulting_path};
     }
     return copy_res;
 }

@@ -17,6 +17,7 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 #include <vector>
+#include <deque>
 #include <thread>
 #include <condition_variable>
 #include <mutex>
@@ -94,6 +95,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
     Q_PROPERTY(bool isSearchFinished READ isSearchFinished NOTIFY searchFinishedChanged)
+    Q_PROPERTY(bool searchTruncated READ searchTruncated NOTIFY searchFinishedChanged)
     Q_PROPERTY(QString searchTypeFilter READ searchTypeFilter NOTIFY searchFiltersChanged)
     Q_PROPERTY(QString searchSizeFilter READ searchSizeFilter NOTIFY searchFiltersChanged)
     Q_PROPERTY(QString searchDateFilter READ searchDateFilter NOTIFY searchFiltersChanged)
@@ -197,6 +199,7 @@ public:
     void setSearchQuery(const QString& q);
     int searchResultCount() const { return static_cast<int>(m_searchEntries.size()); }
     bool isSearchFinished() const { return m_searchFinished; }
+    bool searchTruncated() const { return m_searchTruncated; }
 
     Q_INVOKABLE void startSearch(const QString& query, bool recursive = true);
     Q_INVOKABLE void clearSearch();
@@ -510,6 +513,8 @@ private:
         int itemsDone{0};
         int itemsTotal{0};
         bool dirty{true};
+        // Per-operation conflict policy (guarded by m_conflictMutex)
+        BatchConflictPolicy batchConflictPolicy{BatchConflictPolicy::AskEach};
     };
 
     std::vector<std::shared_ptr<ActiveOpEntry>> m_activeOps;
@@ -542,26 +547,34 @@ private:
     QString m_operationSpeedStr;
     QString m_currentOperationName;
 
-    // Phase 2B: Conflict resolution synchronization
-    std::condition_variable_any m_conflictCv;
+    // Phase 2B: Per-operation conflict resolution queue (no cross-op clobbering)
+    struct PendingConflict {
+        std::shared_ptr<ActiveOpEntry> op;
+        QVariantMap details;
+        bool isTypeMismatch{false};
+        bool resolved{false};
+        ConflictResolution resolution{ConflictResolution::Skip};
+        std::condition_variable_any cv;
+    };
     std::mutex m_conflictMutex;
-    bool m_conflictResolved{false};
-    ConflictResolution m_chosenResolution{ConflictResolution::Skip};
-    BatchConflictPolicy m_batchConflictPolicy{BatchConflictPolicy::AskEach};
+    std::deque<std::shared_ptr<PendingConflict>> m_conflictQueue;
+    BatchConflictPolicy m_defaultBatchConflictPolicy{BatchConflictPolicy::AskEach};
     bool m_conflictDialogVisible{false};
     QVariantMap m_conflictDetails;
     bool m_applyToAll{false};
+    void syncConflictDialogFromQueue();
 
-    // Search & D-Bus: Background search worker & state
-    std::jthread m_searchThread;
+    // Search & D-Bus: Background search worker & state (non-blocking cancel via stopFlag)
+    std::shared_ptr<std::atomic<bool>> m_searchStopFlag;
     bool m_isSearching{false};
     bool m_searchFinished{true};
+    bool m_searchTruncated{false};
     QString m_searchQuery;
     QString m_searchTypeFilter{QStringLiteral("all")};
     QString m_searchSizeFilter{QStringLiteral("any")};
     QString m_searchDateFilter{QStringLiteral("any")};
     uint64_t m_searchGeneration{0};
-    std::jthread m_sizeThread;
+    std::shared_ptr<std::atomic<bool>> m_sizeStopFlag;
     uint64_t m_sizeGeneration{0};
     QString m_computedFolderSizePath;
     QString m_computedFolderSizeStr;
@@ -635,6 +648,7 @@ private:
         FilesBridge* owner{nullptr};
     };
     std::shared_ptr<StorageAliveGuard> m_storageAlive{std::make_shared<StorageAliveGuard>()};
+    std::atomic<bool> m_unmountedRefreshInFlight{false};
 
     // Monotonic generation counter to drop stale worker callbacks after Cancel (H-21).
     std::atomic<uint64_t> m_opGeneration{0};
