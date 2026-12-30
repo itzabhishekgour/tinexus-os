@@ -8,20 +8,58 @@ import QtQuick.Layouts
 
 Rectangle {
     id: sidebarRoot
+    objectName: "filesSidebar"
     required property var appWin
 
-    Layout.preferredWidth: 204
-    Layout.minimumWidth: 204
-    Layout.maximumWidth: 204
+    readonly property int targetWidth: (typeof bridge !== "undefined") ? bridge.sidebarWidth : 204
+    Layout.preferredWidth: targetWidth
+    Layout.minimumWidth: targetWidth
+    Layout.maximumWidth: targetWidth
     Layout.fillHeight: true
     color: appWin.sidebarBg
+    z: 10
 
     Rectangle {
+        id: sidebarDivider
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: 1
-        color: appWin.borderSubtle
+        width: resizeMouse.pressed ? 2 : 1
+        color: (resizeMouse.containsMouse || resizeMouse.pressed) ? appWin.accentColor : appWin.borderSubtle
+        z: 5
+        Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
+    }
+
+    MouseArea {
+        id: resizeMouse
+        objectName: "sidebarResizeHandle"
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        anchors.rightMargin: -3
+        width: 7
+        z: 20
+        hoverEnabled: true
+        preventStealing: true
+        cursorShape: Qt.SplitHCursor
+        property real dragStartGlobalX: 0
+        property int dragStartWidth: 204
+
+        onPressed: function(mouse) {
+            dragStartGlobalX = resizeMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y).x;
+            dragStartWidth = sidebarRoot.targetWidth;
+        }
+        onPositionChanged: function(mouse) {
+            if (!pressed || typeof bridge === "undefined") return;
+            var curX = resizeMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y).x;
+            var nextW = Math.round(dragStartWidth + (curX - dragStartGlobalX));
+            bridge.setSidebarWidth(nextW);
+        }
+        onDoubleClicked: {
+            if (typeof bridge !== "undefined") {
+                bridge.resetSidebarWidth();
+            }
+        }
     }
 
     ScrollView {

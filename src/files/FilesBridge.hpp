@@ -115,6 +115,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoStateChanged)
     Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY undoStateChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY previewVisibleChanged)
+    Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarStateChanged)
 
     // Tabs: Multi-Tab Navigation
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
@@ -226,6 +227,9 @@ public:
     QString addressError() const { return m_addressError; }
     Q_INVOKABLE void clearAddressError();
     bool previewVisible() const { return m_previewVisible; }
+    int sidebarWidth() const { return m_sidebarWidth; }
+    Q_INVOKABLE void setSidebarWidth(int width);
+    Q_INVOKABLE void resetSidebarWidth();
     Q_INVOKABLE void setPreviewVisible(bool visible);
     Q_INVOKABLE void togglePreview();
     Q_INVOKABLE QVariantMap getOpenWithApps(const QString& path);
@@ -437,6 +441,7 @@ signals:
     void inlineRenamePathChanged();
     void undoStateChanged();
     void previewVisibleChanged();
+    void sidebarStateChanged();
 
     // Tab signals
     void tabsChanged();
@@ -686,6 +691,9 @@ private:
     std::vector<FavoriteEntry> m_favorites;
     void loadFavorites();
     void saveFavorites() const;
+    int m_sidebarWidth{204};
+    void loadSidebarState();
+    void saveSidebarState() const;
 
     struct UnmountedVolume {
         QString label;

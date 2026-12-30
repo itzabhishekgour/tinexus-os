@@ -160,6 +160,16 @@ QString favorites_config_path() {
     return cfg + QStringLiteral("/tinexus/files_favorites.json");
 }
 
+QString sidebar_ui_state_path() {
+    QString cfg = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (cfg.isEmpty()) {
+        QString home = qEnvironmentVariable("HOME");
+        if (home.isEmpty()) home = QDir::homePath();
+        cfg = home + QStringLiteral("/.config");
+    }
+    return cfg + QStringLiteral("/tinexus/files_ui_state.json");
+}
+
 QString xdg_config_home_dir() {
     QString cfg = qEnvironmentVariable("XDG_CONFIG_HOME");
     if (cfg.isEmpty()) {
@@ -468,6 +478,7 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
     }
     loadFolderViewPrefs();
     loadFavorites();
+    loadSidebarState();
     QString home = homePath();
     for (const auto& sub : {QStringLiteral("/Desktop"), QStringLiteral("/Documents"), QStringLiteral("/Downloads"), QStringLiteral("/Pictures"), QStringLiteral("/Videos")}) {
         QDir().mkpath(home + sub);
@@ -1889,6 +1900,36 @@ void FilesBridge::saveFavorites() const {
         arr.append(obj);
     }
     atomic_write_bytes(favorites_config_path(), QJsonDocument(arr).toJson(QJsonDocument::Compact));
+}
+
+void FilesBridge::loadSidebarState() {
+    QFile f(sidebar_ui_state_path());
+    if (!f.exists() || !f.open(QIODevice::ReadOnly)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) return;
+    const QJsonObject obj = doc.object();
+    if (obj.contains(QStringLiteral("sidebarWidth"))) {
+        m_sidebarWidth = std::clamp(obj.value(QStringLiteral("sidebarWidth")).toInt(204), 160, 340);
+    }
+}
+
+void FilesBridge::saveSidebarState() const {
+    QJsonObject obj;
+    obj.insert(QStringLiteral("sidebarWidth"), m_sidebarWidth);
+    atomic_write_bytes(sidebar_ui_state_path(), QJsonDocument(obj).toJson(QJsonDocument::Compact));
+}
+
+void FilesBridge::setSidebarWidth(int width) {
+    const int clamped = std::clamp(width, 160, 340);
+    if (m_sidebarWidth != clamped) {
+        m_sidebarWidth = clamped;
+        saveSidebarState();
+        emit sidebarStateChanged();
+    }
+}
+
+void FilesBridge::resetSidebarWidth() {
+    setSidebarWidth(204);
 }
 
 bool FilesBridge::isFavorite(const QString& path) const {
