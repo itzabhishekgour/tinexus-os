@@ -6,9 +6,10 @@
 
 namespace tinexus::app_installer {
 
-// Minimum PackageKit version containing the CVE-2026-41651 fix on Ubuntu
-// (strict dpkg version comparison only — no changelog parsing).
-inline constexpr const char* kMinPackageKitVersion = "1.3.4-3ubuntu1.1";
+// Minimum PackageKit version containing the CVE-2026-41651 fix on Ubuntu 26.04
+// (resolute-security 1.3.4-3ubuntu1, LP: #2148512; strict dpkg version comparison only).
+// Note: 1.3.4-3ubuntu1.1 (LP: #2148474) separately fixed allow_deps=false on RemovePackages.
+inline constexpr const char* kMinPackageKitVersion = "1.3.4-3ubuntu1";
 
 struct PackageKitGateResult {
     bool allowed{false};

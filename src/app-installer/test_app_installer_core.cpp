@@ -343,7 +343,7 @@ void test_metadata_and_icon_scoring_layouts(const std::filesystem::path& tmp) {
 void test_deb_version_gate() {
     assert(!check_packagekit_version_string("").allowed);
     assert(!check_packagekit_version_string("1.3.4-3").allowed);
-    assert(!check_packagekit_version_string("1.3.4-3ubuntu1").allowed);
+    assert(check_packagekit_version_string("1.3.4-3ubuntu1").allowed);
     assert(check_packagekit_version_string("1.3.4-3ubuntu1.1").allowed);
     assert(check_packagekit_version_string("1.3.4-3ubuntu1.2").allowed);
     assert(check_packagekit_version_string("1.3.5-1").allowed);
@@ -722,6 +722,10 @@ void test_deb_install_protection_and_plan_verification() {
 
     assert(UserAppStore::parse_apt_install_simulation_output("safe-demo", 100, "", "E: Broken").parse_error);
     assert(UserAppStore::parse_apt_install_simulation_output("safe-demo", 0, "0 upgraded, 0 newly installed\n", "").parse_error);
+    const auto offline_apt = UserAppStore::parse_apt_install_simulation_output(
+        "safe-demo", 100, "", "Err:1 http://archive.ubuntu.com/ubuntu resolute/main amd64 foo amd64 1.0\n  Temporary failure resolving 'archive.ubuntu.com'\n");
+    assert(offline_apt.parse_error && offline_apt.refused);
+    assert(offline_apt.reason.find("No connection to the server") != std::string::npos);
 
     // Cross-engine verification
     auto mock_prot = [](const std::string& p) -> ProtectionVerdict {
