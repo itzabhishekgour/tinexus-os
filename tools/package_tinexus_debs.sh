@@ -176,7 +176,7 @@ Version: ${VERSION}
 Section: base
 Priority: required
 Architecture: amd64
-Depends: dbus, udev, kmod, alsa-utils, apparmor, libc6 (>= 2.38), libsystemd0, libudev1, libssl3t64
+Depends: dbus, udev, kmod, alsa-utils, apparmor, libnss-myhostname, libc6 (>= 2.38), libsystemd0, libudev1, libssl3t64
 Breaks: tinexus-desktop (<< 0.1.0+0~)
 Replaces: tinexus-desktop (<< 0.1.0+0~)
 Maintainer: Abhishek Gour <abhishek@tinexus.in>

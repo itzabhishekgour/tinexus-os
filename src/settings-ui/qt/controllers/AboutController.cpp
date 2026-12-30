@@ -666,7 +666,7 @@ void AboutController::checkForUpdates() {
 
         QProcess apt;
         apt.start(QStringLiteral("/usr/bin/apt-get"),
-                  {QStringLiteral("-s"), QStringLiteral("-q"), QStringLiteral("upgrade")});
+                  {QStringLiteral("-s"), QStringLiteral("-q"), QStringLiteral("--with-new-pkgs"), QStringLiteral("upgrade")});
         QString msg;
         bool isErr = false;
         int avail = 0;

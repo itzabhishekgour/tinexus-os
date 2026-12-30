@@ -347,7 +347,7 @@ EOF_PIN
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         apt-get -o Dpkg::Use-Pty=false install -y --no-install-recommends \
-            systemd systemd-sysv libpam-systemd systemd-coredump chrony util-linux-extra \
+            systemd systemd-sysv libpam-systemd systemd-coredump libnss-myhostname chrony util-linux-extra \
             udev kmod dbus dbus-daemon seatd \
             iproute2 net-tools iputils-ping pciutils \
             network-manager wpasupplicant iw rfkill wireless-regdb curl ca-certificates \
@@ -408,14 +408,14 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in apparmor packagekit wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji plymouth plymouth-label "${KERNEL_APT_PKGS[@]}"; do
+    for req_pkg in apparmor packagekit wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf libnss-myhostname fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji plymouth plymouth-label "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
     done
     [ -d "$ROOTFS_DIR/usr/share/alsa/ucm2" ] && [ -n "$(ls -A "$ROOTFS_DIR/usr/share/alsa/ucm2" 2>/dev/null)" ] || \
         fatal "alsa-ucm-conf UCM2 profiles directory (/usr/share/alsa/ucm2) is missing or empty!"
-    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, rtkit, chrony, util-linux-extra, alsa-ucm-conf, fonts-noto-core, fonts-noto-color-emoji, ${KERNEL_APT_PKGS[*]} installed."
+    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, rtkit, chrony, util-linux-extra, alsa-ucm-conf, libnss-myhostname, fonts-noto-core, fonts-noto-color-emoji, ${KERNEL_APT_PKGS[*]} installed."
 
     # Resolve & strictly validate kernel installed inside rootfs (one kernel for live ISO + installed system)
     local -a rootfs_kvers=()

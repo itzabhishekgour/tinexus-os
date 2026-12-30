@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **Device Name / local hostname resolution:** `tinexus-core` now depends on `libnss-myhostname` (and `tools/build_release_iso.sh` installs and asserts it) so renaming the computer in Settings -> General -> Device Name resolves cleanly after reboot without touching `/etc/hosts`.
+- **In-app updater new dependencies:** `tinexus-apt-upgrade` and Settings update simulation now pass `--with-new-pkgs` to `apt-get upgrade`, so upgrades that introduce a new dependency (such as `libnss-myhostname`) are no longer kept back.
+- **Upgrade note for existing installs:** Existing users running the older in-app updater only need a one-time `sudo apt update && sudo apt upgrade` (`apt` enables `Upgrade-Allow-New` by default and installs `libnss-myhostname` along with the updated updater).
 - Compositor multi-output animation pacing, idle frame-0 tick, Dual-Kawase blur pyramid cache invalidation, and spring overshoot behavior.
 - Smooth CSD/SSD/XWayland maximize, unmaximize, and snap frame morphs plus maximized titlebar control hit-testing.
 - Wayland lock-screen (`ext-session-lock-v1`) surface isolation, Wayland/launcher socket `0600` permissions, lock fork FD cleanup, and smooth unlock fade-out.
