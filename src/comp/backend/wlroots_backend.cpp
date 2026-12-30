@@ -2819,7 +2819,7 @@ public:
     }
 
     bool has_active_overlay_animations() const override {
-        return m_snap_preview_animating || (!m_splash_curtain_dismissed && !m_splash_curtains.empty());
+        return m_snap_preview_animating;
     }
 
     bool can_use_gpu_previews() const noexcept {
@@ -3577,82 +3577,6 @@ public:
             }
             mark_all_outputs_overlay_dirty(settled);
         }
-        if (!m_splash_curtain_dismissed && !m_splash_curtains.empty()) {
-            const uint64_t now_ms = tinexus::common::splash::monotonic_ms();
-            if (m_splash_curtain_start_ms == 0) {
-                m_splash_curtain_start_ms = now_ms;
-            }
-            if (m_splash_curtain_last_step_ms != 0 && now_ms > m_splash_curtain_last_step_ms) {
-                const uint64_t delta_ms = now_ms - m_splash_curtain_last_step_ms;
-                // Only record intervals within normal rendering bounds (skip first multi-second stall if any).
-                if (delta_ms <= 500u) {
-                    m_splash_curtain_frame_count++;
-                    m_splash_curtain_sum_dt_ms += delta_ms;
-                    if (delta_ms > m_splash_curtain_max_dt_ms) {
-                        m_splash_curtain_max_dt_ms = delta_ms;
-                    }
-                    if (m_splash_curtain_min_dt_ms == 0 || delta_ms < m_splash_curtain_min_dt_ms) {
-                        m_splash_curtain_min_dt_ms = delta_ms;
-                    }
-                }
-            }
-            m_splash_curtain_last_step_ms = now_ms;
-
-            if (m_splash_curtain_fading) {
-                const double step_dt = std::clamp(dt, 0.001, 0.05);
-                m_splash_curtain_opacity = std::max(0.0, m_splash_curtain_opacity - (step_dt / tinexus::common::splash::kFadeOutSeconds));
-                if (m_splash_curtain_opacity <= 0.01) {
-                    const uint64_t avg_ms = m_splash_curtain_frame_count > 0
-                        ? (m_splash_curtain_sum_dt_ms / m_splash_curtain_frame_count)
-                        : 0;
-                    log::info("[Splash] Per-output boot curtain fade complete (frames={}, dt_ms min/avg/max={}/{}/{})",
-                              m_splash_curtain_frame_count,
-                              m_splash_curtain_min_dt_ms,
-                              avg_ms,
-                              m_splash_curtain_max_dt_ms);
-                    destroy_splash_curtains();
-                    m_splash_curtain_dismissed = true;
-                    schedule_all_outputs_frame();
-                    return;
-                }
-            }
-
-            const float elapsed_s = static_cast<float>(now_ms - m_splash_curtain_start_ms) / 1000.0f;
-            const float fade_in = tinexus::common::splash::fade_in_alpha(elapsed_s);
-            const float cur_opacity = static_cast<float>(std::clamp(m_splash_curtain_opacity, 0.0, 1.0));
-            const float spinner_opacity = fade_in * cur_opacity;
-            const int frame_idx = tinexus::common::splash::spinner_frame_index_from_mono_ms(now_ms);
-            const float bg_rgba[4] = {
-                tinexus::common::splash::kBgRf * cur_opacity,
-                tinexus::common::splash::kBgGf * cur_opacity,
-                tinexus::common::splash::kBgBf * cur_opacity,
-                cur_opacity,
-            };
-
-            for (auto& [wlr_out, entry] : m_splash_curtains) {
-                (void)wlr_out;
-                if (entry.bg_rect && m_splash_curtain_fading) {
-                    wlr_scene_rect_set_color(entry.bg_rect, bg_rgba);
-                }
-                if (entry.logo_node && m_splash_curtain_fading) {
-                    wlr_scene_buffer_set_opacity(entry.logo_node, cur_opacity);
-                }
-                if (entry.spinner_node) {
-                    if (entry.last_frame_idx != frame_idx) {
-                        const auto it = m_splash_spinner_cache.find(entry.spinner_size);
-                        if (it != m_splash_spinner_cache.end() &&
-                            frame_idx >= 0 &&
-                            static_cast<size_t>(frame_idx) < it->second.size() &&
-                            it->second[static_cast<size_t>(frame_idx)]) {
-                            wlr_scene_buffer_set_buffer(entry.spinner_node, it->second[static_cast<size_t>(frame_idx)]);
-                            entry.last_frame_idx = frame_idx;
-                        }
-                    }
-                    wlr_scene_buffer_set_opacity(entry.spinner_node, spinner_opacity);
-                }
-            }
-            schedule_all_outputs_frame();
-        }
     }
 
     void update_dock_icon_position(const std::string& app_id,
@@ -3956,10 +3880,12 @@ private:
     std::unordered_map<struct wlr_output*, SplashCurtainEntry> m_splash_curtains;
     std::unordered_map<int, std::vector<struct wlr_buffer*>> m_splash_spinner_cache;
     struct wl_event_source* m_splash_curtain_timer{nullptr};
+    struct wl_event_source* m_splash_anim_timer{nullptr};
     bool m_splash_curtain_dismissed{false};
     bool m_splash_curtain_fading{false};
     bool m_splash_process_signaled{false};
     double m_splash_curtain_opacity{1.0};
+    float m_splash_last_spinner_opacity{-1.0f};
     uint64_t m_splash_curtain_start_ms{0};
     uint64_t m_splash_curtain_last_step_ms{0};
     uint64_t m_splash_curtain_frame_count{0};
@@ -8010,6 +7936,130 @@ private:
         }
     }
 
+    int compute_splash_frame_interval_ms() const noexcept {
+        int32_t max_refresh_mhz = 0;
+        for (const auto& [wlr_out, entry] : m_splash_curtains) {
+            (void)entry;
+            if (wlr_out && wlr_out->enabled && wlr_out->refresh > max_refresh_mhz) {
+                max_refresh_mhz = wlr_out->refresh;
+            }
+        }
+        if (max_refresh_mhz <= 0) {
+            max_refresh_mhz = 60000; // Default 60 Hz when driver reports unknown refresh
+        }
+        const int interval = static_cast<int>(std::ceil(1000000.0 / static_cast<double>(max_refresh_mhz)));
+        return std::clamp(interval, 4, 50);
+    }
+
+    static int handle_splash_anim_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down || self->m_splash_curtain_dismissed || self->m_splash_curtains.empty()) {
+            return 0;
+        }
+        const uint64_t now_ms = tinexus::common::splash::monotonic_ms();
+        if (self->m_splash_curtain_start_ms == 0) {
+            self->m_splash_curtain_start_ms = now_ms;
+        }
+        uint64_t delta_ms = 0;
+        if (self->m_splash_curtain_last_step_ms != 0 && now_ms > self->m_splash_curtain_last_step_ms) {
+            delta_ms = now_ms - self->m_splash_curtain_last_step_ms;
+            if (delta_ms <= 500u) {
+                self->m_splash_curtain_frame_count++;
+                self->m_splash_curtain_sum_dt_ms += delta_ms;
+                if (delta_ms > self->m_splash_curtain_max_dt_ms) {
+                    self->m_splash_curtain_max_dt_ms = delta_ms;
+                }
+                if (self->m_splash_curtain_min_dt_ms == 0 || delta_ms < self->m_splash_curtain_min_dt_ms) {
+                    self->m_splash_curtain_min_dt_ms = delta_ms;
+                }
+            }
+        }
+        self->m_splash_curtain_last_step_ms = now_ms;
+
+        if (self->m_splash_curtain_fading) {
+            const double step_dt = std::clamp(static_cast<double>(delta_ms) / 1000.0, 0.0, 0.05);
+            self->m_splash_curtain_opacity = std::max(
+                0.0, self->m_splash_curtain_opacity - (step_dt / tinexus::common::splash::kFadeOutSeconds));
+            if (self->m_splash_curtain_opacity <= 0.01) {
+                const uint64_t avg_ms = self->m_splash_curtain_frame_count > 0
+                    ? (self->m_splash_curtain_sum_dt_ms / self->m_splash_curtain_frame_count)
+                    : 0;
+                log::info("[Splash] Per-output boot curtain fade complete (frames={}, dt_ms min/avg/max={}/{}/{})",
+                          self->m_splash_curtain_frame_count,
+                          self->m_splash_curtain_min_dt_ms,
+                          avg_ms,
+                          self->m_splash_curtain_max_dt_ms);
+                self->destroy_splash_curtains();
+                self->m_splash_curtain_dismissed = true;
+                self->schedule_all_outputs_frame();
+                return 0;
+            }
+        }
+
+        const float elapsed_s = static_cast<float>(now_ms - self->m_splash_curtain_start_ms) / 1000.0f;
+        const float fade_in = tinexus::common::splash::fade_in_alpha(elapsed_s);
+        const float cur_opacity = static_cast<float>(std::clamp(self->m_splash_curtain_opacity, 0.0, 1.0));
+        const float spinner_opacity = fade_in * cur_opacity;
+        const int frame_idx = tinexus::common::splash::spinner_frame_index_from_mono_ms(now_ms);
+        const float bg_rgba[4] = {
+            tinexus::common::splash::kBgRf * cur_opacity,
+            tinexus::common::splash::kBgGf * cur_opacity,
+            tinexus::common::splash::kBgBf * cur_opacity,
+            cur_opacity,
+        };
+
+        bool visual_changed = self->m_splash_curtain_fading ||
+                              (std::fabs(spinner_opacity - self->m_splash_last_spinner_opacity) > 0.001f);
+        self->m_splash_last_spinner_opacity = spinner_opacity;
+
+        for (auto& [wlr_out, entry] : self->m_splash_curtains) {
+            (void)wlr_out;
+            if (entry.bg_rect && self->m_splash_curtain_fading) {
+                wlr_scene_rect_set_color(entry.bg_rect, bg_rgba);
+            }
+            if (entry.logo_node && self->m_splash_curtain_fading) {
+                wlr_scene_buffer_set_opacity(entry.logo_node, cur_opacity);
+            }
+            if (entry.spinner_node) {
+                if (entry.last_frame_idx != frame_idx) {
+                    const auto it = self->m_splash_spinner_cache.find(entry.spinner_size);
+                    if (it != self->m_splash_spinner_cache.end() &&
+                        frame_idx >= 0 &&
+                        static_cast<size_t>(frame_idx) < it->second.size() &&
+                        it->second[static_cast<size_t>(frame_idx)]) {
+                        wlr_scene_buffer_set_buffer(entry.spinner_node, it->second[static_cast<size_t>(frame_idx)]);
+                        entry.last_frame_idx = frame_idx;
+                        visual_changed = true;
+                    }
+                }
+                wlr_scene_buffer_set_opacity(entry.spinner_node, spinner_opacity);
+            }
+        }
+
+        if (visual_changed) {
+            self->schedule_all_outputs_frame();
+        }
+
+        if (self->m_splash_anim_timer) {
+            wl_event_source_timer_update(self->m_splash_anim_timer, self->compute_splash_frame_interval_ms());
+        }
+        return 0;
+    }
+
+    void ensure_splash_anim_timer() noexcept {
+        if (!m_display || m_splash_curtain_dismissed || m_splash_curtains.empty()) {
+            return;
+        }
+        if (!m_splash_anim_timer) {
+            if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
+                m_splash_anim_timer = wl_event_loop_add_timer(loop, handle_splash_anim_timer, this);
+            }
+        }
+        if (m_splash_anim_timer) {
+            wl_event_source_timer_update(m_splash_anim_timer, compute_splash_frame_interval_ms());
+        }
+    }
+
     static int handle_splash_failsafe_timeout(void* data) {
         auto* self = static_cast<WlrootsBackend*>(data);
         if (self) {
@@ -8032,6 +8082,11 @@ private:
 
     void destroy_splash_curtains() noexcept {
         m_splash_curtain_fading = false;
+        m_splash_last_spinner_opacity = -1.0f;
+        if (m_splash_anim_timer) {
+            wl_event_source_remove(m_splash_anim_timer);
+            m_splash_anim_timer = nullptr;
+        }
         if (m_splash_curtain_timer) {
             wl_event_source_remove(m_splash_curtain_timer);
             m_splash_curtain_timer = nullptr;
@@ -8250,6 +8305,7 @@ private:
             }
         }
 
+        ensure_splash_anim_timer();
         if (any_created) {
             schedule_all_outputs_frame();
         }
@@ -8270,6 +8326,8 @@ private:
         log::info("[Splash] Dismissing per-output boot curtain (reason='{}')", reason ? reason : "unknown");
         m_splash_curtain_fading = true;
         m_splash_curtain_opacity = 1.0;
+        m_splash_curtain_last_step_ms = tinexus::common::splash::monotonic_ms();
+        ensure_splash_anim_timer();
         schedule_all_outputs_frame();
     }
 
