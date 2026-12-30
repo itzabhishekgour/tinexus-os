@@ -321,5 +321,26 @@ target_link_libraries(test-files-safety-batch1 PRIVATE
 set_target_properties(test-files-safety-batch1 PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME test-files-safety-batch1 COMMAND test-files-safety-batch1)
 
+# ── Polish Audit Suite: Path bar, Tag clear, Multi-select, Dialog nav, This Computer ─
+add_executable(test-files-polish-audit
+    test_files_polish_audit.cpp
+    FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
+)
+target_compile_definitions(test-files-polish-audit PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
+target_link_libraries(test-files-polish-audit PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::Test
+)
+set_target_properties(test-files-polish-audit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-polish-audit COMMAND test-files-polish-audit)
+
 
 

@@ -959,10 +959,12 @@ void FilesBridge::refreshThisComputerAsync() {
         {
             QFile cpuFile(QStringLiteral("/proc/cpuinfo"));
             if (cpuFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                while (!cpuFile.atEnd()) {
-                    const QString line = QString::fromUtf8(cpuFile.readLine());
+                while (true) {
+                    const QByteArray raw = cpuFile.readLine();
+                    if (raw.isEmpty()) break;
+                    const QString line = QString::fromUtf8(raw);
                     if (line.startsWith(QStringLiteral("model name")) || line.startsWith(QStringLiteral("Hardware"))) {
-                        const int colon = line.indexOf(QLatin1Char(':'));
+                        const qsizetype colon = line.indexOf(QLatin1Char(':'));
                         if (colon >= 0) {
                             cpuModel = line.mid(colon + 1).trimmed();
                             if (!cpuModel.isEmpty()) break;
@@ -978,8 +980,10 @@ void FilesBridge::refreshThisComputerAsync() {
         {
             QFile memFile(QStringLiteral("/proc/meminfo"));
             if (memFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                while (!memFile.atEnd()) {
-                    const QString line = QString::fromUtf8(memFile.readLine());
+                while (true) {
+                    const QByteArray raw = memFile.readLine();
+                    if (raw.isEmpty()) break;
+                    const QString line = QString::fromUtf8(raw);
                     if (line.startsWith(QStringLiteral("MemTotal:"))) {
                         const QStringList parts = line.simplified().split(QLatin1Char(' '));
                         if (parts.size() >= 2) memTotalBytes = parts[1].toLongLong() * 1024LL;

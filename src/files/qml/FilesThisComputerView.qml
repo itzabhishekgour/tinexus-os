@@ -373,8 +373,9 @@ Rectangle {
                     spacing: 6
 
                     Rectangle {
-                        implicitWidth: qaHeaderRow.implicitWidth + 8
+                        implicitWidth: qaHeaderRow.implicitWidth + 6
                         implicitHeight: 22
+                        Layout.leftMargin: -3
                         radius: 5
                         activeFocusOnTab: true
                         color: qaHeaderMouse.containsMouse ? appWin.hoverBg : "transparent"
@@ -389,7 +390,7 @@ Rectangle {
                             anchors.centerIn: parent
                             spacing: 4
                             TinexusVectorIcon {
-                                name: computerRoot.quickAccessExpanded ? "chevron-down-small" : "chevron-right-small"
+                                name: computerRoot.quickAccessExpanded ? "chevron-down" : "chevron-right-small"
                                 size: 11
                                 color: appWin.textMuted
                             }
@@ -981,6 +982,7 @@ Rectangle {
 
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignTop
                             spacing: 2
                             visible: Boolean(computerRoot.sysInfo && computerRoot.sysInfo.hostname)
                             Text { text: "Device Name"; color: appWin.textMuted; font.family: "Inter"; font.pixelSize: 10; font.weight: Font.DemiBold }
@@ -998,6 +1000,7 @@ Rectangle {
 
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignTop
                             spacing: 2
                             visible: Boolean(computerRoot.sysInfo && computerRoot.sysInfo.osName)
                             Text { text: "Operating System"; color: appWin.textMuted; font.family: "Inter"; font.pixelSize: 10; font.weight: Font.DemiBold }
@@ -1025,6 +1028,7 @@ Rectangle {
 
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignTop
                             spacing: 2
                             visible: Boolean(computerRoot.sysInfo && computerRoot.sysInfo.cpu)
                             Text { text: "Processor"; color: appWin.textMuted; font.family: "Inter"; font.pixelSize: 10; font.weight: Font.DemiBold }
@@ -1049,6 +1053,7 @@ Rectangle {
 
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignTop
                             spacing: 3
                             visible: Boolean(computerRoot.sysInfo && computerRoot.sysInfo.memorySummary)
                             Text { text: "Memory"; color: appWin.textMuted; font.family: "Inter"; font.pixelSize: 10; font.weight: Font.DemiBold }
