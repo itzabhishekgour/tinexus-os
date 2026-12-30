@@ -12,19 +12,28 @@ BIN_DIR="${BIN_DIR:-$BUILD_DIR/bin}"
 LIB_DIR="${LIB_DIR:-$BUILD_DIR/lib}"
 OUT_DEB_DIR="${1:-${OUT_DEB_DIR:-$BUILD_DIR/debs}}"
 DEFAULT_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION" 2>/dev/null || echo 0.1.0)"
-if [ -z "${VERSION:-}" ]; then
-    if git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD >/dev/null 2>&1; then
-        GIT_COUNT="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-list --count HEAD)"
-        GIT_SHA="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD)"
-        VERSION="${DEFAULT_VERSION}+$(date -u +%Y%m%d).${GIT_COUNT}.g${GIT_SHA}"
-    else
-        VERSION="$DEFAULT_VERSION"
-    fi
-fi
 KEYRING_FILE="${KEYRING_FILE:-$PROJECT_DIR/data/apt/tinexus-archive-keyring.gpg}"
 APT_SOURCES_FILE="${APT_SOURCES_FILE:-$PROJECT_DIR/data/apt/tinexus.sources}"
 STRICT_PACKAGING="${STRICT_PACKAGING:-0}"
 REQUIRE_KEYRING="${REQUIRE_KEYRING:-0}"
+ALLOW_DIRTY="${ALLOW_DIRTY:-0}"
+if [ -z "${VERSION:-}" ]; then
+    if git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD >/dev/null 2>&1; then
+        GIT_COUNT="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-list --count HEAD)"
+        GIT_SHA="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD)"
+        GIT_DIRTY=""
+        if [ -n "$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" status --porcelain)" ]; then
+            if [ "$STRICT_PACKAGING" -eq 1 ] && [ "$ALLOW_DIRTY" -ne 1 ]; then
+                echo -e "\e[1;31m[FATAL]\e[0m Working tree has uncommitted or untracked changes. Commit changes first (or set ALLOW_DIRTY=1 to build a .dirty package)." >&2
+                exit 1
+            fi
+            GIT_DIRTY=".dirty"
+        fi
+        VERSION="${DEFAULT_VERSION}+$(date -u +%Y%m%d).${GIT_COUNT}.g${GIT_SHA}${GIT_DIRTY}"
+    else
+        VERSION="$DEFAULT_VERSION"
+    fi
+fi
 
 info()    { echo -e "\e[1;34m[INFO]\e[0m $1"; }
 success() { echo -e "\e[1;32m[SUCCESS]\e[0m $1"; }
