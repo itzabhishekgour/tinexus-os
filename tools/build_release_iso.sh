@@ -349,7 +349,7 @@ EOF_PIN
         apt-get -o Dpkg::Use-Pty=false install -y --no-install-recommends \
             systemd systemd-sysv libpam-systemd systemd-coredump chrony util-linux-extra \
             udev kmod dbus dbus-daemon seatd \
-            iproute2 net-tools iputils-ping \
+            iproute2 net-tools iputils-ping pciutils \
             network-manager wpasupplicant iw rfkill wireless-regdb curl ca-certificates \
             bluez upower power-profiles-daemon usbmuxd usb-modeswitch usb-modeswitch-data \
             pkexec libpolkit-qt6-1-1 \
@@ -2241,12 +2241,18 @@ validate_iso() {
             fi
         fi
     done
+    for req_fw in lib/firmware/i915/adlp_guc_70.bin lib/firmware/i915/adlp_dmc.bin; do
+        [ -f "$test_fw_dir/$req_fw" ] && [ -s "$test_fw_dir/$req_fw" ] \
+            || fatal "CRITICAL ERROR: Required raw firmware '$req_fw' is missing or empty inside initramfs!"
+        [ ! -e "$test_fw_dir/${req_fw}.zst" ] \
+            || fatal "CRITICAL ERROR: Compressed '${req_fw}.zst' found inside initramfs; expected raw .bin only!"
+    done
     local leftover_zst
     leftover_zst="$(find "$test_fw_dir/lib/firmware" -type f -name "*.zst" 2>/dev/null | wc -l)"
     if [ "$leftover_zst" -gt 0 ]; then
         warn "Found $leftover_zst compressed .zst firmware blobs inside initramfs (early kernel request_firmware expects raw blobs)."
     fi
-    success "Verified universal GPU firmware staged in initramfs: i915=$(find "$test_fw_dir/lib/firmware/i915" -type f 2>/dev/null | wc -l), xe=$(find "$test_fw_dir/lib/firmware/xe" -type f 2>/dev/null | wc -l), amdgpu=$(find "$test_fw_dir/lib/firmware/amdgpu" -type f 2>/dev/null | wc -l), radeon=$(find "$test_fw_dir/lib/firmware/radeon" -type f 2>/dev/null | wc -l)."
+    success "Verified universal GPU firmware staged in initramfs (incl. raw i915/adlp_guc_70.bin & i915/adlp_dmc.bin): i915=$(find "$test_fw_dir/lib/firmware/i915" -type f 2>/dev/null | wc -l), xe=$(find "$test_fw_dir/lib/firmware/xe" -type f 2>/dev/null | wc -l), amdgpu=$(find "$test_fw_dir/lib/firmware/amdgpu" -type f 2>/dev/null | wc -l), radeon=$(find "$test_fw_dir/lib/firmware/radeon" -type f 2>/dev/null | wc -l)."
 
     # Verify audio driver modprobe priority configuration
     info "Verifying audio driver modprobe.d priority configuration in rootfs..."
