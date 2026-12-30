@@ -1298,9 +1298,24 @@ InstallPlanResult UserAppStore::parse_apt_install_simulation_output(const std::s
     InstallPlanResult res;
     if (exit_code != 0) {
         const std::string msg = trim_copy(stderr_data.empty() ? stdout_data : stderr_data);
+        const std::string low = to_lower_copy(msg);
+        const bool looks_offline =
+            low.find("temporary failure resolving") != std::string::npos ||
+            low.find("could not resolve") != std::string::npos ||
+            low.find("failed to fetch") != std::string::npos ||
+            low.find("could not connect") != std::string::npos ||
+            low.find("unable to connect") != std::string::npos ||
+            low.find("network is unreachable") != std::string::npos ||
+            low.find("no route to host") != std::string::npos ||
+            low.find("connection timed out") != std::string::npos ||
+            low.find("connection refused") != std::string::npos;
         res.parse_error = true;
         res.refused = true;
-        res.reason = msg.empty() ? "Package install simulation failed." : ("Install simulation failed: " + msg);
+        if (looks_offline) {
+            res.reason = "No connection to the server. Check your internet connection and try again.";
+        } else {
+            res.reason = msg.empty() ? "Package install simulation failed." : ("Install simulation failed: " + msg);
+        }
         return res;
     }
 

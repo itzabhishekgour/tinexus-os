@@ -352,7 +352,7 @@ EOF_PIN
             iproute2 net-tools iputils-ping pciutils \
             network-manager wpasupplicant iw rfkill wireless-regdb curl ca-certificates \
             bluez upower power-profiles-daemon usbmuxd usb-modeswitch usb-modeswitch-data \
-            pkexec libpolkit-qt6-1-1 \
+            pkexec libpolkit-qt6-1-1 packagekit \
             fuse3 libfuse3-4 busybox sudo locales \
             alsa-utils alsa-ucm-conf libasound2t64 brightnessctl \
             mesa-va-drivers mesa-vulkan-drivers libgl1-mesa-dri \
@@ -408,7 +408,7 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in apparmor wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji plymouth plymouth-label "${KERNEL_APT_PKGS[@]}"; do
+    for req_pkg in apparmor packagekit wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji plymouth plymouth-label "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
@@ -2253,6 +2253,21 @@ validate_iso() {
         warn "Found $leftover_zst compressed .zst firmware blobs inside initramfs (early kernel request_firmware expects raw blobs)."
     fi
     success "Verified universal GPU firmware staged in initramfs (incl. raw i915/adlp_guc_70.bin & i915/adlp_dmc.bin): i915=$(find "$test_fw_dir/lib/firmware/i915" -type f 2>/dev/null | wc -l), xe=$(find "$test_fw_dir/lib/firmware/xe" -type f 2>/dev/null | wc -l), amdgpu=$(find "$test_fw_dir/lib/firmware/amdgpu" -type f 2>/dev/null | wc -l), radeon=$(find "$test_fw_dir/lib/firmware/radeon" -type f 2>/dev/null | wc -l)."
+
+    # Verify PackageKit is installed at >= 1.3.4-3ubuntu1 (CVE-2026-41651 fix) so App Installer can install .deb files
+    info "Verifying PackageKit installation and version in rootfs..."
+    local pk_status pk_ver
+    pk_status="$(chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        dpkg-query -W -f='${Status}\t${Version}\n' packagekit 2>/dev/null || true)"
+    printf '%s\n' "$pk_status" | grep -qE '^install ok installed[[:space:]]+' || \
+        fatal "CRITICAL ERROR: packagekit is not installed in rootfs (required for .deb installs in App Installer)!"
+    pk_ver="$(printf '%s\n' "$pk_status" | awk -F'\t' '{print $2; exit}')"
+    chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        dpkg --compare-versions "$pk_ver" ge "1.3.4-3ubuntu1" || \
+        fatal "CRITICAL ERROR: Installed packagekit ($pk_ver) is older than 1.3.4-3ubuntu1 (CVE-2026-41651 fix)!"
+    [ -x "$ROOTFS_DIR/usr/libexec/packagekitd" ] || \
+        fatal "CRITICAL ERROR: /usr/libexec/packagekitd is missing or not executable in rootfs!"
+    success "Verified packagekit $pk_ver installed in rootfs (>= 1.3.4-3ubuntu1)."
 
     # Verify audio driver modprobe priority configuration
     info "Verifying audio driver modprobe.d priority configuration in rootfs..."

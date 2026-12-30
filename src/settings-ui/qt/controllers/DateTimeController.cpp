@@ -694,7 +694,7 @@ void DateTimeController::pollSyncProgress() {
     if (m_syncPollAttempts >= 15) {
         m_syncPollTimer.stop();
         m_syncInProgress = false;
-        m_syncError = QStringLiteral("Time sync timed out. Check your internet connection or NTP firewall (UDP 123).");
+        m_syncError = QStringLiteral("Couldn't reach the time server before timing out. Please check your internet connection and try again.");
         emit syncStateChanged();
         emit toastRequested(m_syncError, true);
     }

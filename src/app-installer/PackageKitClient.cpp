@@ -96,6 +96,23 @@ QString PackageKitClient::formatErrorMessage(uint errorCode,
         return QStringLiteral("Authentication failed — check your password and try again. No changes were made.");
     }
 
+    const bool looksUnreachable =
+        lower.contains(QLatin1String("temporary failure resolving")) ||
+        lower.contains(QLatin1String("could not resolve")) ||
+        lower.contains(QLatin1String("failed to fetch")) ||
+        lower.contains(QLatin1String("could not connect")) ||
+        lower.contains(QLatin1String("unable to connect")) ||
+        lower.contains(QLatin1String("network is unreachable")) ||
+        lower.contains(QLatin1String("no route to host")) ||
+        lower.contains(QLatin1String("connection timed out")) ||
+        lower.contains(QLatin1String("connection refused")) ||
+        lower.contains(QLatin1String("no network")) ||
+        lower.contains(QLatin1String("cannot download")) ||
+        lower.contains(QLatin1String("download failed"));
+    if (looksUnreachable) {
+        return QStringLiteral("No connection to the server. Check your internet connection and try again.");
+    }
+
     return rawDetails.isEmpty() ? QStringLiteral("PackageKit operation failed.") : rawDetails;
 }
 
@@ -334,9 +351,13 @@ void PackageKitClient::onTxFinished(uint exitCode, uint /*runtimeMs*/) {
         cleanupTx();
 
         if (exitCode != kPkExitSuccess) {
+            bool simCancelled = false;
+            const QString friendly = formatErrorMessage(m_lastErrorCode, exitCode, err, simCancelled);
             plan.parse_error = true;
             plan.refused = true;
-            plan.reason = err.isEmpty() ? "PackageKit install simulation failed." : ("PackageKit simulation failed: " + err.toStdString());
+            plan.reason = friendly.contains(QLatin1String("No connection to the server"), Qt::CaseInsensitive)
+                ? friendly.toStdString()
+                : (err.isEmpty() ? "PackageKit install simulation failed." : ("PackageKit simulation failed: " + err.toStdString()));
         } else if (plan.parse_error) {
             plan.refused = true;
         } else if (plan.to_install.empty() && plan.to_upgrade.empty() &&

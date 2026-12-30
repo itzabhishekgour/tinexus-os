@@ -228,7 +228,7 @@ void AboutController::checkForUpdates() {
                 upd.kill();
                 upd.waitForFinished(1000);
                 if (!self) return;
-                const QString errMsg = QStringLiteral("Update check timed out");
+                const QString errMsg = QStringLiteral("No connection to the update server (request timed out). Check your internet connection and try again.");
                 QMetaObject::invokeMethod(self, [self, errMsg]() {
                     if (!self) return;
                     self->m_updateChecking = false;
@@ -239,12 +239,27 @@ void AboutController::checkForUpdates() {
                 }, Qt::QueuedConnection);
                 return;
             }
+            const QString updOut = QString::fromUtf8(upd.readAllStandardOutput()) + QLatin1Char('\n') +
+                                   QString::fromUtf8(upd.readAllStandardError());
+            const QString updLow = updOut.toLower();
+            const bool looksOffline =
+                updLow.contains(QLatin1String("temporary failure resolving")) ||
+                updLow.contains(QLatin1String("could not resolve")) ||
+                updLow.contains(QLatin1String("failed to fetch")) ||
+                updLow.contains(QLatin1String("could not connect")) ||
+                updLow.contains(QLatin1String("unable to connect")) ||
+                updLow.contains(QLatin1String("network is unreachable")) ||
+                updLow.contains(QLatin1String("no route to host")) ||
+                updLow.contains(QLatin1String("connection timed out")) ||
+                updLow.contains(QLatin1String("connection refused"));
             if (upd.exitStatus() != QProcess::NormalExit || upd.exitCode() != 0) {
                 const int rc = upd.exitCode();
                 const bool cancelled = (rc == 126 || rc == 127);
                 const QString errMsg = cancelled
                     ? QStringLiteral("Update check cancelled")
-                    : QStringLiteral("Failed to refresh package lists (exit %1)").arg(rc);
+                    : (looksOffline
+                        ? QStringLiteral("No connection to the update server. Check your internet connection and try again.")
+                        : QStringLiteral("Failed to refresh package lists (exit %1)").arg(rc));
                 if (!self) return;
                 QMetaObject::invokeMethod(self, [self, errMsg, cancelled]() {
                     if (!self) return;
@@ -253,6 +268,19 @@ void AboutController::checkForUpdates() {
                     self->m_updateStatus = errMsg;
                     emit self->updateStateChanged();
                     emit self->toastRequested(errMsg, !cancelled);
+                }, Qt::QueuedConnection);
+                return;
+            }
+            if (looksOffline) {
+                const QString errMsg = QStringLiteral("No connection to the update server. Check your internet connection and try again.");
+                if (!self) return;
+                QMetaObject::invokeMethod(self, [self, errMsg]() {
+                    if (!self) return;
+                    self->m_updateChecking = false;
+                    self->m_updatesAvailable = 0;
+                    self->m_updateStatus = errMsg;
+                    emit self->updateStateChanged();
+                    emit self->toastRequested(errMsg, true);
                 }, Qt::QueuedConnection);
                 return;
             }

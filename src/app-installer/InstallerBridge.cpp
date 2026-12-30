@@ -704,7 +704,9 @@ void InstallerBridge::startInstall() {
                     m_failedTitle = err.contains(QLatin1String("password"), Qt::CaseInsensitive) ||
                                     err.contains(QLatin1String("authentication"), Qt::CaseInsensitive)
                         ? QStringLiteral("Authentication Failed")
-                        : QStringLiteral("Installation Failed");
+                        : (err.contains(QLatin1String("no connection to the server"), Qt::CaseInsensitive)
+                            ? QStringLiteral("No Connection to Server")
+                            : QStringLiteral("Installation Failed"));
                     m_errorText = err;
                     setState(QStringLiteral("failed"));
                 }

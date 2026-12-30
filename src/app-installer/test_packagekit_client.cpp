@@ -208,6 +208,14 @@ int main(int argc, char* argv[]) {
         const QString m3 = PackageKitClient::formatErrorMessage(0u, 2u, QStringLiteral("polkit request dismissed"), cancelled);
         assert(cancelled);
         assert(m3.contains(QLatin1String("cancelled"), Qt::CaseInsensitive));
+
+        const QString m4 = PackageKitClient::formatErrorMessage(0u, 2u, QStringLiteral("Failed to fetch http://archive.ubuntu.com/ubuntu/pool/main/x.deb  Temporary failure resolving 'archive.ubuntu.com'"), cancelled);
+        assert(!cancelled);
+        assert(m4.contains(QLatin1String("No connection to the server"), Qt::CaseInsensitive));
+
+        const QString m5 = PackageKitClient::formatErrorMessage(0u, 2u, QStringLiteral("Could not connect to archive.ubuntu.com:80, connection timed out"), cancelled);
+        assert(!cancelled);
+        assert(m5.contains(QLatin1String("No connection to the server"), Qt::CaseInsensitive));
     }
 
     // 2. Private session D-Bus mock verifying SetHints, progress text, AllowCancel & Cancel
