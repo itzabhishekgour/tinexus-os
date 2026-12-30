@@ -24,7 +24,22 @@ Rectangle {
 
     property string sortMode: "name" // "name" | "free" | "capacity"
     property bool sortMenuOpen: false
+    property real sortMenuX: 0
+    property real sortMenuY: 0
     property bool quickAccessExpanded: true
+
+    function toggleSortMenu() {
+        if (sortMenuOpen) {
+            sortMenuOpen = false;
+            return;
+        }
+        driveMenuVisible = false;
+        recentMenuVisible = false;
+        var pt = sortBtn.mapToItem(computerRoot, sortBtn.width - 146, sortBtn.height + 4);
+        sortMenuX = Math.max(8, Math.min(computerRoot.width - 154, pt.x));
+        sortMenuY = Math.max(8, Math.min(computerRoot.height - 110, pt.y));
+        sortMenuOpen = true;
+    }
 
     readonly property var internalDrives: sortDriveList(filterDrives("internal"))
     readonly property var removableDrives: sortDriveList(filterDrives("removable"))
@@ -125,13 +140,8 @@ Rectangle {
         computerRoot.driveMenuVisible = true;
     }
 
-    // Close sort dropdown on outside click
-    MouseArea {
-        anchors.fill: parent
-        visible: computerRoot.sortMenuOpen
-        z: 40
-        onPressed: computerRoot.sortMenuOpen = false
-    }
+    // Note: sort dropdown + its dismiss backdrop are placed at the bottom of
+    // computerRoot (outside compScroll) so they always stack above Quick Access/Drives.
 
     ScrollView {
         id: compScroll
@@ -244,83 +254,7 @@ Rectangle {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: computerRoot.sortMenuOpen = !computerRoot.sortMenuOpen
-                        }
-                    }
-
-                    Rectangle {
-                        visible: computerRoot.sortMenuOpen
-                        width: 146
-                        height: sortMenuCol.implicitHeight + 8
-                        anchors.right: parent.right
-                        anchors.top: sortBtn.bottom
-                        anchors.topMargin: 4
-                        radius: 9
-                        color: appWin.menuBg
-                        border.color: appWin.borderSubtle
-                        border.width: 1
-                        z: 60
-
-                        Column {
-                            id: sortMenuCol
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: 4
-                            spacing: 2
-
-                            Repeater {
-                                model: [
-                                    { id: "name", label: "Name" },
-                                    { id: "free", label: "Free Space" },
-                                    { id: "capacity", label: "Capacity" }
-                                ]
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    width: sortMenuCol.width
-                                    height: 28
-                                    radius: 6
-                                    activeFocusOnTab: true
-                                    readonly property bool isCurrent: computerRoot.sortMode === modelData.id
-                                    color: smMouse.containsMouse ? appWin.hoverBg : (isCurrent ? appWin.selectedBg : "transparent")
-                                    border.color: activeFocus ? appWin.accentColor : "transparent"
-                                    border.width: activeFocus ? 2 : 0
-                                    Keys.onReturnPressed: { computerRoot.sortMode = modelData.id; computerRoot.sortMenuOpen = false; }
-                                    Keys.onEnterPressed: { computerRoot.sortMode = modelData.id; computerRoot.sortMenuOpen = false; }
-                                    Keys.onSpacePressed: { computerRoot.sortMode = modelData.id; computerRoot.sortMenuOpen = false; }
-
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 10
-                                        anchors.rightMargin: 10
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: modelData.label
-                                            color: isCurrent ? appWin.accentColor : appWin.textPrimary
-                                            font.family: "Inter"
-                                            font.pixelSize: 12
-                                            font.weight: isCurrent ? Font.DemiBold : Font.Normal
-                                        }
-                                        TinexusVectorIcon {
-                                            visible: isCurrent
-                                            name: "check"
-                                            size: 11
-                                            color: appWin.accentColor
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: smMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            computerRoot.sortMode = modelData.id;
-                                            computerRoot.sortMenuOpen = false;
-                                        }
-                                    }
-                                }
-                            }
+                            onClicked: computerRoot.toggleSortMenu()
                         }
                     }
                 }
@@ -1110,6 +1044,113 @@ Rectangle {
                                     color: appWin.accentColor
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Sort Dropdown Overlay (direct child of computerRoot above compScroll) ──
+    MouseArea {
+        id: sortMenuDismissBackdrop
+        objectName: "thisComputerSortBackdrop"
+        anchors.fill: parent
+        visible: computerRoot.sortMenuOpen
+        z: 100
+        acceptedButtons: Qt.AllButtons
+        hoverEnabled: true
+        onPressed: function(mouse) {
+            mouse.accepted = true;
+            computerRoot.sortMenuOpen = false;
+        }
+        onWheel: function(wheel) {
+            wheel.accepted = true;
+            computerRoot.sortMenuOpen = false;
+        }
+    }
+
+    Rectangle {
+        id: sortMenuPopup
+        objectName: "thisComputerSortMenu"
+        visible: computerRoot.sortMenuOpen
+        x: computerRoot.sortMenuX
+        y: computerRoot.sortMenuY
+        width: 146
+        height: sortMenuCol.implicitHeight + 8
+        radius: 9
+        color: appWin.menuBg
+        border.color: appWin.borderSubtle
+        border.width: 1
+        z: 110
+
+        // Absorb clicks on menu padding/gaps so nothing behind ever receives them
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            hoverEnabled: true
+            onPressed: function(mouse) { mouse.accepted = true; }
+            onWheel: function(wheel) { wheel.accepted = true; }
+        }
+
+        Column {
+            id: sortMenuCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 4
+            spacing: 2
+            z: 2
+
+            Repeater {
+                model: [
+                    { id: "name", label: "Name" },
+                    { id: "free", label: "Free Space" },
+                    { id: "capacity", label: "Capacity" }
+                ]
+                delegate: Rectangle {
+                    required property var modelData
+                    objectName: "thisComputerSortOpt_" + modelData.id
+                    width: sortMenuCol.width
+                    height: 28
+                    radius: 6
+                    activeFocusOnTab: true
+                    readonly property bool isCurrent: computerRoot.sortMode === modelData.id
+                    color: smMouse.containsMouse ? appWin.hoverBg : (isCurrent ? appWin.selectedBg : "transparent")
+                    border.color: activeFocus ? appWin.accentColor : "transparent"
+                    border.width: activeFocus ? 2 : 0
+                    Keys.onReturnPressed: { computerRoot.sortMode = modelData.id; computerRoot.sortMenuOpen = false; }
+                    Keys.onEnterPressed: { computerRoot.sortMode = modelData.id; computerRoot.sortMenuOpen = false; }
+                    Keys.onSpacePressed: { computerRoot.sortMode = modelData.id; computerRoot.sortMenuOpen = false; }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        Text {
+                            Layout.fillWidth: true
+                            text: modelData.label
+                            color: isCurrent ? appWin.accentColor : appWin.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 12
+                            font.weight: isCurrent ? Font.DemiBold : Font.Normal
+                        }
+                        TinexusVectorIcon {
+                            visible: isCurrent
+                            name: "check"
+                            size: 11
+                            color: appWin.accentColor
+                        }
+                    }
+
+                    MouseArea {
+                        id: smMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            computerRoot.sortMode = modelData.id;
+                            computerRoot.sortMenuOpen = false;
                         }
                     }
                 }
