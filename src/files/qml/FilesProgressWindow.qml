@@ -119,7 +119,67 @@ Window {
     flags: Qt.Window | Qt.FramelessWindowHint
     visible: hasOps
 
+    ListModel {
+        id: opsModel
+    }
+
+    function syncOpsModel() {
+        const incoming = progWin.ops || [];
+        const aliveIds = ({});
+        for (let i = 0; i < incoming.length; ++i) {
+            const it = incoming[i] || ({});
+            const id = it.id || 0;
+            aliveIds[String(id)] = true;
+            const rowData = {
+                opId: id,
+                opKind: it.kind || "copy",
+                opTitle: it.title || "Working...",
+                opIndeterminate: Boolean(it.indeterminate),
+                opProgress: Boolean(it.indeterminate) ? 0.0 : Math.max(0.0, Math.min(1.0, it.progress || 0.0)),
+                opSizeSummary: it.sizeSummary || "",
+                opEtaStr: it.etaStr || "",
+                opCurrentFile: it.currentFile || "",
+                opSpeedStr: it.speedStr || "",
+                opItemsRemaining: it.itemsRemaining || 0,
+                opElapsedSec: it.elapsedSec || 0
+            };
+            let existingIdx = -1;
+            for (let j = 0; j < opsModel.count; ++j) {
+                if (opsModel.get(j).opId === id) {
+                    existingIdx = j;
+                    break;
+                }
+            }
+            if (existingIdx < 0) {
+                opsModel.append(rowData);
+            } else {
+                const cur = opsModel.get(existingIdx);
+                if (cur.opKind !== rowData.opKind) opsModel.setProperty(existingIdx, "opKind", rowData.opKind);
+                if (cur.opTitle !== rowData.opTitle) opsModel.setProperty(existingIdx, "opTitle", rowData.opTitle);
+                if (cur.opIndeterminate !== rowData.opIndeterminate) opsModel.setProperty(existingIdx, "opIndeterminate", rowData.opIndeterminate);
+                if (cur.opProgress !== rowData.opProgress) opsModel.setProperty(existingIdx, "opProgress", rowData.opProgress);
+                if (cur.opSizeSummary !== rowData.opSizeSummary) opsModel.setProperty(existingIdx, "opSizeSummary", rowData.opSizeSummary);
+                if (cur.opEtaStr !== rowData.opEtaStr) opsModel.setProperty(existingIdx, "opEtaStr", rowData.opEtaStr);
+                if (cur.opCurrentFile !== rowData.opCurrentFile) opsModel.setProperty(existingIdx, "opCurrentFile", rowData.opCurrentFile);
+                if (cur.opSpeedStr !== rowData.opSpeedStr) opsModel.setProperty(existingIdx, "opSpeedStr", rowData.opSpeedStr);
+                if (cur.opItemsRemaining !== rowData.opItemsRemaining) opsModel.setProperty(existingIdx, "opItemsRemaining", rowData.opItemsRemaining);
+                if (cur.opElapsedSec !== rowData.opElapsedSec) opsModel.setProperty(existingIdx, "opElapsedSec", rowData.opElapsedSec);
+                if (existingIdx !== i && i < opsModel.count) {
+                    opsModel.move(existingIdx, i, 1);
+                }
+            }
+        }
+        for (let k = opsModel.count - 1; k >= 0; --k) {
+            if (!aliveIds[String(opsModel.get(k).opId)]) {
+                opsModel.remove(k);
+            }
+        }
+    }
+
+    Component.onCompleted: syncOpsModel()
+
     onOpsChanged: {
+        syncOpsModel();
         // Auto-close the warning if the target operation finishes while the warning is open.
         if (confirmTargetOpId === -1 && ops.length === 0) {
             confirmTargetOpId = 0;
@@ -270,18 +330,27 @@ Window {
 
             Repeater {
                 id: opsRepeater
-                model: progWin.ops
+                model: opsModel
 
                 delegate: ColumnLayout {
                     id: opRow
-                    required property var modelData
                     required property int index
+                    required property int opId
+                    required property string opKind
+                    required property string opTitle
+                    required property bool opIndeterminate
+                    required property real opProgress
+                    required property string opSizeSummary
+                    required property string opEtaStr
+                    required property string opCurrentFile
+                    required property string opSpeedStr
+                    required property int opItemsRemaining
+                    required property int opElapsedSec
                     Layout.fillWidth: true
                     spacing: 6
 
-                    readonly property int opId: modelData.id || 0
-                    readonly property bool isIndet: Boolean(modelData.indeterminate)
-                    readonly property real opProg: isIndet ? 0.0 : Math.max(0.0, Math.min(1.0, modelData.progress || 0.0))
+                    readonly property bool isIndet: opIndeterminate
+                    readonly property real opProg: opIndeterminate ? 0.0 : Math.max(0.0, Math.min(1.0, opProgress))
                     readonly property bool expanded: progWin.isExpanded(opId)
 
                     // Separator between stacked operations
@@ -300,7 +369,8 @@ Window {
 
                         Text {
                             Layout.fillWidth: true
-                            text: opRow.modelData.title || "Working..."
+                            text: opRow.opTitle
+                            textFormat: Text.PlainText
                             color: progWin.appWin.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 12
@@ -311,7 +381,7 @@ Window {
                         Item {
                             id: rowCloseBtn
                             objectName: "progressRowCloseBtn_" + opRow.opId
-                            visible: progWin.ops.length > 1
+                            visible: opsModel.count > 1
                             Layout.preferredWidth: 20
                             Layout.preferredHeight: 20
 
@@ -335,7 +405,7 @@ Window {
                             }
 
                             Accessible.role: Accessible.Button
-                            Accessible.name: "Stop " + (opRow.modelData.title || "operation")
+                            Accessible.name: "Stop " + opRow.opTitle
 
                             MouseArea {
                                 id: rowCloseMouse
@@ -363,7 +433,10 @@ Window {
                             color: progWin.appWin.accentColor
                             width: parent.width * opRow.opProg
                             Behavior on width {
-                                NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                                NumberAnimation {
+                                    duration: (progWin.appWin && progWin.appWin.motion) ? progWin.appWin.motion.hoverMs : 120
+                                    easing.type: Easing.OutCubic
+                                }
                             }
                         }
 
@@ -398,10 +471,11 @@ Window {
                             text: {
                                 const _t = progWin.elapsedTick;
                                 return opRow.isIndet
-                                    ? ((opRow.modelData.kind === "extract" ? "Extracting archive • " : "Compressing archive • ")
-                                       + progWin.formatElapsed(opRow.modelData.elapsedSec))
-                                    : (opRow.modelData.sizeSummary || "Preparing...");
+                                    ? ((opRow.opKind === "extract" ? "Extracting archive • " : "Compressing archive • ")
+                                       + progWin.formatElapsed(opRow.opElapsedSec))
+                                    : (opRow.opSizeSummary || "Preparing...");
                             }
+                            textFormat: Text.PlainText
                             color: progWin.appWin.textSecondary
                             font.family: "Inter"
                             font.pixelSize: 11
@@ -409,8 +483,8 @@ Window {
                         }
 
                         Text {
-                            visible: !opRow.isIndet && Boolean(opRow.modelData.etaStr)
-                            text: opRow.modelData.etaStr || ""
+                            visible: !opRow.isIndet && opRow.opEtaStr.length > 0
+                            text: opRow.opEtaStr
                             color: progWin.appWin.textSecondary
                             font.family: "Inter"
                             font.pixelSize: 11
@@ -466,7 +540,8 @@ Window {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: opRow.modelData.currentFile || "—"
+                                    text: opRow.opCurrentFile || "—"
+                                    textFormat: Text.PlainText
                                     color: progWin.appWin.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 11
@@ -480,7 +555,7 @@ Window {
                                 visible: !opRow.isIndet
 
                                 Text {
-                                    text: opRow.modelData.speedStr ? ("Speed: " + opRow.modelData.speedStr) : "Speed: —"
+                                    text: opRow.opSpeedStr ? ("Speed: " + opRow.opSpeedStr) : "Speed: —"
                                     color: progWin.appWin.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 11
@@ -489,7 +564,7 @@ Window {
                                 Item { Layout.fillWidth: true }
 
                                 Text {
-                                    readonly property int rem: opRow.modelData.itemsRemaining || 0
+                                    readonly property int rem: opRow.opItemsRemaining
                                     text: rem === 1 ? "1 item remaining" : (rem + " items remaining")
                                     color: progWin.appWin.textSecondary
                                     font.family: "Inter"

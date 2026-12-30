@@ -924,6 +924,24 @@ private slots:
         QCOMPARE(bridge.activeOperations().size(), 2);
 
         const int op1Id = bridge.activeOperations().at(0).toMap().value(QStringLiteral("id")).toInt();
+        // Verify keyed ListModel updates delegates in place across telemetry ticks (no rebuild).
+        auto findItem = [](auto&& self, QQuickItem* node, const QString& objName) -> QQuickItem* {
+            if (!node) return nullptr;
+            if (node->objectName() == objName) return node;
+            for (QQuickItem* ch : node->childItems()) {
+                if (QQuickItem* hit = self(self, ch, objName)) return hit;
+            }
+            return nullptr;
+        };
+        const QString toggleName = QStringLiteral("progressDetailsToggle_%1").arg(op1Id);
+        QQuickItem* toggleBefore = findItem(findItem, progWin->contentItem(), toggleName);
+        QVERIFY(toggleBefore != nullptr);
+        QPointer<QQuickItem> toggleGuard(toggleBefore);
+        QTest::qWait(320);
+        QQuickItem* toggleAfter = findItem(findItem, progWin->contentItem(), toggleName);
+        QVERIFY(!toggleGuard.isNull());
+        QCOMPARE(toggleAfter, toggleBefore);
+
         QVERIFY(QMetaObject::invokeMethod(progWin, "requestStopConfirmation", Q_ARG(QVariant, op1Id)));
         QTest::qWait(40);
         QCOMPARE(progWin->property("confirmTitle").toString(), QStringLiteral("Stop copying?"));
