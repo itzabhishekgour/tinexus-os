@@ -158,6 +158,7 @@ ColumnLayout {
                 spacing: 10
                 keyNavigationEnabled: false
                 interactive: false
+                reuseItems: true
                 model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
                 MouseArea {
@@ -189,9 +190,12 @@ ColumnLayout {
                 }
 
                 delegate: Rectangle {
+                    id: galDelegate
                     width: 70
                     height: 70
                     radius: 6
+                    property bool pooled: false
+                    property bool suppressColorAnim: false
                     readonly property bool isSelected: {
                         if (typeof bridge === "undefined") return false;
                         const _sel = bridge.selectedPaths;
@@ -199,12 +203,44 @@ ColumnLayout {
                     }
                     color: galDropTarget.activeDragHover
                            ? (galDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
-                           : (isSelected ? appWin.selectedBg : (gMouse.containsMouse ? appWin.hoverBg : "transparent"))
+                           : (isSelected ? appWin.selectedBg : ((!galDelegate.pooled && gMouse.containsMouse) ? appWin.hoverBg : "transparent"))
                     border.color: galDropTarget.activeDragHover
                                   ? (galDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                                   : (isSelected ? appWin.accentColor : "transparent")
                     border.width: galDropTarget.activeDragHover ? 2 : 1.5
-                    Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
+                    Behavior on color {
+                        enabled: !galDelegate.pooled && !galDelegate.suppressColorAnim
+                        ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+                    }
+
+                    ListView.onPooled: {
+                        galDelegate.pooled = true;
+                        galDelegate.suppressColorAnim = true;
+                        galDelegate.opacity = 1.0;
+                        galDelegate.scale = 1.0;
+                        galDropTarget.resetForPool();
+                        galIcon.pooled = true;
+                        galProgRing.pooled = true;
+                        galInlineRename.resetForPool();
+                        gMouse.dragArmed = false;
+                        gMouse.wasMultiOnPress = false;
+                    }
+                    ListView.onReused: {
+                        galDelegate.opacity = 1.0;
+                        galDelegate.scale = 1.0;
+                        galDropTarget.resetForPool();
+                        gMouse.dragArmed = false;
+                        gMouse.wasMultiOnPress = false;
+                        galIcon.pooled = false;
+                        galProgRing.pooled = false;
+                        galInlineRename.restoreAfterReuse();
+                        galDelegate.pooled = false;
+                        Qt.callLater(function() {
+                            if (galDelegate && !galDelegate.pooled) {
+                                galDelegate.suppressColorAnim = false;
+                            }
+                        });
+                    }
 
                     FolderDropTarget {
                         id: galDropTarget
@@ -228,6 +264,7 @@ ColumnLayout {
                             height: 32
 
                             FileVectorIcon {
+                                id: galIcon
                                 anchors.centerIn: parent
                                 iconKind: model.iconKind
                                 iconName: model.iconName ? model.iconName : ""
@@ -238,6 +275,7 @@ ColumnLayout {
                             }
 
                             ItemProgressRing {
+                                id: galProgRing
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
                                 anchors.margins: -2
@@ -285,7 +323,7 @@ ColumnLayout {
                         z: 5
                         hoverEnabled: true
                         preventStealing: true
-                        enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
+                        enabled: !galDelegate.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.ArrowCursor
                         property real pressX: 0

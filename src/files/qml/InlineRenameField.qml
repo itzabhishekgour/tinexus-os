@@ -18,7 +18,8 @@ Rectangle {
     property real minBoxWidth: 0
     property real maxBoxWidth: 260
 
-    readonly property bool isRenaming: renameBox.viewActive &&
+    readonly property bool isRenaming: !renameBox.pooled &&
+                                       renameBox.viewActive &&
                                        typeof bridge !== "undefined" &&
                                        bridge.inlineRenamePath !== "" &&
                                        bridge.inlineRenamePath === renameBox.itemPath
@@ -33,6 +34,36 @@ Rectangle {
     border.width: 1.5
 
     property bool cancelled: false
+    property bool pooled: false
+
+    function resetForPool() {
+        pooled = true;
+        cancelled = true;
+        editField.focus = false;
+        editField.text = "";
+    }
+
+    function restoreAfterReuse() {
+        pooled = false;
+        cancelled = false;
+        if (visible) {
+            focusAndSelectName();
+        }
+    }
+
+    function focusAndSelectName() {
+        editField.text = renameBox.itemName;
+        Qt.callLater(function() {
+            if (!renameBox.visible || renameBox.pooled) return;
+            editField.forceActiveFocus();
+            const dot = renameBox.itemName.lastIndexOf(".");
+            if (!renameBox.isDir && dot > 0) {
+                editField.select(0, dot);
+            } else {
+                editField.selectAll();
+            }
+        });
+    }
 
     TextMetrics {
         id: editMetrics
@@ -53,19 +84,9 @@ Rectangle {
     }
 
     onVisibleChanged: {
-        if (visible) {
+        if (visible && !pooled) {
             cancelled = false;
-            editField.text = renameBox.itemName;
-            Qt.callLater(function() {
-                if (!renameBox.visible) return;
-                editField.forceActiveFocus();
-                const dot = renameBox.itemName.lastIndexOf(".");
-                if (!renameBox.isDir && dot > 0) {
-                    editField.select(0, dot);
-                } else {
-                    editField.selectAll();
-                }
-            });
+            focusAndSelectName();
         }
     }
 
@@ -97,7 +118,7 @@ Rectangle {
             renameBox.commitOrCancel(false);
         }
         onActiveFocusChanged: {
-            if (!activeFocus && renameBox.visible && !renameBox.cancelled) {
+            if (!activeFocus && renameBox.visible && !renameBox.cancelled && !renameBox.pooled) {
                 renameBox.commitOrCancel(true);
             }
         }
@@ -106,7 +127,7 @@ Rectangle {
     Connections {
         target: renameBox.Window.window
         function onActiveChanged() {
-            if (target && !target.active && renameBox.visible && !renameBox.cancelled) {
+            if (target && !target.active && renameBox.visible && !renameBox.cancelled && !renameBox.pooled) {
                 renameBox.commitOrCancel(true);
             }
         }

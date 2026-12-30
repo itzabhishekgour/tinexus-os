@@ -15,6 +15,7 @@ Item {
     property color bgColor: "#1E1E1E"
     property real ringSize: 16
     property real strokeWidth: 2.2
+    property bool pooled: false
 
     readonly property bool isIndeterminate: progress === -2.0
     readonly property bool isActive: isIndeterminate || (progress >= 0.0 && progress < 1.0)
@@ -24,7 +25,7 @@ Item {
     implicitHeight: ringSize
     width: ringSize
     height: ringSize
-    visible: isActive
+    visible: !pooled && isActive
 
     Rectangle {
         anchors.fill: parent
@@ -83,6 +84,6 @@ Item {
         to: 270
         duration: 900
         loops: Animation.Infinite
-        running: ringRoot.visible && ringRoot.isIndeterminate
+        running: !ringRoot.pooled && ringRoot.visible && ringRoot.isIndeterminate
     }
 }

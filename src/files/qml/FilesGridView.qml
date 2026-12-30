@@ -32,6 +32,7 @@ ScrollView {
         cellHeight: 110
         keyNavigationEnabled: false
         interactive: false
+        reuseItems: true
         model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
         add: appWin.motion.animateItems ? gridAddTrans : null
@@ -81,9 +82,12 @@ ScrollView {
         }
 
         delegate: Rectangle {
+            id: gridDelegate
             width: 100
             height: 98
             radius: 9
+            property bool pooled: false
+            property bool suppressColorAnim: false
             readonly property bool isSelected: {
                 if (typeof bridge === "undefined") return false;
                 const _sel = bridge.selectedPaths;
@@ -91,12 +95,44 @@ ScrollView {
             }
             color: gridDropTarget.activeDragHover
                    ? (gridDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.18))
-                   : (isSelected ? appWin.selectedBg : (itemMouse.pressed ? appWin.pressBg : (itemMouse.containsMouse ? appWin.hoverBg : "transparent")))
+                   : (isSelected ? appWin.selectedBg : ((!gridDelegate.pooled && itemMouse.pressed) ? appWin.pressBg : ((!gridDelegate.pooled && itemMouse.containsMouse) ? appWin.hoverBg : "transparent")))
             border.color: gridDropTarget.activeDragHover
                           ? (gridDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                           : (isSelected ? appWin.selectedBorder : "transparent")
             border.width: gridDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
-            Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
+            Behavior on color {
+                enabled: !gridDelegate.pooled && !gridDelegate.suppressColorAnim
+                ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+            }
+
+            GridView.onPooled: {
+                gridDelegate.pooled = true;
+                gridDelegate.suppressColorAnim = true;
+                gridDelegate.opacity = 1.0;
+                gridDelegate.scale = 1.0;
+                gridDropTarget.resetForPool();
+                gridIcon.pooled = true;
+                gridProgRing.pooled = true;
+                gridInlineRename.resetForPool();
+                itemMouse.dragArmed = false;
+                itemMouse.wasMultiOnPress = false;
+            }
+            GridView.onReused: {
+                gridDelegate.opacity = 1.0;
+                gridDelegate.scale = 1.0;
+                gridDropTarget.resetForPool();
+                itemMouse.dragArmed = false;
+                itemMouse.wasMultiOnPress = false;
+                gridIcon.pooled = false;
+                gridProgRing.pooled = false;
+                gridInlineRename.restoreAfterReuse();
+                gridDelegate.pooled = false;
+                Qt.callLater(function() {
+                    if (gridDelegate && !gridDelegate.pooled) {
+                        gridDelegate.suppressColorAnim = false;
+                    }
+                });
+            }
 
             FolderDropTarget {
                 id: gridDropTarget
@@ -121,6 +157,7 @@ ScrollView {
                     height: 52
 
                     FileVectorIcon {
+                        id: gridIcon
                         anchors.centerIn: parent
                         iconKind: model.iconKind
                         iconName: model.iconName ? model.iconName : ""
@@ -203,7 +240,7 @@ ScrollView {
                 z: 5
                 hoverEnabled: true
                 preventStealing: true
-                enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
+                enabled: !gridDelegate.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.ArrowCursor
                 property real pressX: 0

@@ -14,6 +14,7 @@ Item {
     property bool isSymLink: false
     property real iconSize: 44.0
     property color tintColor: "transparent"
+    property bool pooled: false
 
     implicitWidth: iconSize
     implicitHeight: iconSize
@@ -28,7 +29,7 @@ Item {
         width: root.iconSize
         height: root.iconSize
         radius: Math.max(4, Math.round(root.iconSize * 0.12))
-        visible: root.showRealThumb && thumbImg.status === Image.Ready &&
+        visible: !root.pooled && root.showRealThumb && thumbImg.status === Image.Ready &&
                  thumbImg.implicitWidth > 0 && thumbImg.implicitHeight > 0
         color: Qt.rgba(0, 0, 0, 0.18)
         border.color: Qt.rgba(1, 1, 1, 0.14)
@@ -45,7 +46,7 @@ Item {
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: false
-            source: root.showRealThumb ? ("image://thumb/" + encodeURIComponent(root.filePath)) : ""
+            source: (!root.pooled && root.showRealThumb) ? ("image://thumb/" + encodeURIComponent(root.filePath)) : ""
         }
     }
 
@@ -86,18 +87,18 @@ Item {
         fillMode: Image.PreserveAspectFit
         smooth: true
         asynchronous: false
-        source: (!thumbFrame.visible && root.resolvedSvgPath.length > 0)
+        source: (!root.pooled && !thumbFrame.visible && root.resolvedSvgPath.length > 0)
                 ? ("image://fileicon/" + root.resolvedSvgPath +
                    ((root.isMonochromeUi && root.tintColor.a > 0)
                     ? ("?tint=" + encodeURIComponent(root.tintColor.toString()))
                     : ""))
                 : ""
-        visible: !thumbFrame.visible
+        visible: !root.pooled && !thumbFrame.visible
     }
 
     Image {
         id: symlinkBadge
-        visible: root.isSymLink && root.iconSize >= 16
+        visible: !root.pooled && root.isSymLink && root.iconSize >= 16
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         width: Math.max(10, Math.round(root.iconSize * 0.34))

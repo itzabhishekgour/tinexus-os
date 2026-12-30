@@ -130,6 +130,7 @@ RowLayout {
                         clip: true
                         spacing: 2
                         interactive: false
+                        reuseItems: true
                         model: colData.items || []
                         boundsBehavior: Flickable.StopAtBounds
 
@@ -188,6 +189,8 @@ RowLayout {
                             width: colList.width
                             height: 28
                             radius: 6
+                            property bool pooled: false
+                            property bool suppressColorAnim: false
                             readonly property bool isColCursor: {
                                 if (typeof bridge === "undefined") return false;
                                 const _cv = bridge.columnsVersion;
@@ -201,12 +204,42 @@ RowLayout {
                             readonly property bool isSelected: isColCursor || isItemSelected
                             color: colDropTarget.activeDragHover
                                    ? (colDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
-                                   : (isSelected ? appWin.selectedBg : (cMouse.pressed ? appWin.pressBg : (cMouse.containsMouse ? appWin.hoverBg : "transparent")))
+                                   : (isSelected ? appWin.selectedBg : ((!colItemRect.pooled && cMouse.pressed) ? appWin.pressBg : ((!colItemRect.pooled && cMouse.containsMouse) ? appWin.hoverBg : "transparent")))
                             border.color: colDropTarget.activeDragHover
                                           ? (colDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                                           : (isSelected ? appWin.selectedBorder : "transparent")
                             border.width: colDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
-                            Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
+                            Behavior on color {
+                                enabled: !colItemRect.pooled && !colItemRect.suppressColorAnim
+                                ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+                            }
+
+                            ListView.onPooled: {
+                                colItemRect.pooled = true;
+                                colItemRect.suppressColorAnim = true;
+                                colItemRect.opacity = 1.0;
+                                colItemRect.scale = 1.0;
+                                colDropTarget.resetForPool();
+                                colIcon.pooled = true;
+                                colProgRing.pooled = true;
+                                colInlineRename.resetForPool();
+                                cMouse.dragArmed = false;
+                            }
+                            ListView.onReused: {
+                                colItemRect.opacity = 1.0;
+                                colItemRect.scale = 1.0;
+                                colDropTarget.resetForPool();
+                                cMouse.dragArmed = false;
+                                colIcon.pooled = false;
+                                colProgRing.pooled = false;
+                                colInlineRename.restoreAfterReuse();
+                                colItemRect.pooled = false;
+                                Qt.callLater(function() {
+                                    if (colItemRect && !colItemRect.pooled) {
+                                        colItemRect.suppressColorAnim = false;
+                                    }
+                                });
+                            }
 
                             FolderDropTarget {
                                 id: colDropTarget
@@ -236,6 +269,7 @@ RowLayout {
                                     Layout.alignment: Qt.AlignVCenter
 
                                     FileVectorIcon {
+                                        id: colIcon
                                         anchors.centerIn: parent
                                         iconKind: modelData.iconKind
                                         iconName: modelData.iconName ? modelData.iconName : ""
@@ -245,6 +279,7 @@ RowLayout {
                                     }
 
                                     ItemProgressRing {
+                                        id: colProgRing
                                         anchors.right: parent.right
                                         anchors.bottom: parent.bottom
                                         anchors.margins: -2
@@ -302,7 +337,7 @@ RowLayout {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 preventStealing: true
-                                enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === modelData.path)
+                                enabled: !colItemRect.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === modelData.path)
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.ArrowCursor
                                 property real pressX: 0

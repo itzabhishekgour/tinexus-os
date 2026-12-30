@@ -19,6 +19,16 @@ DropArea {
 
     signal springTriggered(string path)
 
+    function resetForPool() {
+        springTimer.stop();
+        activeDragHover = false;
+        dropAllowed = false;
+        springArmed = false;
+        if (appWin && targetPath && appWin.dndHoverTarget === targetPath) {
+            appWin.clearDndHover();
+        }
+    }
+
     Timer {
         id: springTimer
         objectName: "springTimer"

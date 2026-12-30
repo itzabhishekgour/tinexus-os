@@ -228,6 +228,7 @@ Item {
             width: parent.width
             keyNavigationEnabled: false
             interactive: false
+            reuseItems: true
             model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
             add: appWin.motion.animateItems ? listAddTrans : null
@@ -276,9 +277,12 @@ Item {
             }
 
             delegate: Rectangle {
+                id: listDelegate
                 width: listView.width
                 height: 34
                 radius: 6
+                property bool pooled: false
+                property bool suppressColorAnim: false
                 readonly property bool isSelected: {
                     if (typeof bridge === "undefined") return false;
                     const _sel = bridge.selectedPaths;
@@ -286,12 +290,48 @@ Item {
                 }
                 color: listDropTarget.activeDragHover
                        ? (listDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
-                       : (isSelected ? appWin.selectedBg : (rowMouse.pressed ? appWin.pressBg : (rowMouse.containsMouse ? appWin.hoverBg : "transparent")))
+                       : (isSelected ? appWin.selectedBg : ((!listDelegate.pooled && rowMouse.pressed) ? appWin.pressBg : ((!listDelegate.pooled && rowMouse.containsMouse) ? appWin.hoverBg : "transparent")))
                 border.color: listDropTarget.activeDragHover
                               ? (listDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                               : (isSelected ? appWin.selectedBorder : "transparent")
                 border.width: listDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
-                Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
+                Behavior on color {
+                    enabled: !listDelegate.pooled && !listDelegate.suppressColorAnim
+                    ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+                }
+
+                ListView.onPooled: {
+                    listDelegate.pooled = true;
+                    listDelegate.suppressColorAnim = true;
+                    listDelegate.opacity = 1.0;
+                    listDelegate.scale = 1.0;
+                    listDropTarget.resetForPool();
+                    listIcon.pooled = true;
+                    listProgRing.pooled = true;
+                    listInlineRename.resetForPool();
+                    rowMouse.dragArmed = false;
+                    rowMouse.marqueeArmed = false;
+                    rowMouse.suppressNextClick = false;
+                    rowMouse.wasMultiOnPress = false;
+                }
+                ListView.onReused: {
+                    listDelegate.opacity = 1.0;
+                    listDelegate.scale = 1.0;
+                    listDropTarget.resetForPool();
+                    rowMouse.dragArmed = false;
+                    rowMouse.marqueeArmed = false;
+                    rowMouse.suppressNextClick = false;
+                    rowMouse.wasMultiOnPress = false;
+                    listIcon.pooled = false;
+                    listProgRing.pooled = false;
+                    listInlineRename.restoreAfterReuse();
+                    listDelegate.pooled = false;
+                    Qt.callLater(function() {
+                        if (listDelegate && !listDelegate.pooled) {
+                            listDelegate.suppressColorAnim = false;
+                        }
+                    });
+                }
 
                 FolderDropTarget {
                     id: listDropTarget
@@ -335,6 +375,7 @@ Item {
                             Layout.alignment: Qt.AlignVCenter
 
                             FileVectorIcon {
+                                id: listIcon
                                 anchors.centerIn: parent
                                 iconKind: model.iconKind
                                 iconName: model.iconName ? model.iconName : ""
@@ -344,6 +385,7 @@ Item {
                             }
 
                             ItemProgressRing {
+                                id: listProgRing
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
                                 anchors.margins: -2
@@ -438,7 +480,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     preventStealing: true
-                    enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
+                    enabled: !listDelegate.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.ArrowCursor
                     property real pressX: 0
