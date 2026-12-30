@@ -9,6 +9,12 @@ import QtQuick.Layouts
 Item {
     id: listRoot
     required property var appWin
+    readonly property var tagColorMap: ({
+        "Red": "#FF453A", "Orange": "#FF9F0A",
+        "Yellow": "#FFD60A", "Green": "#30D158",
+        "Blue": "#0A84FF", "Purple": "#BF5AF2",
+        "Gray": "#8E8E93"
+    })
     required property var viewportArea
     required property bool rubberBandVisible
 
@@ -49,7 +55,7 @@ Item {
             Item {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 130
-                height: parent.height
+                Layout.fillHeight: true
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 4
@@ -82,7 +88,7 @@ Item {
             Item {
                 visible: listRoot.showModCol
                 Layout.preferredWidth: 132
-                height: parent.height
+                Layout.fillHeight: true
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
@@ -125,7 +131,7 @@ Item {
             // Size column header (always visible, right-aligned)
             Item {
                 Layout.preferredWidth: 74
-                height: parent.height
+                Layout.fillHeight: true
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
@@ -168,7 +174,7 @@ Item {
             Item {
                 visible: listRoot.showKindCol
                 Layout.preferredWidth: 92
-                height: parent.height
+                Layout.fillHeight: true
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
@@ -250,7 +256,11 @@ Item {
                 width: listView.width
                 height: 34
                 radius: 6
-                readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
+                readonly property bool isSelected: {
+                    if (typeof bridge === "undefined") return false;
+                    const _sel = bridge.selectedPaths;
+                    return bridge.isSelected(model.path);
+                }
                 color: listDropTarget.activeDragHover
                        ? (listDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
                        : (isSelected ? appWin.selectedBg : (rowMouse.pressed ? appWin.pressBg : (rowMouse.containsMouse ? appWin.hoverBg : "transparent")))
@@ -319,7 +329,11 @@ Item {
                                 fillColor: appWin.accentColor
                                 bgColor: appWin.modalBg
                                 trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
-                                progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(model.path)) : -1.0
+                                progress: {
+                                    if (typeof bridge === "undefined") return -1.0;
+                                    const _map = bridge.itemProgressMap;
+                                    return bridge.itemProgressFor(model.path);
+                                }
                             }
                         }
 
@@ -354,21 +368,12 @@ Item {
                         }
 
                         Rectangle {
-                            visible: {
-                                if (typeof bridge === "undefined") return false;
-                                void(bridge.tagRevision);
-                                return (model.tag || "") !== "";
-                            }
-                            width: 8; height: 8; radius: 4
+                            visible: (model.tag || "") !== ""
+                            Layout.preferredWidth: 8
+                            Layout.preferredHeight: 8
+                            radius: 4
                             Layout.alignment: Qt.AlignVCenter
-                            color: {
-                                if (typeof bridge !== "undefined") void(bridge.tagRevision);
-                                var tagColors = {
-                                    "Red": "#FF453A", "Orange": "#FF9F0A", "Yellow": "#FFD60A",
-                                    "Green": "#30D158", "Blue": "#0A84FF", "Purple": "#BF5AF2", "Gray": "#8E8E93"
-                                };
-                                return tagColors[model.tag] || "transparent";
-                            }
+                            color: listRoot.tagColorMap[model.tag] || "transparent"
                         }
                     }
 

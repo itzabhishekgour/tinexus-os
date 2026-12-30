@@ -5,7 +5,6 @@
 // instead of blurring the menu's own pixels.
 // ============================================================================
 import QtQuick
-import QtQuick.Window
 import "../../common/qml"
 
 Window {

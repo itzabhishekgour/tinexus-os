@@ -57,6 +57,9 @@ Rectangle {
         }
         function onCurrentPathChanged() {
             searchDebounceTimer.stop();
+            if (typeof bridge !== "undefined" && !bridge.isSearching && searchInput.text !== bridge.searchQuery) {
+                searchInput.text = bridge.searchQuery;
+            }
         }
     }
 
@@ -98,7 +101,7 @@ Rectangle {
                        ? (bMouse.pressed ? appWin.pressBg : (bMouse.containsMouse ? appWin.hoverBg : "transparent"))
                        : "transparent"
                 opacity: (typeof bridge !== "undefined" && bridge.canGoBack) ? 1.0 : 0.35
-                ToolTip.visible: bMouse.containsMouse && enabled
+                ToolTip.visible: bMouse.containsMouse && bMouse.enabled
                 ToolTip.text: "Back (Alt+Left)"
                 ToolTip.delay: 400
                 TinexusVectorIcon {
@@ -120,7 +123,7 @@ Rectangle {
                        ? (fMouse.pressed ? appWin.pressBg : (fMouse.containsMouse ? appWin.hoverBg : "transparent"))
                        : "transparent"
                 opacity: (typeof bridge !== "undefined" && bridge.canGoForward) ? 1.0 : 0.35
-                ToolTip.visible: fMouse.containsMouse && enabled
+                ToolTip.visible: fMouse.containsMouse && fMouse.enabled
                 ToolTip.text: "Forward (Alt+Right)"
                 ToolTip.delay: 400
                 TinexusVectorIcon {
@@ -142,7 +145,7 @@ Rectangle {
             id: addressBarContainer
             Layout.fillWidth: true
             Layout.minimumWidth: 80
-            height: 28
+            Layout.preferredHeight: 28
             radius: 7
             clip: true
             color: appWin.addressBarEditMode ? appWin.inputBg : "transparent"

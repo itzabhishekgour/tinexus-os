@@ -6,8 +6,8 @@
 // Close (X) or Escape asks before stopping, using the right action verb.
 // ============================================================================
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Window
 import "../../common/qml"
 
 Window {
@@ -23,6 +23,14 @@ Window {
     property int confirmTargetOpId: 0
     readonly property bool confirmOpen: confirmTargetOpId !== 0
     property bool allowCloseNow: false
+    property int elapsedTick: 0
+
+    Timer {
+        interval: 1000
+        repeat: true
+        running: progWin.visible && progWin.hasOps
+        onTriggered: progWin.elapsedTick++
+    }
 
     readonly property var confirmOp: {
         if (confirmTargetOpId <= 0) return null;
@@ -239,16 +247,26 @@ Window {
             z: 2
         }
 
-        ColumnLayout {
-            id: bodyCol
+        ScrollView {
+            id: bodyScroll
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: titleDivider.bottom
+            anchors.bottom: parent.bottom
             anchors.leftMargin: 14
             anchors.rightMargin: 14
             anchors.topMargin: 10
-            spacing: 10
+            anchors.bottomMargin: 10
+            clip: true
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+            contentWidth: availableWidth
             z: 2
+
+            ColumnLayout {
+                id: bodyCol
+                width: bodyScroll.availableWidth
+                spacing: 10
 
             Repeater {
                 id: opsRepeater
@@ -352,20 +370,20 @@ Window {
                         Rectangle {
                             id: indetBar
                             visible: opRow.isIndet
+                            property real normPos: 0.0
                             width: Math.max(48, parent.width * 0.30)
                             height: parent.height
+                            x: -width + (parent.width + width) * normPos
                             radius: 3
                             color: progWin.appWin.accentColor
 
-                            SequentialAnimation on x {
+                            NumberAnimation on normPos {
                                 running: progWin.visible && opRow.isIndet
                                 loops: Animation.Infinite
-                                NumberAnimation {
-                                    from: -indetBar.width
-                                    to: track.width
-                                    duration: 1150
-                                    easing.type: Easing.InOutQuad
-                                }
+                                from: 0.0
+                                to: 1.0
+                                duration: 1150
+                                easing.type: Easing.InOutQuad
                             }
                         }
                     }
@@ -377,10 +395,13 @@ Window {
 
                         Text {
                             Layout.fillWidth: true
-                            text: opRow.isIndet
-                                  ? ((opRow.modelData.kind === "extract" ? "Extracting archive • " : "Compressing archive • ")
-                                     + progWin.formatElapsed(opRow.modelData.elapsedSec))
-                                  : (opRow.modelData.sizeSummary || "Preparing...")
+                            text: {
+                                const _t = progWin.elapsedTick;
+                                return opRow.isIndet
+                                    ? ((opRow.modelData.kind === "extract" ? "Extracting archive • " : "Compressing archive • ")
+                                       + progWin.formatElapsed(opRow.modelData.elapsedSec))
+                                    : (opRow.modelData.sizeSummary || "Preparing...");
+                            }
                             color: progWin.appWin.textSecondary
                             font.family: "Inter"
                             font.pixelSize: 11
@@ -479,6 +500,7 @@ Window {
                     }
                 }
             }
+            }
         }
 
         // Confirmation overlay when Close (X), per-row ✕, or Escape is pressed
@@ -544,14 +566,18 @@ Window {
                         Rectangle {
                             id: stopConfirmBtn
                             objectName: "progressConfirmStopBtn"
+                            activeFocusOnTab: true
                             Layout.preferredHeight: 28
                             Layout.preferredWidth: Math.max(68, stopConfirmText.implicitWidth + 24)
                             radius: 7
                             color: stopConfirmMouse.pressed
                                    ? Qt.darker(progWin.appWin.errorColor, 1.15)
                                    : (stopConfirmMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.hoverBg)
-                            border.color: stopConfirmMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.borderSubtle
+                            border.color: stopConfirmBtn.activeFocus ? progWin.appWin.accentColor : (stopConfirmMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.borderSubtle)
                             border.width: 1
+                            Keys.onReturnPressed: progWin.confirmStopAction()
+                            Keys.onEnterPressed: progWin.confirmStopAction()
+                            Keys.onSpacePressed: progWin.confirmStopAction()
 
                             Text {
                                 id: stopConfirmText

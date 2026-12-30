@@ -39,6 +39,7 @@ Item {
         }
 
         items: {
+            if (!appWin.contextMenuVisible) return [];
             var list = [];
             const hasBridge = (typeof bridge !== "undefined");
             const viewMode = hasBridge ? bridge.currentViewMode : 0;
@@ -244,7 +245,8 @@ Item {
 
                         readonly property bool isApplied: {
                             if (typeof bridge === "undefined" || appWin.contextMenuTarget === "") return false;
-                            void(bridge.tagRevision);
+                            if (bridge.selectedCount > 1) return false;
+                            const _rev = bridge.tagRevision;
                             const tagNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"];
                             return bridge.getTagForItem(appWin.contextMenuTarget) === tagNames[index];
                         }

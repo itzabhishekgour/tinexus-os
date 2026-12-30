@@ -21,6 +21,7 @@ ColumnLayout {
 
     // Large Gallery Preview Hero
     Rectangle {
+        id: galleryHeroCard
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.margins: 16
@@ -36,11 +37,13 @@ ColumnLayout {
             anchors.centerIn: parent
             width: Math.max(120, parent.width - 48)
             height: Math.max(120, parent.height - 64)
+            sourceSize.width: Math.max(120, Math.round(width * 2))
+            sourceSize.height: Math.max(120, Math.round(height * 2))
             fillMode: Image.PreserveAspectFit
-            source: (parent.details && parent.details.iconKind === "image" && parent.details.path)
-                    ? appWin.fileUrl(parent.details.path)
+            source: (galleryHeroCard.details && galleryHeroCard.details.iconKind === "image" && galleryHeroCard.details.path)
+                    ? appWin.fileUrl(galleryHeroCard.details.path)
                     : ""
-            visible: parent.details && parent.details.iconKind === "image" && status !== Image.Error
+            visible: Boolean(galleryHeroCard.details && galleryHeroCard.details.iconKind === "image" && status !== Image.Error)
             asynchronous: true
             cache: true
         }
@@ -52,10 +55,11 @@ ColumnLayout {
 
             FileVectorIcon {
                 anchors.horizontalCenter: parent.horizontalCenter
-                iconKind: (parent.parent.details && parent.parent.details.iconKind) ? parent.parent.details.iconKind : "file"
-                iconName: (parent.parent.details && parent.parent.details.iconName) ? parent.parent.details.iconName : ""
-                isDir: parent.parent.details ? (parent.parent.details.isDir === true) : false
-                isSymLink: parent.parent.details ? (parent.parent.details.isSymLink === true) : false
+                iconKind: (galleryHeroCard.details && galleryHeroCard.details.iconKind) ? galleryHeroCard.details.iconKind : "file"
+                iconName: (galleryHeroCard.details && galleryHeroCard.details.iconName) ? galleryHeroCard.details.iconName : ""
+                filePath: (galleryHeroCard.details && galleryHeroCard.details.path) ? galleryHeroCard.details.path : ""
+                isDir: galleryHeroCard.details ? (galleryHeroCard.details.isDir === true) : false
+                isSymLink: galleryHeroCard.details ? (galleryHeroCard.details.isSymLink === true) : false
                 iconSize: 110
             }
 
@@ -64,7 +68,8 @@ ColumnLayout {
                 width: Math.max(160, galleryRoot.width - 80)
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideMiddle
-                text: (parent.parent.details && parent.parent.details.name) ? parent.parent.details.name : "Select an item"
+                textFormat: Text.PlainText
+                text: (galleryHeroCard.details && galleryHeroCard.details.name) ? galleryHeroCard.details.name : "Select an item"
                 color: appWin.textPrimary
                 font.pixelSize: 16
                 font.bold: true
@@ -72,10 +77,11 @@ ColumnLayout {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
                 text: {
-                    var d = parent.parent.details;
+                    const d = galleryHeroCard.details;
                     if (!d) return "";
-                    var parts = [];
+                    const parts = [];
                     if (d.kind) parts.push(d.kind);
                     if (d.sizeStr) parts.push(d.sizeStr);
                     return parts.join(" • ");
@@ -87,9 +93,9 @@ ColumnLayout {
 
         MouseArea {
             anchors.fill: parent
-            enabled: Boolean(parent.details && parent.details.path && parent.details.path !== "")
+            enabled: Boolean(galleryHeroCard.details && galleryHeroCard.details.path && galleryHeroCard.details.path !== "")
             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: appWin.openQuickLook(parent.details.path)
+            onClicked: appWin.openQuickLook(galleryHeroCard.details.path)
         }
     }
 
@@ -140,7 +146,11 @@ ColumnLayout {
                     width: 70
                     height: 70
                     radius: 6
-                    readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
+                    readonly property bool isSelected: {
+                        if (typeof bridge === "undefined") return false;
+                        const _sel = bridge.selectedPaths;
+                        return bridge.isSelected(model.path);
+                    }
                     color: galDropTarget.activeDragHover
                            ? (galDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
                            : (isSelected ? appWin.selectedBg : (gMouse.containsMouse ? appWin.hoverBg : "transparent"))
@@ -189,12 +199,17 @@ ColumnLayout {
                                 fillColor: appWin.accentColor
                                 bgColor: appWin.modalBg
                                 trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
-                                progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(model.path)) : -1.0
+                                progress: {
+                                    if (typeof bridge === "undefined") return -1.0;
+                                    const _map = bridge.itemProgressMap;
+                                    return bridge.itemProgressFor(model.path);
+                                }
                             }
                         }
 
                         Text {
                             visible: !galInlineRename.visible
+                            textFormat: Text.PlainText
                             text: model.name
                             color: appWin.textPrimary
                             font.pixelSize: 10

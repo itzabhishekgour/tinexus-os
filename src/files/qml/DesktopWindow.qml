@@ -5,9 +5,7 @@
 // and shared theme-styled context menu.
 // ============================================================================
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Window
 import "../../common/qml"
 
 Window {
@@ -986,7 +984,7 @@ Window {
 
             Rectangle {
                 Layout.fillWidth: true
-                height: 34
+                Layout.preferredHeight: 34
                 radius: 8
                 color: desktopWin.inputBg
                 border.color: desktopWin.newFolderValidationError !== "" ? desktopWin.errorColor : desktopWin.accentColor
@@ -1246,6 +1244,8 @@ Window {
 
                 FileVectorIcon {
                     visible: !desktopWin.propertiesIsMulti && desktopWin.propertiesDetails !== null
+                    Layout.preferredWidth: 40
+                    Layout.preferredHeight: 40
                     iconKind: desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.iconKind || "file") : "file"
                     iconName: desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.iconName || "") : ""
                     filePath: desktopWin.propertiesTarget
@@ -1383,6 +1383,7 @@ Window {
             spacing: 10
 
             ColumnLayout {
+                Layout.fillWidth: true
                 spacing: 2
                 Text { text: "Open With Application"; color: desktopWin.textPrimary; font.family: "Inter"; font.pixelSize: 14; font.bold: true }
                 Text {
@@ -1465,6 +1466,7 @@ Window {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
+                    visible: desktopWin.openWithRecommended.length > 0
                     text: desktopWin.openWithShowAll ? "Show Recommended Only" : ("Show All Applications (" + desktopWin.openWithAllApps.length + ")")
                     color: desktopWin.accentColor
                     font.family: "Inter"

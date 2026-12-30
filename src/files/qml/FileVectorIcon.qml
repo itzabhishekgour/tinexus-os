@@ -15,6 +15,8 @@ Item {
     property real iconSize: 44.0
     property color tintColor: "transparent"
 
+    implicitWidth: iconSize
+    implicitHeight: iconSize
     width: iconSize
     height: iconSize
 

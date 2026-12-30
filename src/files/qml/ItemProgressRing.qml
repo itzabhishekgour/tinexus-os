@@ -20,6 +20,8 @@ Item {
     readonly property bool isActive: isIndeterminate || (progress >= 0.0 && progress < 1.0)
     readonly property real clamped: Math.max(0.0, Math.min(1.0, progress))
 
+    implicitWidth: ringSize
+    implicitHeight: ringSize
     width: ringSize
     height: ringSize
     visible: isActive

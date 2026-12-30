@@ -36,11 +36,26 @@ Rectangle {
                                        (universalInspector.details.iconKind === "code" ||
                                         universalInspector.details.iconKind === "text" ||
                                         universalInspector.details.iconKind === "file")
-    readonly property string textSnippet: (universalInspector.active && universalInspector.isTextLike && universalInspector.details.path && typeof bridge !== "undefined")
-                                          ? bridge.readTextPreview(universalInspector.details.path, 2048)
+    readonly property string textSnippet: (universalInspector.active && universalInspector.isTextLike &&
+                                           universalInspector.details && universalInspector.details.path &&
+                                           typeof bridge !== "undefined" &&
+                                           bridge.textPreviewPath === universalInspector.details.path)
+                                          ? bridge.textPreviewContent
                                           : ""
     readonly property bool hasTextSnippet: universalInspector.isTextLike && universalInspector.textSnippet.length > 0 &&
                                            !universalInspector.textSnippet.startsWith("[Binary file")
+
+    function syncAsyncPreview() {
+        if (typeof bridge === "undefined") return;
+        if (universalInspector.active && universalInspector.isTextLike &&
+            universalInspector.details && universalInspector.details.path) {
+            bridge.requestTextPreviewAsync(universalInspector.details.path, 2048);
+        } else {
+            bridge.requestTextPreviewAsync("", 2048);
+        }
+    }
+    onActiveChanged: syncAsyncPreview()
+    onDetailsChanged: syncAsyncPreview()
 
     ScrollView {
         id: inspScroll
@@ -69,7 +84,9 @@ Rectangle {
                     Layout.fillWidth: true
                 }
                 Rectangle {
-                    width: 22; height: 22; radius: 5
+                    Layout.preferredWidth: 22
+                    Layout.preferredHeight: 22
+                    radius: 5
                     color: inspCloseMouse.containsMouse ? appWin.hoverBg : "transparent"
                     TinexusVectorIcon {
                         anchors.centerIn: parent
@@ -172,6 +189,8 @@ Rectangle {
                         anchors.centerIn: parent
                         width: Math.min(parent.width - 12, 196)
                         height: parent.height - 12
+                        sourceSize.width: Math.max(64, Math.round(width * 2))
+                        sourceSize.height: Math.max(64, Math.round(height * 2))
                         fillMode: Image.PreserveAspectFit
                         source: (universalInspector.active && universalInspector.isMediaThumb && universalInspector.details && universalInspector.details.path)
                                 ? ("image://thumb/" + encodeURIComponent(universalInspector.details.path))
@@ -185,6 +204,7 @@ Rectangle {
                         anchors.fill: parent
                         anchors.margins: 8
                         visible: !universalInspector.isMediaThumb && universalInspector.hasTextSnippet
+                        textFormat: Text.PlainText
                         text: universalInspector.textSnippet
                         color: appWin.textSecondary
                         font.family: "Monospace"

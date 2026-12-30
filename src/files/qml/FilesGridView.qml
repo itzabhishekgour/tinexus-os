@@ -8,6 +8,12 @@ import QtQuick.Controls
 ScrollView {
     id: gridScrollRoot
     required property var appWin
+    readonly property var tagColorMap: ({
+        "Red": "#FF453A", "Orange": "#FF9F0A",
+        "Yellow": "#FFD60A", "Green": "#30D158",
+        "Blue": "#0A84FF", "Purple": "#BF5AF2",
+        "Gray": "#8E8E93"
+    })
     required property var viewportArea
     required property bool rubberBandVisible
 
@@ -54,7 +60,11 @@ ScrollView {
             width: 100
             height: 98
             radius: 9
-            readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
+            readonly property bool isSelected: {
+                if (typeof bridge === "undefined") return false;
+                const _sel = bridge.selectedPaths;
+                return bridge.isSelected(model.path);
+            }
             color: gridDropTarget.activeDragHover
                    ? (gridDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.18))
                    : (isSelected ? appWin.selectedBg : (itemMouse.pressed ? appWin.pressBg : (itemMouse.containsMouse ? appWin.hoverBg : "transparent")))
@@ -97,6 +107,7 @@ ScrollView {
                     }
 
                     ItemProgressRing {
+                        id: gridProgRing
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         anchors.margins: -2
@@ -105,28 +116,20 @@ ScrollView {
                         fillColor: appWin.accentColor
                         bgColor: appWin.isDark ? "#2A2926" : "#FFFFFF"
                         trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(0, 0, 0, 0.16)
-                        progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(model.path)) : -1.0
+                        progress: {
+                            if (typeof bridge === "undefined") return -1.0;
+                            const _map = bridge.itemProgressMap;
+                            return bridge.itemProgressFor(model.path);
+                        }
                     }
 
                     Rectangle {
-                        visible: {
-                            if (typeof bridge === "undefined") return false;
-                            void(bridge.tagRevision);
-                            return (model.tag || "") !== "";
-                        }
+                        visible: (model.tag || "") !== ""
                         width: 10; height: 10; radius: 5
                         anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        color: {
-                            if (typeof bridge !== "undefined") void(bridge.tagRevision);
-                            var tagColors = {
-                                "Red": "#FF453A", "Orange": "#FF9F0A",
-                                "Yellow": "#FFD60A", "Green": "#30D158",
-                                "Blue": "#0A84FF", "Purple": "#BF5AF2",
-                                "Gray": "#8E8E93"
-                            };
-                            return tagColors[model.tag] || "transparent";
-                        }
+                        anchors.top: parent.top
+                        anchors.margins: -1
+                        color: gridScrollRoot.tagColorMap[model.tag] || "transparent"
                         border.color: appWin.windowBg
                         border.width: 1.5
                     }

@@ -11,6 +11,8 @@ RowLayout {
     required property var appWin
     property var viewportArea: null
     property bool rubberBandVisible: false
+    property string lastColClickPath: ""
+    property double lastColClickMs: 0
 
     spacing: 0
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 2) ? 1.0 : 0.0
@@ -97,7 +99,8 @@ RowLayout {
                             preventStealing: true
                             onPressed: function(mouse) {
                                 appWin.closeAllToolbarPopups();
-                                if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
+                                if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
+                                else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                 if (mouse.button === Qt.LeftButton && columnsRoot.viewportArea) {
                                     columnsRoot.viewportArea.beginRubberBandColumn(colList, colData.items || [], colEmptyMouse, mouse.x, mouse.y, mouse.modifiers);
                                 }
@@ -133,8 +136,16 @@ RowLayout {
                             width: colList.width
                             height: 28
                             radius: 6
-                            readonly property bool isColCursor: (typeof bridge !== "undefined" && bridge.getColumnSelectedIndex(colIdx) === index)
-                            readonly property bool isItemSelected: (typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path)))
+                            readonly property bool isColCursor: {
+                                if (typeof bridge === "undefined") return false;
+                                const _cv = bridge.columnsVersion;
+                                return bridge.getColumnSelectedIndex(colIdx) === index;
+                            }
+                            readonly property bool isItemSelected: {
+                                if (typeof bridge === "undefined") return false;
+                                const _sel = bridge.selectedPaths;
+                                return bridge.isSelected(modelData.path);
+                            }
                             readonly property bool isSelected: isColCursor || isItemSelected
                             color: colDropTarget.activeDragHover
                                    ? (colDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
@@ -190,7 +201,11 @@ RowLayout {
                                         fillColor: appWin.accentColor
                                         bgColor: appWin.modalBg
                                         trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
-                                        progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(modelData.path)) : -1.0
+                                        progress: {
+                                            if (typeof bridge === "undefined") return -1.0;
+                                            const _map = bridge.itemProgressMap;
+                                            return bridge.itemProgressFor(modelData.path);
+                                        }
                                     }
                                 }
 
@@ -241,18 +256,12 @@ RowLayout {
                                 property real pressX: 0
                                 property real pressY: 0
                                 property bool dragArmed: false
-                                property bool wasMultiOnPress: false
 
                                 onPressed: function(mouse) {
                                     appWin.closeAllToolbarPopups();
-                                    if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
+                                    if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
+                                    else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.LeftButton) {
-                                        if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) &&
-                                            typeof bridge !== "undefined") {
-                                            wasMultiOnPress = (bridge.isSelected(modelData.path) && bridge.selectedCount > 1);
-                                        } else {
-                                            wasMultiOnPress = false;
-                                        }
                                         // Do NOT call selectColumnItem() in onPressed (rebuilds columnsData
                                         // and destroys this MouseArea mid-gesture) (H-5).
                                         pressX = mouse.x;
@@ -275,7 +284,8 @@ RowLayout {
 
                                 onClicked: function(mouse) {
                                     appWin.closeAllToolbarPopups();
-                                    if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
+                                    if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
+                                    else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.RightButton) {
                                         var pt = cMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
                                         if (typeof bridge !== "undefined" && !bridge.isSelected(modelData.path)) {
@@ -294,7 +304,19 @@ RowLayout {
                                             } else if (mouse.modifiers & Qt.ShiftModifier) {
                                                 bridge.selectRange(modelData.path);
                                             } else {
-                                                bridge.selectColumnItem(colIdx, index);
+                                                const nowMs = Date.now();
+                                                const dblInt = (Qt.styleHints && Qt.styleHints.mouseDoubleClickInterval > 0)
+                                                    ? Qt.styleHints.mouseDoubleClickInterval : 400;
+                                                if (columnsRoot.lastColClickPath === modelData.path &&
+                                                    (nowMs - columnsRoot.lastColClickMs) <= dblInt) {
+                                                    columnsRoot.lastColClickPath = "";
+                                                    columnsRoot.lastColClickMs = 0;
+                                                    bridge.openColumnItem(colIdx, index);
+                                                } else {
+                                                    columnsRoot.lastColClickPath = modelData.path;
+                                                    columnsRoot.lastColClickMs = nowMs;
+                                                    bridge.selectColumnItem(colIdx, index);
+                                                }
                                             }
                                         }
                                         appWin.contextMenuVisible = false;

@@ -5,9 +5,7 @@
 // Context Menu: Open, Copy, Cut, Paste, Rename, Delete
 // ============================================================================
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Window
 import "../../common/qml"
 
 Window {
@@ -46,6 +44,12 @@ Window {
 
     readonly property alias toolbarSearchInput: toolbarBar.searchInput
     readonly property alias toolbarSearchDebounceTimer: toolbarBar.searchDebounceTimer
+    property bool compactSearchOpen: false
+    onCompactSearchOpenChanged: {
+        if (toolbarBar.compactSearchOpen !== compactSearchOpen) {
+            toolbarBar.compactSearchOpen = compactSearchOpen;
+        }
+    }
 
     // Context menu states
     property bool contextMenuVisible: false
@@ -96,6 +100,7 @@ Window {
     property bool allowWindowClose: false
     readonly property bool isModalOpen: confirmDestroyVisible || closeWhileOperatingVisible || quickLookVisible || getInfoVisible ||
                                         openWithDialogVisible || newFolderDialogVisible || renameDialogVisible ||
+                                        (thisComputerView && thisComputerView.driveInfoVisible) ||
                                         (typeof bridge !== "undefined" && bridge.conflictDialogVisible)
 
     onClosing: function(close) {
@@ -841,7 +846,7 @@ Window {
                                 idx = bridge.jumpToPrefix(rootWindow.typeJumpBuffer, true);
                             }
                             if (idx >= 0) {
-                                var m = bridge.currentViewMode;
+                                const m = bridge.currentViewMode;
                                 if (m === 0) gridViewComp.grid.positionViewAtIndex(idx, GridView.Contain);
                                 else if (m === 1) listViewComp.listView.positionViewAtIndex(idx, ListView.Contain);
                                 else if (m === 3) galleryViewComp.galleryStripList.positionViewAtIndex(idx, ListView.Contain);
@@ -1010,9 +1015,9 @@ Window {
                         rubberScrollDx = 0;
                         rubberScrollDy = 0;
                         if (flick) {
-                            var fpt = viewportArea.mapToItem(flick, pt.x, pt.y);
-                            var edge = 28;
-                            if (bridge.currentViewMode === 3 && !activeRubberIsColumn) {
+                            const fpt = viewportArea.mapToItem(flick, pt.x, pt.y);
+                            const edge = 28;
+                            if (typeof bridge !== "undefined" && bridge.currentViewMode === 3 && !activeRubberIsColumn) {
                                 if (fpt.x < edge) rubberScrollDx = -1;
                                 else if (fpt.x > flick.width - edge) rubberScrollDx = 1;
                             } else {
@@ -1126,7 +1131,7 @@ Window {
                     DropArea {
                         id: viewportBgDropArea
                         anchors.fill: parent
-                        z: 1
+                        z: -1
                         function evaluateHover(drag) {
                             if (typeof bridge === "undefined") {
                                 drag.accepted = false;
@@ -1456,7 +1461,10 @@ Window {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 rootWindow.closeAllToolbarPopups();
-                                if (modelData.id === "newfolder") rootWindow.newFolderDialogVisible = true;
+                                if (modelData.id === "newfolder") {
+                                    rootWindow.newFolderTargetDir = "";
+                                    rootWindow.newFolderDialogVisible = true;
+                                }
                                 else if (modelData.id === "newtab" && typeof bridge !== "undefined") bridge.createTab();
                                 else if (modelData.id === "up" && typeof bridge !== "undefined") bridge.goUp();
                                 else if (modelData.id === "hidden" && typeof bridge !== "undefined") bridge.toggleHiddenFiles();

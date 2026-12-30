@@ -3,7 +3,6 @@
 // InlineRenameField.qml — Shared Inline Rename TextInput Overlay
 // ============================================================================
 import QtQuick
-import QtQuick.Window
 
 Rectangle {
     id: renameBox

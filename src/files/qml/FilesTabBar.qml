@@ -224,10 +224,12 @@ ColumnLayout {
                     if (!bridge.isSearchFinished) {
                         return "Searching \"" + bridge.searchQuery + "\" in " + bridge.currentDirName + " (" + bridge.searchResultCount + " found)...";
                     }
+                    const suffix = bridge.searchTruncated ? " (showing first 400)" : "";
                     return "Searching \"" + bridge.searchQuery + "\" in " + bridge.currentDirName + " — " +
                            (bridge.searchResultCount === 0 ? "No items found"
-                                                           : (bridge.searchResultCount + (bridge.searchResultCount === 1 ? " item found" : " items found")));
+                                                           : (bridge.searchResultCount + (bridge.searchResultCount === 1 ? " item found" : " items found") + suffix));
                 }
+                textFormat: Text.PlainText
                 color: appWin.textPrimary
                 font.pixelSize: 12
                 font.weight: Font.Medium
@@ -261,9 +263,9 @@ ColumnLayout {
                         appWin.toolbarSearchDebounceTimer.stop();
                         appWin.toolbarSearchInput.text = "";
                         appWin.toolbarSearchInput.focus = false;
+                        appWin.compactSearchOpen = false;
                         if (typeof bridge !== "undefined") {
                             bridge.clearSearch();
-                            bridge.resetSearchFilters();
                         }
                     }
                 }

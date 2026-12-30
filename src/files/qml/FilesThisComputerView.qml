@@ -13,7 +13,6 @@ Rectangle {
 
     readonly property var drives: typeof bridge !== "undefined" ? bridge.systemDrives : []
     readonly property var folders: typeof bridge !== "undefined" ? bridge.quickFolders : []
-    readonly property int gridCols: computerRoot.width >= 820 ? 3 : (computerRoot.width >= 520 ? 2 : 1)
 
     property bool driveMenuVisible: false
     property real driveMenuX: 0
@@ -475,7 +474,7 @@ Rectangle {
                 list.push({ id: "eject", label: "Safely Eject", icon: "eject" });
             }
             if (list.length > 0) list.push({ separator: true });
-            list.push({ id: "getInfo", label: "Get Info", icon: "actions/info", shortcut: "Alt+Enter" });
+            list.push({ id: "getInfo", label: "Get Info", icon: "actions/info" });
             return list;
         }
 

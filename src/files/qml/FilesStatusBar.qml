@@ -34,7 +34,7 @@ Rectangle {
             text: {
                 if (typeof bridge === "undefined") return "";
                 if (bridge.isThisComputer) {
-                    var d = bridge.systemDrives.length;
+                    var d = bridge.systemDriveCount;
                     return d + (d === 1 ? " storage device" : " storage devices");
                 }
                 if (bridge.isSpecialPage) return "";
