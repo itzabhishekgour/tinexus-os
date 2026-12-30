@@ -39,6 +39,7 @@ Item {
         }
 
         items: {
+            if (!appWin.contextMenuVisible) return [];
             var list = [];
             const hasBridge = (typeof bridge !== "undefined");
             const viewMode = hasBridge ? bridge.currentViewMode : 0;
@@ -103,6 +104,20 @@ Item {
                         list.push({ id: "terminalTarget", label: "Open in Terminal", icon: "actions/terminal" });
                     }
                 }
+                if (!inTrash && isMulti) {
+                    const allDirs = hasBridge && bridge.areAllSelectedDirs();
+                    const allArchives = hasBridge && bridge.areAllSelectedArchives();
+                    const allFavs = allDirs && bridge.areAllSelectedFavorites();
+                    list.push({ id: "openSelected", label: "Open (" + selCount + " items)", icon: "actions/open", bold: true });
+                    if (allDirs) {
+                        list.push({ id: "openInTabs", label: "Open in New Tabs", icon: "actions/new-window" });
+                        list.push({ id: "toggleFavSelected", label: allFavs ? "Remove from Favorites" : "Add to Favorites", icon: allFavs ? "actions/favorite-remove" : "actions/favorite-add" });
+                    }
+                    if (allArchives) {
+                        list.push({ id: "extractSelected", label: "Extract (" + selCount + " archives)", icon: "actions/extract" });
+                    }
+                    list.push({ separator: true });
+                }
                 if (!isMulti) {
                     list.push({ id: "quickLook", label: "Quick Look", icon: "actions/preview", shortcut: "Space" });
                     if (!inTrash && !appWin.contextMenuIsDir && hasBridge && bridge.isInstallablePackage(appWin.contextMenuTarget)) {
@@ -139,10 +154,17 @@ Item {
                     shortcut: "Del",
                     danger: true
                 });
-                if (!isMulti) {
-                    list.push({ separator: true });
-                    list.push({ id: "properties", label: "Properties", icon: "actions/info", shortcut: "Alt+Enter" });
+                if (!inTrash && isMulti) {
+                    list.push({
+                        id: "deletePermanent",
+                        label: "Delete " + selCount + " Items Permanently...",
+                        icon: "actions/empty-trash",
+                        shortcut: "Shift+Del",
+                        danger: true
+                    });
                 }
+                list.push({ separator: true });
+                list.push({ id: "properties", label: isMulti ? ("Properties (" + selCount + " items)") : "Properties", icon: "actions/info", shortcut: "Alt+Enter" });
             }
             return list;
         }
@@ -182,6 +204,13 @@ Item {
                 else bridge.restoreItem(tgt);
                 break;
             case "open": bridge.openItem(tgt, appWin.contextMenuIsDir); break;
+            case "openSelected": bridge.openSelected(); break;
+            case "openInTabs": bridge.openSelectedInNewTabs(); break;
+            case "extractSelected": bridge.extractSelectedArchives(); break;
+            case "toggleFavSelected":
+                if (bridge.areAllSelectedFavorites()) bridge.removeSelectedFromFavorites();
+                else bridge.addSelectedToFavorites();
+                break;
             case "openWith": appWin.openOpenWithDialog(tgt); break;
             case "toggleFav":
                 if (bridge.isFavorite(tgt)) bridge.removeFavorite(tgt);
@@ -220,9 +249,16 @@ Item {
                     else bridge.deleteItem(tgt);
                 }
                 break;
+            case "deletePermanent":
+                appWin.requestPermanentDeleteSelected();
+                break;
             case "properties":
-                if (!appWin.contextMenuIsBg) bridge.selectItem(tgt);
-                appWin.openGetInfo(tgt);
+                if (!appWin.contextMenuIsBg && ctxRoot.isMulti) {
+                    appWin.openGetInfoMulti(bridge.selectedPaths);
+                } else {
+                    if (!appWin.contextMenuIsBg) bridge.selectItem(tgt);
+                    appWin.openGetInfo(tgt);
+                }
                 break;
             }
         }
@@ -244,7 +280,8 @@ Item {
 
                         readonly property bool isApplied: {
                             if (typeof bridge === "undefined" || appWin.contextMenuTarget === "") return false;
-                            void(bridge.tagRevision);
+                            if (bridge.selectedCount > 1) return false;
+                            const _rev = bridge.tagRevision;
                             const tagNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"];
                             return bridge.getTagForItem(appWin.contextMenuTarget) === tagNames[index];
                         }
@@ -279,6 +316,58 @@ Item {
                                 }
                                 appWin.contextMenuVisible = false;
                             }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    id: clearTagBtn
+                    objectName: "contextMenuClearTagBtn"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: clearTagLbl.implicitWidth + 10
+                    height: 18
+                    radius: 9
+                    readonly property bool hasAnyTag: {
+                        if (typeof bridge === "undefined") return false;
+                        const _rev = bridge.tagRevision;
+                        if (bridge.selectedCount > 1) {
+                            const paths = bridge.selectedPaths;
+                            for (let i = 0; i < paths.length; ++i) {
+                                if (bridge.getTagForItem(paths[i]) !== "") return true;
+                            }
+                            return false;
+                        }
+                        return appWin.contextMenuTarget !== "" && bridge.getTagForItem(appWin.contextMenuTarget) !== "";
+                    }
+                    visible: hasAnyTag
+                    color: clearTagMouse.pressed ? appWin.pressBg : (clearTagMouse.containsMouse ? appWin.hoverBg : "transparent")
+                    border.color: clearTagMouse.containsMouse ? appWin.textSecondary : appWin.borderSubtle
+                    border.width: 1
+
+                    Text {
+                        id: clearTagLbl
+                        anchors.centerIn: parent
+                        text: "Clear"
+                        color: clearTagMouse.containsMouse ? appWin.textPrimary : appWin.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 10
+                        font.weight: Font.Medium
+                    }
+
+                    MouseArea {
+                        id: clearTagMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (typeof bridge !== "undefined") {
+                                if (bridge.selectedCount > 1) {
+                                    bridge.setTagOnSelected("");
+                                } else if (appWin.contextMenuTarget !== "") {
+                                    bridge.setTagOnItem(appWin.contextMenuTarget, "");
+                                }
+                            }
+                            appWin.contextMenuVisible = false;
                         }
                     }
                 }

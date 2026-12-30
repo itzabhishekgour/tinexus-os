@@ -11,7 +11,9 @@ Rectangle {
     id: toolbarRoot
     required property var appWin
 
+    property alias addressBarContainer: addressBarContainer
     property alias addressInput: addressInput
+    property alias searchBarBox: searchBarBox
     property alias searchInput: searchInput
     property alias searchDebounceTimer: searchDebounceTimer
     property bool compactSearchOpen: false
@@ -57,6 +59,9 @@ Rectangle {
         }
         function onCurrentPathChanged() {
             searchDebounceTimer.stop();
+            if (typeof bridge !== "undefined" && !bridge.isSearching && searchInput.text !== bridge.searchQuery) {
+                searchInput.text = bridge.searchQuery;
+            }
         }
     }
 
@@ -87,6 +92,44 @@ Rectangle {
         anchors.rightMargin: 12
         spacing: 6
 
+        // ── Sidebar Toggle Button (Ctrl+B) ──────────────────────────────────
+        Rectangle {
+            id: sidebarToggleBtn
+            objectName: "sidebarToggleBtn"
+            width: 28
+            height: 28
+            radius: 7
+            readonly property bool sidebarOpen: typeof bridge === "undefined" || !bridge.sidebarCollapsed
+            color: sidebarOpen
+                   ? appWin.selectedBg
+                   : (sbToggleMouse.pressed ? appWin.pressBg : (sbToggleMouse.containsMouse ? appWin.hoverBg : "transparent"))
+            Layout.alignment: Qt.AlignVCenter
+            TinexusToolTip {
+                objectName: "sidebarToggleToolTip"
+                darkMode: appWin.isDark
+                visible: sbToggleMouse.containsMouse
+                text: "Toggle Sidebar (Ctrl+B)"
+                delay: 400
+            }
+            TinexusVectorIcon {
+                anchors.centerIn: parent
+                name: "inspector"
+                size: 14
+                color: parent.sidebarOpen ? appWin.accentColor : appWin.textPrimary
+                transform: Scale { origin.x: 7; xScale: -1 }
+            }
+            MouseArea {
+                id: sbToggleMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    appWin.closeAllToolbarPopups();
+                    if (typeof bridge !== "undefined") bridge.toggleSidebar();
+                }
+            }
+        }
+
         // ── Navigation: Back / Forward ───────────────────────────────────────
         Row {
             spacing: 2
@@ -98,9 +141,12 @@ Rectangle {
                        ? (bMouse.pressed ? appWin.pressBg : (bMouse.containsMouse ? appWin.hoverBg : "transparent"))
                        : "transparent"
                 opacity: (typeof bridge !== "undefined" && bridge.canGoBack) ? 1.0 : 0.35
-                ToolTip.visible: bMouse.containsMouse && enabled
-                ToolTip.text: "Back (Alt+Left)"
-                ToolTip.delay: 400
+                TinexusToolTip {
+                    darkMode: appWin.isDark
+                    visible: bMouse.containsMouse && bMouse.enabled
+                    text: "Back (Alt+Left)"
+                    delay: 400
+                }
                 TinexusVectorIcon {
                     anchors.centerIn: parent
                     name: "back"
@@ -120,9 +166,12 @@ Rectangle {
                        ? (fMouse.pressed ? appWin.pressBg : (fMouse.containsMouse ? appWin.hoverBg : "transparent"))
                        : "transparent"
                 opacity: (typeof bridge !== "undefined" && bridge.canGoForward) ? 1.0 : 0.35
-                ToolTip.visible: fMouse.containsMouse && enabled
-                ToolTip.text: "Forward (Alt+Right)"
-                ToolTip.delay: 400
+                TinexusToolTip {
+                    darkMode: appWin.isDark
+                    visible: fMouse.containsMouse && fMouse.enabled
+                    text: "Forward (Alt+Right)"
+                    delay: 400
+                }
                 TinexusVectorIcon {
                     anchors.centerIn: parent
                     name: "forward"
@@ -142,7 +191,7 @@ Rectangle {
             id: addressBarContainer
             Layout.fillWidth: true
             Layout.minimumWidth: 80
-            height: 28
+            Layout.preferredHeight: 28
             radius: 7
             clip: true
             color: appWin.addressBarEditMode ? appWin.inputBg : "transparent"
@@ -321,10 +370,10 @@ Rectangle {
                                     radius: 5
                                     anchors.verticalCenter: parent.verticalCenter
                                     color: crumbDropTarget.activeDragHover
-                                           ? (crumbDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                                           ? (crumbDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.16))
                                            : (crumbMouse.containsMouse ? appWin.hoverBg : "transparent")
                                     border.color: crumbDropTarget.activeDragHover
-                                                  ? (crumbDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
+                                                  ? (crumbDropTarget.dropAllowed ? appWin.accentColor : appWin.errorColor)
                                                   : "transparent"
                                     border.width: crumbDropTarget.activeDragHover ? 1.5 : 0
 
@@ -472,9 +521,12 @@ Rectangle {
                             color: isActive ? appWin.accentColor : appWin.textSecondary
                         }
 
-                        ToolTip.visible: segMouse.containsMouse
-                        ToolTip.text: modelData.tip
-                        ToolTip.delay: 400
+                        TinexusToolTip {
+                            darkMode: appWin.isDark
+                            visible: segMouse.containsMouse
+                            text: modelData.tip
+                            delay: 400
+                        }
 
                         MouseArea {
                             id: segMouse
@@ -503,9 +555,12 @@ Rectangle {
                    ? appWin.selectedBg
                    : (sortMouse.pressed ? appWin.pressBg : (sortMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-            ToolTip.visible: sortMouse.containsMouse
-            ToolTip.text: "Sort By"
-            ToolTip.delay: 400
+            TinexusToolTip {
+                darkMode: appWin.isDark
+                visible: sortMouse.containsMouse
+                text: "Sort By"
+                delay: 400
+            }
 
             TinexusVectorIcon {
                 anchors.centerIn: parent
@@ -540,9 +595,13 @@ Rectangle {
             color: activePreview ? appWin.selectedBg
                                  : (prevToggleMouse.pressed ? appWin.pressBg : (prevToggleMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-            ToolTip.visible: prevToggleMouse.containsMouse
-            ToolTip.text: "Toggle Preview Inspector (Ctrl+I)"
-            ToolTip.delay: 400
+            TinexusToolTip {
+                objectName: "inspectorToggleToolTip"
+                darkMode: appWin.isDark
+                visible: prevToggleMouse.containsMouse
+                text: "Toggle Preview Inspector (Ctrl+I)"
+                delay: 400
+            }
             TinexusVectorIcon {
                 anchors.centerIn: parent
                 name: "inspector"
@@ -563,9 +622,12 @@ Rectangle {
                    ? appWin.selectedBg
                    : (moreMouse.pressed ? appWin.pressBg : (moreMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-            ToolTip.visible: moreMouse.containsMouse
-            ToolTip.text: "More Actions"
-            ToolTip.delay: 400
+            TinexusToolTip {
+                darkMode: appWin.isDark
+                visible: moreMouse.containsMouse
+                text: "More Actions"
+                delay: 400
+            }
 
             TinexusVectorIcon {
                 anchors.centerIn: parent
@@ -598,9 +660,12 @@ Rectangle {
                    ? appWin.selectedBg
                    : (sBtnMouse.pressed ? appWin.pressBg : (sBtnMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-            ToolTip.visible: sBtnMouse.containsMouse
-            ToolTip.text: "Search (Ctrl+F)"
-            ToolTip.delay: 400
+            TinexusToolTip {
+                darkMode: appWin.isDark
+                visible: sBtnMouse.containsMouse
+                text: "Search (Ctrl+F)"
+                delay: 400
+            }
 
             TinexusVectorIcon {
                 anchors.centerIn: parent
@@ -622,6 +687,7 @@ Rectangle {
         // ── Search Bar Box (bounded Layout.preferredWidth; never overlaps WindowControls) ──
         Rectangle {
             id: searchBarBox
+            objectName: "toolbarSearchBarBox"
             visible: toolbarRoot.showExpandedSearch
             readonly property real targetW: toolbarRoot.compactSearchMode
                                             ? Math.min(180, Math.max(120, toolbarRoot.width - 360))
@@ -660,6 +726,7 @@ Rectangle {
 
                 TextInput {
                     id: searchInput
+                    objectName: "toolbarSearchInput"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     color: appWin.textPrimary
@@ -669,7 +736,9 @@ Rectangle {
                     selectByMouse: true
 
                     Text {
-                        text: typeof bridge !== "undefined" ? ("Search " + bridge.currentDirName) : "Search"
+                        text: typeof bridge !== "undefined"
+                              ? (bridge.isThisComputer ? "Search Home" : ("Search " + bridge.currentDirName))
+                              : "Search"
                         color: appWin.textMuted
                         font.pixelSize: 12
                         anchors.fill: parent
@@ -690,13 +759,28 @@ Rectangle {
                         }
                     }
 
+                    Keys.onReturnPressed: {
+                        if (typeof bridge === "undefined") return;
+                        searchDebounceTimer.stop();
+                        if (text.trim() === "") bridge.clearSearch();
+                        else bridge.startSearch(text, true);
+                    }
+                    Keys.onEnterPressed: {
+                        if (typeof bridge === "undefined") return;
+                        searchDebounceTimer.stop();
+                        if (text.trim() === "") bridge.clearSearch();
+                        else bridge.startSearch(text, true);
+                    }
+
                     Keys.onEscapePressed: {
                         searchDebounceTimer.stop();
                         searchInput.text = "";
-                        searchInput.focus = false;
                         toolbarRoot.compactSearchOpen = false;
                         if (typeof bridge !== "undefined") {
                             bridge.clearSearch();
+                        }
+                        if (appWin && typeof appWin.focusViewport === "function") {
+                            appWin.focusViewport();
                         }
                     }
                 }
@@ -724,10 +808,12 @@ Rectangle {
                         onClicked: {
                             searchDebounceTimer.stop();
                             searchInput.text = "";
-                            searchInput.focus = false;
                             toolbarRoot.compactSearchOpen = false;
                             if (typeof bridge !== "undefined") {
                                 bridge.clearSearch();
+                            }
+                            if (appWin && typeof appWin.focusViewport === "function") {
+                                appWin.focusViewport();
                             }
                         }
                     }

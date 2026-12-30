@@ -13,6 +13,7 @@
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QPointer>
 #include <QtCore/QUrl>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
@@ -138,11 +139,11 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    auto* primaryWin = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    QPointer<QQuickWindow> primaryWin = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     QScreen* primaryScreen = QGuiApplication::primaryScreen();
     configureDesktopWindow(primaryWin, primaryScreen, true);
 
-    std::vector<QQuickWindow*> secondaryWindows;
+    std::vector<QPointer<QQuickWindow>> secondaryWindows;
     QQmlComponent secondaryComp(&engine, QUrl::fromLocalFile(qmlPath));
     auto syncScreens = [&]() {
         const QList<QScreen*> screens = QGuiApplication::screens();
@@ -154,7 +155,7 @@ int main(int argc, char* argv[]) {
         }
         // Close windows whose screens disappeared.
         for (auto it = secondaryWindows.begin(); it != secondaryWindows.end(); ) {
-            QQuickWindow* w = *it;
+            QQuickWindow* w = it->data();
             if (!w || !w->screen() || !screens.contains(w->screen()) || w->screen() == curPrimary) {
                 if (w) w->deleteLater();
                 it = secondaryWindows.erase(it);
@@ -166,7 +167,8 @@ int main(int argc, char* argv[]) {
         for (QScreen* sc : screens) {
             if (!sc || sc == curPrimary) continue;
             bool exists = false;
-            for (QQuickWindow* w : secondaryWindows) {
+            for (const auto& wp : secondaryWindows) {
+                QQuickWindow* w = wp.data();
                 if (w && w->screen() == sc) { exists = true; break; }
             }
             if (exists) continue;
@@ -175,7 +177,7 @@ int main(int argc, char* argv[]) {
             auto* win = qobject_cast<QQuickWindow*>(obj);
             if (win) {
                 configureDesktopWindow(win, sc, false);
-                secondaryWindows.push_back(win);
+                secondaryWindows.emplace_back(win);
             } else if (obj) {
                 obj->deleteLater();
             }

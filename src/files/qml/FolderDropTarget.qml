@@ -19,6 +19,16 @@ DropArea {
 
     signal springTriggered(string path)
 
+    function resetForPool() {
+        springTimer.stop();
+        activeDragHover = false;
+        dropAllowed = false;
+        springArmed = false;
+        if (appWin && targetPath && appWin.dndHoverTarget === targetPath) {
+            appWin.clearDndHover();
+        }
+    }
+
     Timer {
         id: springTimer
         objectName: "springTimer"
@@ -44,7 +54,9 @@ DropArea {
             dragObj.accepted = false;
             activeDragHover = false;
             dropAllowed = false;
+            springArmed = false;
             springTimer.stop();
+            if (appWin && appWin.dndHoverTarget === targetPath) appWin.clearDndHover();
             return false;
         }
         if (viewportArea && appWin && typeof appWin.updateDragAutoScroll === "function") {
@@ -56,7 +68,9 @@ DropArea {
             dragObj.accepted = false;
             activeDragHover = false;
             dropAllowed = false;
+            springArmed = false;
             springTimer.stop();
+            if (appWin && appWin.dndHoverTarget === targetPath) appWin.clearDndHover();
             return false;
         }
         // Dragging a desktop folder around the desktop passes over its own tile first;
@@ -122,6 +136,8 @@ DropArea {
         if (typeof bridge !== "undefined" && targetPath && paths && paths.length > 0 &&
             bridge.performDropPaths(paths, targetPath, -1)) {
             drop.acceptProposedAction();
+        } else {
+            drop.accepted = false;
         }
     }
 }

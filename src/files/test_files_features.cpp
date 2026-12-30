@@ -235,7 +235,7 @@ int main(int argc, char* argv[]) {
         CHECK_TRUE(QFileInfo::exists(ws + QStringLiteral("/notes/notes.txt")));
     }
 
-    // 9. 10,500+ Item Folder Scale Benchmark
+    // 9. 10,500+ Item Folder Scale Benchmark (non-blocking first batch + async full load)
     const QString hugeDir = root + QStringLiteral("/huge_10k");
     QDir().mkpath(hugeDir);
     for (int i = 0; i < 10500; ++i) {
@@ -246,10 +246,43 @@ int main(int argc, char* argv[]) {
     QElapsedTimer timer;
     timer.start();
     bridge.cd(hugeDir);
+    const qint64 firstBatchMs = timer.elapsed();
+    std::cout << "10500_ITEMS_FIRST_BATCH_MS=" << firstBatchMs << " COUNT=" << bridge.fileModel()->count() << "\n";
+    CHECK_TRUE(firstBatchMs < 500);
+    while (bridge.isLoadingDirectory() && timer.elapsed() < 10000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
     const qint64 loadMs = timer.elapsed();
-    std::cout << "10500_ITEMS_LOAD_MS=" << loadMs << " COUNT=" << bridge.fileModel()->count() << "\n";
+    std::cout << "10500_ITEMS_FULL_LOAD_MS=" << loadMs << " COUNT=" << bridge.fileModel()->count() << "\n";
+    CHECK_TRUE(!bridge.isLoadingDirectory());
     CHECK_TRUE(bridge.fileModel()->count() == 10500);
     CHECK_TRUE(loadMs < 5000);
+
+    // 9b. Natural filename sorting (file2.txt < file10.txt) + debounced .tmp detection
+    const QString natDir = root + QStringLiteral("/nat_sort");
+    QDir().mkpath(natDir);
+    for (const char* n : {"file10.txt", "file2.txt", "file1.txt", "file20.txt"}) {
+        QFile f(natDir + QLatin1Char('/') + QString::fromLatin1(n));
+        CHECK_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    }
+    bridge.cd(natDir);
+    CHECK_TRUE(bridge.fileModel()->count() == 4);
+    CHECK_TRUE(bridge.fileModel()->get(0).value(QStringLiteral("name")).toString() == QStringLiteral("file1.txt"));
+    CHECK_TRUE(bridge.fileModel()->get(1).value(QStringLiteral("name")).toString() == QStringLiteral("file2.txt"));
+    CHECK_TRUE(bridge.fileModel()->get(2).value(QStringLiteral("name")).toString() == QStringLiteral("file10.txt"));
+    CHECK_TRUE(bridge.fileModel()->get(3).value(QStringLiteral("name")).toString() == QStringLiteral("file20.txt"));
+    {
+        QFile tmpF(natDir + QStringLiteral("/user_notes.tmp"));
+        CHECK_TRUE(tmpF.open(QIODevice::WriteOnly));
+        tmpF.write("keep");
+    }
+    QElapsedTimer wTimer;
+    wTimer.start();
+    while (bridge.fileModel()->count() < 5 && wTimer.elapsed() < 1500) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    CHECK_TRUE(bridge.fileModel()->count() == 5);
 
     // 10. Full QML smoke with Properties + QuickLook + Zero QML warnings
     static std::vector<QString> qmlWarnings;
@@ -320,15 +353,15 @@ int main(int argc, char* argv[]) {
 
     // Dragging inside empty toolbar/breadcrumb area >= 5px must NOT open addressBarEditMode
     win->setProperty("addressBarEditMode", false);
-    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(330, 25));
-    QTest::mouseMove(win, QPoint(350, 25));
-    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(350, 25));
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(410, 25));
+    QTest::mouseMove(win, QPoint(430, 25));
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(430, 25));
     QTest::qWait(30);
     CHECK_TRUE(!win->property("addressBarEditMode").toBool());
 
     // Clean click (< 5px movement) inside empty breadcrumb area opens addressBarEditMode
-    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(330, 25));
-    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(330, 25));
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(410, 25));
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(410, 25));
     QTest::qWait(30);
     CHECK_TRUE(win->property("addressBarEditMode").toBool());
     win->setProperty("addressBarEditMode", false);

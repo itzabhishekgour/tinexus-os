@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 Rectangle {
     id: universalInspector
@@ -36,11 +37,26 @@ Rectangle {
                                        (universalInspector.details.iconKind === "code" ||
                                         universalInspector.details.iconKind === "text" ||
                                         universalInspector.details.iconKind === "file")
-    readonly property string textSnippet: (universalInspector.active && universalInspector.isTextLike && universalInspector.details.path && typeof bridge !== "undefined")
-                                          ? bridge.readTextPreview(universalInspector.details.path, 2048)
+    readonly property string textSnippet: (universalInspector.active && universalInspector.isTextLike &&
+                                           universalInspector.details && universalInspector.details.path &&
+                                           typeof bridge !== "undefined" &&
+                                           bridge.textPreviewPath === universalInspector.details.path)
+                                          ? bridge.textPreviewContent
                                           : ""
     readonly property bool hasTextSnippet: universalInspector.isTextLike && universalInspector.textSnippet.length > 0 &&
                                            !universalInspector.textSnippet.startsWith("[Binary file")
+
+    function syncAsyncPreview() {
+        if (typeof bridge === "undefined") return;
+        if (universalInspector.active && universalInspector.isTextLike &&
+            universalInspector.details && universalInspector.details.path) {
+            bridge.requestTextPreviewAsync(universalInspector.details.path, 2048);
+        } else {
+            bridge.requestTextPreviewAsync("", 2048);
+        }
+    }
+    onActiveChanged: syncAsyncPreview()
+    onDetailsChanged: syncAsyncPreview()
 
     ScrollView {
         id: inspScroll
@@ -69,7 +85,9 @@ Rectangle {
                     Layout.fillWidth: true
                 }
                 Rectangle {
-                    width: 22; height: 22; radius: 5
+                    Layout.preferredWidth: 22
+                    Layout.preferredHeight: 22
+                    radius: 5
                     color: inspCloseMouse.containsMouse ? appWin.hoverBg : "transparent"
                     TinexusVectorIcon {
                         anchors.centerIn: parent
@@ -172,19 +190,23 @@ Rectangle {
                         anchors.centerIn: parent
                         width: Math.min(parent.width - 12, 196)
                         height: parent.height - 12
+                        readonly property real dpr: Math.max(1.0, Screen.devicePixelRatio || 1.0)
+                        sourceSize.width: Math.max(64, Math.ceil(width * dpr))
+                        sourceSize.height: Math.max(64, Math.ceil(height * dpr))
                         fillMode: Image.PreserveAspectFit
                         source: (universalInspector.active && universalInspector.isMediaThumb && universalInspector.details && universalInspector.details.path)
                                 ? ("image://thumb/" + encodeURIComponent(universalInspector.details.path))
                                 : ""
                         visible: universalInspector.isMediaThumb && status === Image.Ready
                         asynchronous: true
-                        cache: true
+                        cache: false
                     }
 
                     Text {
                         anchors.fill: parent
                         anchors.margins: 8
                         visible: !universalInspector.isMediaThumb && universalInspector.hasTextSnippet
+                        textFormat: Text.PlainText
                         text: universalInspector.textSnippet
                         color: appWin.textSecondary
                         font.family: "Monospace"
@@ -308,11 +330,14 @@ Rectangle {
 
                     Rectangle {
                         width: 26; height: 26; radius: 6
-                        color: inspTrashMouse.pressed ? appWin.pressBg : (inspTrashMouse.containsMouse ? Qt.rgba(1, 0.27, 0.23, 0.14) : appWin.inputBg)
+                        color: inspTrashMouse.pressed ? appWin.pressBg : (inspTrashMouse.containsMouse ? Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.14) : appWin.inputBg)
                         border.color: appWin.borderSubtle; border.width: 1
-                        ToolTip.visible: inspTrashMouse.containsMouse
-                        ToolTip.text: (typeof bridge !== "undefined" && bridge.isInTrash) ? "Delete Permanently" : "Move to Trash"
-                        ToolTip.delay: 350
+                        TinexusToolTip {
+                            darkMode: appWin.isDark
+                            visible: inspTrashMouse.containsMouse
+                            text: (typeof bridge !== "undefined" && bridge.isInTrash) ? "Delete Permanently" : "Move to Trash"
+                            delay: 350
+                        }
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: (typeof bridge !== "undefined" && bridge.isInTrash) ? "actions/empty-trash" : "actions/delete"

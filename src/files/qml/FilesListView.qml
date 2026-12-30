@@ -9,6 +9,12 @@ import QtQuick.Layouts
 Item {
     id: listRoot
     required property var appWin
+    readonly property var tagColorMap: ({
+        "Red": "#FF453A", "Orange": "#FF9F0A",
+        "Yellow": "#FFD60A", "Green": "#30D158",
+        "Blue": "#0A84FF", "Purple": "#BF5AF2",
+        "Gray": "#8E8E93"
+    })
     required property var viewportArea
     required property bool rubberBandVisible
 
@@ -20,7 +26,7 @@ Item {
 
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 1) ? 1.0 : 0.0
     visible: opacity > 0.01
-    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: appWin.motion.viewMs; easing.type: appWin.motion.ease } }
 
     // ── Table Column Headers ────────────────────────────────────────────────
     Rectangle {
@@ -49,7 +55,7 @@ Item {
             Item {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 130
-                height: parent.height
+                Layout.fillHeight: true
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 4
@@ -82,7 +88,7 @@ Item {
             Item {
                 visible: listRoot.showModCol
                 Layout.preferredWidth: 132
-                height: parent.height
+                Layout.fillHeight: true
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
@@ -125,7 +131,7 @@ Item {
             // Size column header (always visible, right-aligned)
             Item {
                 Layout.preferredWidth: 74
-                height: parent.height
+                Layout.fillHeight: true
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
@@ -168,7 +174,7 @@ Item {
             Item {
                 visible: listRoot.showKindCol
                 Layout.preferredWidth: 92
-                height: parent.height
+                Layout.fillHeight: true
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
@@ -221,8 +227,26 @@ Item {
             id: listView
             width: parent.width
             keyNavigationEnabled: false
-            interactive: !listRoot.rubberBandVisible
+            interactive: false
+            reuseItems: true
             model: typeof bridge !== "undefined" ? bridge.fileModel : null
+
+            add: appWin.motion.animateItems ? listAddTrans : null
+            remove: appWin.motion.animateItems ? listRemoveTrans : null
+            displaced: appWin.motion.animateItems ? listDisplacedTrans : null
+
+            Transition {
+                id: listAddTrans
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+            }
+            Transition {
+                id: listRemoveTrans
+                NumberAnimation { property: "opacity"; to: 0.0; duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+            }
+            Transition {
+                id: listDisplacedTrans
+                NumberAnimation { property: "y"; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+            }
 
             MouseArea {
                 id: listBgMouse
@@ -244,21 +268,70 @@ Item {
                 onReleased: function(mouse) {
                     listRoot.viewportArea.endRubberBand(listBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
                 }
+                onCanceled: listRoot.viewportArea.cancelRubberBand()
+                onWheel: function(wheel) {
+                    if (!listRoot.viewportArea.handleRubberWheel(listBgMouse, wheel.x, wheel.y, wheel)) {
+                        wheel.accepted = false;
+                    }
+                }
             }
 
             delegate: Rectangle {
+                id: listDelegate
                 width: listView.width
                 height: 34
                 radius: 6
-                readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
+                property bool pooled: false
+                property bool suppressColorAnim: false
+                readonly property bool isSelected: {
+                    if (typeof bridge === "undefined") return false;
+                    const _sel = bridge.selectedPaths;
+                    return bridge.isSelected(model.path);
+                }
                 color: listDropTarget.activeDragHover
                        ? (listDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
-                       : (isSelected ? appWin.selectedBg : (rowMouse.pressed ? appWin.pressBg : (rowMouse.containsMouse ? appWin.hoverBg : "transparent")))
+                       : (isSelected ? appWin.selectedBg : ((!listDelegate.pooled && rowMouse.pressed) ? appWin.pressBg : ((!listDelegate.pooled && rowMouse.containsMouse) ? appWin.hoverBg : "transparent")))
                 border.color: listDropTarget.activeDragHover
                               ? (listDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                               : (isSelected ? appWin.selectedBorder : "transparent")
                 border.width: listDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
-                Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                Behavior on color {
+                    enabled: !listDelegate.pooled && !listDelegate.suppressColorAnim
+                    ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+                }
+
+                ListView.onPooled: {
+                    listDelegate.pooled = true;
+                    listDelegate.suppressColorAnim = true;
+                    listDelegate.opacity = 1.0;
+                    listDelegate.scale = 1.0;
+                    listDropTarget.resetForPool();
+                    listIcon.pooled = true;
+                    listProgRing.pooled = true;
+                    listInlineRename.resetForPool();
+                    rowMouse.dragArmed = false;
+                    rowMouse.marqueeArmed = false;
+                    rowMouse.suppressNextClick = false;
+                    rowMouse.wasMultiOnPress = false;
+                }
+                ListView.onReused: {
+                    listDelegate.opacity = 1.0;
+                    listDelegate.scale = 1.0;
+                    listDropTarget.resetForPool();
+                    rowMouse.dragArmed = false;
+                    rowMouse.marqueeArmed = false;
+                    rowMouse.suppressNextClick = false;
+                    rowMouse.wasMultiOnPress = false;
+                    listIcon.pooled = false;
+                    listProgRing.pooled = false;
+                    listInlineRename.restoreAfterReuse();
+                    listDelegate.pooled = false;
+                    Qt.callLater(function() {
+                        if (listDelegate && !listDelegate.pooled) {
+                            listDelegate.suppressColorAnim = false;
+                        }
+                    });
+                }
 
                 FolderDropTarget {
                     id: listDropTarget
@@ -302,6 +375,7 @@ Item {
                             Layout.alignment: Qt.AlignVCenter
 
                             FileVectorIcon {
+                                id: listIcon
                                 anchors.centerIn: parent
                                 iconKind: model.iconKind
                                 iconName: model.iconName ? model.iconName : ""
@@ -311,6 +385,7 @@ Item {
                             }
 
                             ItemProgressRing {
+                                id: listProgRing
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
                                 anchors.margins: -2
@@ -319,7 +394,11 @@ Item {
                                 fillColor: appWin.accentColor
                                 bgColor: appWin.modalBg
                                 trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
-                                progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(model.path)) : -1.0
+                                progress: {
+                                    if (typeof bridge === "undefined") return -1.0;
+                                    const _map = bridge.itemProgressMap;
+                                    return bridge.itemProgressFor(model.path);
+                                }
                             }
                         }
 
@@ -330,8 +409,8 @@ Item {
                             visible: !listInlineRename.visible
                             textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                             text: (typeof bridge !== "undefined" && bridge.isSearching)
-                                  ? appWin.highlightMatch((model.relativePath || "") !== "" ? model.relativePath : model.name, bridge.searchQuery)
-                                  : model.name
+                                  ? appWin.highlightMatch((model.relativePath || "") !== "" ? model.relativePath : (model.name || ""), bridge.searchQuery)
+                                  : (model.name || "")
                             color: appWin.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 12
@@ -354,21 +433,12 @@ Item {
                         }
 
                         Rectangle {
-                            visible: {
-                                if (typeof bridge === "undefined") return false;
-                                void(bridge.tagRevision);
-                                return (model.tag || "") !== "";
-                            }
-                            width: 8; height: 8; radius: 4
+                            visible: (model.tag || "") !== ""
+                            Layout.preferredWidth: 8
+                            Layout.preferredHeight: 8
+                            radius: 4
                             Layout.alignment: Qt.AlignVCenter
-                            color: {
-                                if (typeof bridge !== "undefined") void(bridge.tagRevision);
-                                var tagColors = {
-                                    "Red": "#FF453A", "Orange": "#FF9F0A", "Yellow": "#FFD60A",
-                                    "Green": "#30D158", "Blue": "#0A84FF", "Purple": "#BF5AF2", "Gray": "#8E8E93"
-                                };
-                                return tagColors[model.tag] || "transparent";
-                            }
+                            color: listRoot.tagColorMap[model.tag] || "transparent"
                         }
                     }
 
@@ -410,23 +480,46 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     preventStealing: true
-                    enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
+                    enabled: !listDelegate.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.ArrowCursor
                     property real pressX: 0
                     property real pressY: 0
                     property bool dragArmed: false
+                    property bool marqueeArmed: false
+                    property bool suppressNextClick: false
                     property bool wasMultiOnPress: false
+                    function isOverIconOrName(mx) {
+                        var textW = (nameLabel.contentWidth > 0 ? Math.min(nameLabel.contentWidth, nameLabel.width) : nameLabel.width);
+                        var tagW = ((model.tag || "") !== "") ? 18 : 0;
+                        var hitRight = 14 + 22 + 8 + textW + tagW;
+                        return mx <= hitRight;
+                    }
                     onPressed: function(mouse) {
                         listRoot.viewportArea.forceActiveFocus();
-                        wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
+                        suppressNextClick = false;
+                        marqueeArmed = false;
+                        dragArmed = false;
                         if (mouse.button === Qt.LeftButton) {
                             pressX = mouse.x;
                             pressY = mouse.y;
-                            dragArmed = true;
+                            if (isOverIconOrName(mouse.x)) {
+                                wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
+                                dragArmed = true;
+                            } else {
+                                // Blank area of a list row starts rubber-band selection
+                                marqueeArmed = true;
+                                listRoot.viewportArea.beginRubberBand(rowMouse, mouse.x, mouse.y, mouse.modifiers);
+                            }
+                        } else {
+                            wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
                         }
                     }
                     onPositionChanged: function(mouse) {
+                        if (marqueeArmed && (pressedButtons & Qt.LeftButton)) {
+                            listRoot.viewportArea.updateRubberBand(rowMouse, mouse.x, mouse.y);
+                            return;
+                        }
                         if (dragArmed && (pressedButtons & Qt.LeftButton)) {
                             if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
                                 dragArmed = false;
@@ -434,9 +527,33 @@ Item {
                             }
                         }
                     }
-                    onReleased: dragArmed = false
-                    onCanceled: dragArmed = false
+                    onReleased: function(mouse) {
+                        dragArmed = false;
+                        if (marqueeArmed) {
+                            marqueeArmed = false;
+                            var wasDragged = listRoot.viewportArea.endRubberBand(rowMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                            if (wasDragged) {
+                                suppressNextClick = true;
+                            }
+                        }
+                    }
+                    onCanceled: {
+                        dragArmed = false;
+                        if (marqueeArmed) {
+                            marqueeArmed = false;
+                            listRoot.viewportArea.cancelRubberBand();
+                        }
+                    }
+                    onWheel: function(wheel) {
+                        if (!listRoot.viewportArea.handleRubberWheel(rowMouse, wheel.x, wheel.y, wheel)) {
+                            wheel.accepted = false;
+                        }
+                    }
                     onClicked: function(mouse) {
+                        if (suppressNextClick) {
+                            suppressNextClick = false;
+                            return;
+                        }
                         listRoot.viewportArea.forceActiveFocus();
                         appWin.handleItemClick(model.path, mouse.button, mouse.modifiers, wasMultiOnPress);
                         if (mouse.button === Qt.RightButton) {

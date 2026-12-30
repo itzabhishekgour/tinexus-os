@@ -307,5 +307,61 @@ target_link_libraries(test-files-features PRIVATE
 set_target_properties(test-files-features PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME test-files-features COMMAND test-files-features)
 
+# ── Safety Batch 1 Suite: Per-op conflicts, injection, symlinks, rollback, FIFO ─
+add_executable(test-files-safety-batch1
+    test_files_safety_batch1.cpp
+    AsyncThumbnailProvider.hpp
+)
+target_link_libraries(test-files-safety-batch1 PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Test
+)
+set_target_properties(test-files-safety-batch1 PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-safety-batch1 COMMAND test-files-safety-batch1)
+
+# ── Polish Audit Suite: Path bar, Tag clear, Multi-select, Dialog nav, This Computer ─
+add_executable(test-files-polish-audit
+    test_files_polish_audit.cpp
+    FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
+)
+target_compile_definitions(test-files-polish-audit PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
+target_link_libraries(test-files-polish-audit PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::Test
+)
+set_target_properties(test-files-polish-audit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-polish-audit COMMAND test-files-polish-audit)
+
+# ── Marquee Selection & Sidebar Suite: Real mouse drag, clip/clamp, resize, toggle, tooltips ─
+add_executable(test-files-marquee-sidebar
+    test_files_marquee_sidebar.cpp
+    FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
+)
+target_compile_definitions(test-files-marquee-sidebar PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
+target_link_libraries(test-files-marquee-sidebar PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::Test
+)
+set_target_properties(test-files-marquee-sidebar PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-marquee-sidebar COMMAND test-files-marquee-sidebar)
+
 
 

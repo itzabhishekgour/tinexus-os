@@ -8,6 +8,7 @@
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
@@ -62,8 +63,9 @@ public:
 
     void storeMemory(const QString& key, const QImage& img) {
         if (img.isNull()) return;
+        const int costBytes = static_cast<int>(std::clamp<qsizetype>(img.sizeInBytes(), 1, kMaxMemoryBytes));
         std::lock_guard<std::mutex> lock(m_mu);
-        m_memCache.insert(key, new QImage(img), 1);
+        m_memCache.insert(key, new QImage(img), costBytes);
     }
 
     void clear() {
@@ -71,10 +73,46 @@ public:
         m_memCache.clear();
     }
 
+    void maybeEvictDiskCache(const QString& diskDir) {
+        const uint64_t count = m_diskWrites.fetch_add(1, std::memory_order_relaxed);
+        if (count % 64 != 0) return;
+
+        bool expected = false;
+        if (!m_evicting.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+        struct ResetFlag {
+            std::atomic<bool>& flag;
+            ~ResetFlag() { flag.store(false, std::memory_order_release); }
+        } reset{m_evicting};
+
+        constexpr qint64 kMaxCacheBytes = 64LL * 1024LL * 1024LL;
+        constexpr qsizetype kMaxCacheFiles = 1024;
+        QDir dir(diskDir);
+        if (!dir.exists()) return;
+        QFileInfoList entries = dir.entryInfoList(QStringList{QStringLiteral("*.png")}, QDir::Files | QDir::NoSymLinks);
+        qint64 totalBytes = 0;
+        for (const QFileInfo& e : entries) totalBytes += e.size();
+        if (entries.size() <= kMaxCacheFiles && totalBytes <= kMaxCacheBytes) return;
+
+        std::sort(entries.begin(), entries.end(), [](const QFileInfo& a, const QFileInfo& b) {
+            return a.lastModified() < b.lastModified();
+        });
+        qsizetype remaining = entries.size();
+        for (const QFileInfo& e : entries) {
+            if (remaining <= kMaxCacheFiles && totalBytes <= kMaxCacheBytes) break;
+            if (QFile::remove(e.absoluteFilePath())) {
+                totalBytes -= e.size();
+                --remaining;
+            }
+        }
+    }
+
 private:
-    AsyncThumbnailCache() { m_memCache.setMaxCost(256); }
+    static constexpr int kMaxMemoryBytes = 12 * 1024 * 1024; // 12 MB RAM cache (disk cache handles reloads)
+    AsyncThumbnailCache() { m_memCache.setMaxCost(kMaxMemoryBytes); }
     std::mutex m_mu;
     QCache<QString, QImage> m_memCache;
+    std::atomic<uint64_t> m_diskWrites{0};
+    std::atomic<bool> m_evicting{false};
 };
 
 class AsyncThumbnailResponse final : public QQuickImageResponse {
@@ -159,7 +197,7 @@ private:
         const QString filePath = QUrl::fromPercentEncoding(id.toUtf8());
         if (filePath.isEmpty()) return {};
         QFileInfo fi(filePath);
-        if (!fi.exists() || fi.isDir() || !fi.isReadable()) return {};
+        if (!fi.exists() || !fi.isFile() || !fi.isReadable()) return {};
 
         const QSize target = (requestedSize.isValid() && requestedSize.width() > 0 && requestedSize.height() > 0)
                                  ? QSize(std::clamp(requestedSize.width(), 32, 256),
@@ -191,11 +229,11 @@ private:
         const QString ext = fi.suffix().toLower();
         QImage generated;
         if (ext == QLatin1String("pdf")) {
-            generated = renderPdfThumbnail(fi.absoluteFilePath(), target);
+            generated = renderPdfThumbnail(fi.absoluteFilePath(), target, cancelled);
         } else if (ext == QLatin1String("mp4") || ext == QLatin1String("mkv") ||
                    ext == QLatin1String("mov") || ext == QLatin1String("avi") ||
                    ext == QLatin1String("webm") || ext == QLatin1String("flv")) {
-            generated = renderVideoThumbnail(fi.absoluteFilePath(), target);
+            generated = renderVideoThumbnail(fi.absoluteFilePath(), target, cancelled);
         } else {
             generated = renderImageThumbnail(fi.absoluteFilePath(), target);
         }
@@ -207,7 +245,9 @@ private:
         QSaveFile sf(diskFile);
         if (sf.open(QIODevice::WriteOnly)) {
             if (generated.save(&sf, "PNG")) {
-                sf.commit();
+                if (sf.commit()) {
+                    cache.maybeEvictDiskCache(diskDir);
+                }
             } else {
                 sf.cancelWriting();
             }
@@ -228,7 +268,25 @@ private:
         return reader.read();
     }
 
-    static QImage renderPdfThumbnail(const QString& path, const QSize& target) {
+    static bool waitForProcessInterruptible(QProcess& proc, int timeoutMs, const std::atomic<bool>& cancelled) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < timeoutMs) {
+            if (cancelled.load(std::memory_order_acquire)) {
+                proc.kill();
+                proc.waitForFinished(200);
+                return false;
+            }
+            if (proc.waitForFinished(100)) {
+                return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+            }
+        }
+        proc.kill();
+        proc.waitForFinished(200);
+        return false;
+    }
+
+    static QImage renderPdfThumbnail(const QString& path, const QSize& target, const std::atomic<bool>& cancelled) {
         if (!QFileInfo::exists(QStringLiteral("/usr/bin/pdftoppm"))) return {};
         QTemporaryDir tmp;
         if (!tmp.isValid()) return {};
@@ -240,10 +298,11 @@ private:
                        QStringLiteral("-singlefile"),
                        QStringLiteral("-f"), QStringLiteral("1"),
                        QStringLiteral("-scale-to"), QString::number(dim),
+                       QStringLiteral("--"),
                        path,
                        prefix
                    });
-        if (!proc.waitForFinished(3000) || proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        if (!waitForProcessInterruptible(proc, 3000, cancelled)) {
             return {};
         }
         const QString outPng = prefix + QStringLiteral(".png");
@@ -251,7 +310,7 @@ private:
         return renderImageThumbnail(outPng, target);
     }
 
-    static QImage renderVideoThumbnail(const QString& path, const QSize& target) {
+    static QImage renderVideoThumbnail(const QString& path, const QSize& target, const std::atomic<bool>& cancelled) {
         QTemporaryDir tmp;
         if (!tmp.isValid()) return {};
         const QString outPng = tmp.path() + QStringLiteral("/frame.png");
@@ -263,10 +322,10 @@ private:
                            QStringLiteral("-o"), outPng,
                            QStringLiteral("-s"), QString::number(dim)
                        });
-            if (proc.waitForFinished(3000) && proc.exitStatus() == QProcess::NormalExit &&
-                proc.exitCode() == 0 && QFileInfo::exists(outPng)) {
+            if (waitForProcessInterruptible(proc, 3000, cancelled) && QFileInfo::exists(outPng)) {
                 return renderImageThumbnail(outPng, target);
             }
+            if (cancelled.load(std::memory_order_acquire)) return {};
         }
         if (QFileInfo::exists(QStringLiteral("/usr/bin/ffmpeg"))) {
             QProcess proc;
@@ -278,8 +337,7 @@ private:
                            QStringLiteral("-vf"), QStringLiteral("scale=%1:-1").arg(dim),
                            outPng
                        });
-            if (proc.waitForFinished(3000) && proc.exitStatus() == QProcess::NormalExit &&
-                proc.exitCode() == 0 && QFileInfo::exists(outPng)) {
+            if (waitForProcessInterruptible(proc, 3000, cancelled) && QFileInfo::exists(outPng)) {
                 return renderImageThumbnail(outPng, target);
             }
         }

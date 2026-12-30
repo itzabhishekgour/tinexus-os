@@ -45,6 +45,7 @@ private:
     std::string serialize_locked() const;
 
     mutable std::mutex m_mutex;
+    mutable std::mutex m_saveMutex;
     std::unordered_map<std::string, std::string> m_path_to_tag; // canonical path -> tag name
 };
 

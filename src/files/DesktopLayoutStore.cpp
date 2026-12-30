@@ -131,13 +131,28 @@ bool DesktopLayoutStore::save() const {
         }
         total += static_cast<size_t>(n);
     }
-    ::fsync(fd);
-    ::close(fd);
+    if (::fsync(fd) != 0) {
+        ::close(fd);
+        ::unlink(tmp.c_str());
+        return false;
+    }
+    if (::close(fd) != 0) {
+        ::unlink(tmp.c_str());
+        return false;
+    }
 
     std::filesystem::rename(tmp, target, ec);
     if (ec) {
         ::unlink(tmp.c_str());
         return false;
+    }
+    const std::string parent = std::filesystem::path(target).parent_path().string();
+    if (!parent.empty()) {
+        const int dfd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dfd >= 0) {
+            ::fsync(dfd);
+            ::close(dfd);
+        }
     }
     return true;
 }

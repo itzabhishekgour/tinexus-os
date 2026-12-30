@@ -715,7 +715,28 @@ private slots:
             const QString prePath = bridge.entryPathAt(0);
             bridge.selectItem(prePath);
 
-            // Ctrl + drag adds to existing selection
+            // Shift + drag adds to existing selection (preserves pre-selected item)
+            QMetaObject::invokeMethod(viewport, "beginRubberBand",
+                                      Q_ARG(QVariant, QVariant::fromValue(viewport)),
+                                      Q_ARG(QVariant, 8), Q_ARG(QVariant, 8),
+                                      Q_ARG(QVariant, int(Qt::ShiftModifier)));
+            QMetaObject::invokeMethod(viewport, "updateRubberBand",
+                                      Q_ARG(QVariant, QVariant::fromValue(viewport)),
+                                      Q_ARG(QVariant, vm == 3 ? 280 : 340),
+                                      Q_ARG(QVariant, vm == 3 ? 490 : 200));
+            QMetaObject::invokeMethod(viewport, "endRubberBand",
+                                      Q_ARG(QVariant, QVariant::fromValue(viewport)),
+                                      Q_ARG(QVariant, vm == 3 ? 280 : 340),
+                                      Q_ARG(QVariant, vm == 3 ? 490 : 200),
+                                      Q_ARG(QVariant, int(Qt::LeftButton)),
+                                      Q_ARG(QVariant, int(Qt::ShiftModifier)));
+            QVERIFY2(bridge.isSelected(prePath), "Shift rubber-band must preserve pre-selected item");
+            if (vm != 3) {
+                QVERIFY2(bridge.selectedCount() > 1, "Rubber-band must select multiple items");
+            }
+
+            // Ctrl + drag toggles items inside the band (pre-selected item toggles off)
+            bridge.selectItem(prePath);
             QMetaObject::invokeMethod(viewport, "beginRubberBand",
                                       Q_ARG(QVariant, QVariant::fromValue(viewport)),
                                       Q_ARG(QVariant, 8), Q_ARG(QVariant, 8),
@@ -730,9 +751,8 @@ private slots:
                                       Q_ARG(QVariant, vm == 3 ? 490 : 200),
                                       Q_ARG(QVariant, int(Qt::LeftButton)),
                                       Q_ARG(QVariant, int(Qt::ControlModifier)));
-            QVERIFY2(bridge.isSelected(prePath), "Ctrl rubber-band must preserve pre-selected item");
             if (vm != 3) {
-                QVERIFY2(bridge.selectedCount() > 1, "Rubber-band must select multiple items");
+                QVERIFY2(!bridge.isSelected(prePath), "Ctrl rubber-band must toggle pre-selected item off");
             }
         }
 
@@ -924,6 +944,24 @@ private slots:
         QCOMPARE(bridge.activeOperations().size(), 2);
 
         const int op1Id = bridge.activeOperations().at(0).toMap().value(QStringLiteral("id")).toInt();
+        // Verify keyed ListModel updates delegates in place across telemetry ticks (no rebuild).
+        auto findItem = [](auto&& self, QQuickItem* node, const QString& objName) -> QQuickItem* {
+            if (!node) return nullptr;
+            if (node->objectName() == objName) return node;
+            for (QQuickItem* ch : node->childItems()) {
+                if (QQuickItem* hit = self(self, ch, objName)) return hit;
+            }
+            return nullptr;
+        };
+        const QString toggleName = QStringLiteral("progressDetailsToggle_%1").arg(op1Id);
+        QQuickItem* toggleBefore = findItem(findItem, progWin->contentItem(), toggleName);
+        QVERIFY(toggleBefore != nullptr);
+        QPointer<QQuickItem> toggleGuard(toggleBefore);
+        QTest::qWait(320);
+        QQuickItem* toggleAfter = findItem(findItem, progWin->contentItem(), toggleName);
+        QVERIFY(!toggleGuard.isNull());
+        QCOMPARE(toggleAfter, toggleBefore);
+
         QVERIFY(QMetaObject::invokeMethod(progWin, "requestStopConfirmation", Q_ARG(QVariant, op1Id)));
         QTest::qWait(40);
         QCOMPARE(progWin->property("confirmTitle").toString(), QStringLiteral("Stop copying?"));

@@ -11,11 +11,11 @@
 // ============================================================================
 
 #include <common/DesktopEntryFilter.hpp>
+#include <QtCore/QCache>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QFileSystemWatcher>
-#include <QtCore/QHash>
 #include <QtCore/QStringList>
 #include <QtCore/QUrl>
 #include <QtCore/QUrlQuery>
@@ -25,6 +25,7 @@
 #include <QtGui/QPixmap>
 #include <QtQuick/QQuickImageProvider>
 #include <QtSvg/QSvgRenderer>
+#include <algorithm>
 #include <mutex>
 
 namespace tinexus::common::ui {
@@ -34,6 +35,7 @@ public:
     AppIconProvider()
         : QQuickImageProvider(QQuickImageProvider::Pixmap)
     {
+        m_cache.setMaxCost(kMaxCacheBytes);
         if (QIcon::themeName().isEmpty() || QIcon::themeName() == QStringLiteral("hicolor")) {
             QIcon::setThemeName(QStringLiteral("Papirus"));
         }
@@ -248,10 +250,9 @@ public:
                                  (queryPart.isEmpty() ? QString() : (QLatin1Char('?') + queryPart));
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            auto it = m_cache.find(cacheKey);
-            if (it != m_cache.end()) {
-                if (size && !it.value().isNull()) *size = it.value().size();
-                return it.value();
+            if (const QPixmap* cached = m_cache.object(cacheKey)) {
+                if (size && !cached->isNull()) *size = cached->size();
+                return *cached;
             }
         }
 
@@ -299,8 +300,10 @@ public:
         }
 
         if (!usedFallback && !pixmap.isNull()) {
+            const qint64 rawBytes = static_cast<qint64>(pixmap.width()) * pixmap.height() * std::max(1, pixmap.depth() / 8);
+            const int costBytes = static_cast<int>(std::clamp<qint64>(rawBytes, 1, kMaxCacheBytes));
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_cache.insert(cacheKey, pixmap);
+            m_cache.insert(cacheKey, new QPixmap(pixmap), costBytes);
         }
         return pixmap;
     }
@@ -424,9 +427,10 @@ private:
         return {};
     }
 
+    static constexpr int kMaxCacheBytes = 8 * 1024 * 1024;
     QStringList m_searchDirs;
     QStringList m_statusDirs;
-    QHash<QString, QPixmap> m_cache;
+    QCache<QString, QPixmap> m_cache;
     std::mutex m_mutex;
 };
 

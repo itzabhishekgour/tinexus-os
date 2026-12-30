@@ -13,6 +13,8 @@ Item {
     property real size: 16.0
     property bool tintEnabled: true
 
+    implicitWidth: size
+    implicitHeight: size
     width: size
     height: size
 

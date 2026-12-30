@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ColumnLayout {
     id: tabBannerRoot
@@ -57,6 +58,18 @@ ColumnLayout {
                 boundsBehavior: Flickable.StopAtBounds
                 model: typeof bridge !== "undefined" ? bridge.tabs : []
 
+                add: appWin.motion.reduced ? null : tabAddTrans
+                remove: appWin.motion.reduced ? null : tabRemoveTrans
+
+                Transition {
+                    id: tabAddTrans
+                    NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: appWin.motion.tabMs; easing.type: appWin.motion.ease }
+                }
+                Transition {
+                    id: tabRemoveTrans
+                    NumberAnimation { property: "opacity"; to: 0.0; duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+                }
+
                 delegate: Rectangle {
                     id: tabDelegate
                     height: 26
@@ -66,6 +79,7 @@ ColumnLayout {
                     readonly property bool isTabActive: modelData.isActive === true
 
                     color: isTabActive ? appWin.modalBg : (tabMouse.containsMouse ? appWin.hoverBg : "transparent")
+                    Behavior on color { ColorAnimation { duration: appWin.motion.tabMs; easing.type: appWin.motion.ease } }
                     border.color: isTabActive ? appWin.borderSubtle : "transparent"
                     border.width: isTabActive ? 1 : 0
 
@@ -161,9 +175,12 @@ ColumnLayout {
                 border.color: newTabMouse.containsMouse ? appWin.borderSubtle : "transparent"
                 border.width: 1
                 Layout.alignment: Qt.AlignVCenter
-                ToolTip.visible: newTabMouse.containsMouse
-                ToolTip.text: "New Tab (Ctrl+T)"
-                ToolTip.delay: 400
+                TinexusToolTip {
+                    darkMode: appWin.isDark
+                    visible: newTabMouse.containsMouse
+                    text: "New Tab (Ctrl+T)"
+                    delay: 400
+                }
 
                 TinexusVectorIcon {
                     anchors.centerIn: parent
@@ -221,13 +238,16 @@ ColumnLayout {
             Text {
                 text: {
                     if (typeof bridge === "undefined") return "";
+                    const scopeName = bridge.isThisComputer ? "Home" : bridge.currentDirName;
                     if (!bridge.isSearchFinished) {
-                        return "Searching \"" + bridge.searchQuery + "\" in " + bridge.currentDirName + " (" + bridge.searchResultCount + " found)...";
+                        return "Searching \"" + bridge.searchQuery + "\" in " + scopeName + " (" + bridge.searchResultCount + " found)...";
                     }
-                    return "Searching \"" + bridge.searchQuery + "\" in " + bridge.currentDirName + " — " +
+                    const suffix = bridge.searchTruncated ? " (showing first 400)" : "";
+                    return "Searching \"" + bridge.searchQuery + "\" in " + scopeName + " — " +
                            (bridge.searchResultCount === 0 ? "No items found"
-                                                           : (bridge.searchResultCount + (bridge.searchResultCount === 1 ? " item found" : " items found")));
+                                                           : (bridge.searchResultCount + (bridge.searchResultCount === 1 ? " item found" : " items found") + suffix));
                 }
+                textFormat: Text.PlainText
                 color: appWin.textPrimary
                 font.pixelSize: 12
                 font.weight: Font.Medium
@@ -260,10 +280,12 @@ ColumnLayout {
                     onClicked: {
                         appWin.toolbarSearchDebounceTimer.stop();
                         appWin.toolbarSearchInput.text = "";
-                        appWin.toolbarSearchInput.focus = false;
+                        appWin.compactSearchOpen = false;
                         if (typeof bridge !== "undefined") {
                             bridge.clearSearch();
-                            bridge.resetSearchFilters();
+                        }
+                        if (typeof appWin.focusViewport === "function") {
+                            appWin.focusViewport();
                         }
                     }
                 }

@@ -5,9 +5,7 @@
 // Context Menu: Open, Copy, Cut, Paste, Rename, Delete
 // ============================================================================
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Window
 import "../../common/qml"
 
 Window {
@@ -17,6 +15,19 @@ Window {
     minimumWidth: 680
     minimumHeight: 450
     readonly property bool isDark: (typeof bridge !== "undefined") ? bridge.darkMode : true
+    readonly property bool reducedMotion: (typeof bridge !== "undefined" && bridge.reducedMotion === true)
+    readonly property QtObject motion: QtObject {
+        readonly property bool reduced: rootWindow.reducedMotion
+        readonly property int ease: Easing.OutCubic
+        readonly property int hoverMs: reduced ? 0 : 120
+        readonly property int viewMs: reduced ? 0 : 170
+        readonly property int navMs: reduced ? 0 : 180
+        readonly property int itemMs: reduced ? 0 : 160
+        readonly property int menuMs: reduced ? 0 : 140
+        readonly property int tabMs: reduced ? 0 : 150
+        readonly property int dialogMs: reduced ? 0 : 190
+        readonly property bool animateItems: !reduced && (typeof bridge === "undefined" || bridge.itemCount <= 300)
+    }
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     readonly property color accentColor: acc.primary
@@ -32,8 +43,8 @@ Window {
     readonly property color borderSubtle: pal.borderHairline
     readonly property color hoverBg: pal.hoverFill
     readonly property color pressBg: pal.pressedFill
-    readonly property color selectedBg: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.30 : 0.22)
-    readonly property color selectedBorder: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.70 : 0.58)
+    readonly property color selectedBg: acc.selected_tint
+    readonly property color selectedBorder: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.55 : 0.45)
     readonly property color menuBg: pal.bgCard
     readonly property color modalBg: pal.bgCard
     readonly property color errorColor: pal.error
@@ -46,6 +57,12 @@ Window {
 
     readonly property alias toolbarSearchInput: toolbarBar.searchInput
     readonly property alias toolbarSearchDebounceTimer: toolbarBar.searchDebounceTimer
+    property bool compactSearchOpen: false
+    onCompactSearchOpenChanged: {
+        if (toolbarBar.compactSearchOpen !== compactSearchOpen) {
+            toolbarBar.compactSearchOpen = compactSearchOpen;
+        }
+    }
 
     // Context menu states
     property bool contextMenuVisible: false
@@ -73,6 +90,10 @@ Window {
         breadcrumbPopupVisible = false;
     }
 
+    function focusViewport() {
+        viewportArea.forceActiveFocus();
+    }
+
     // Modal dialog states
     property bool newFolderDialogVisible: false
     property string newFolderTargetDir: ""
@@ -82,6 +103,7 @@ Window {
     property string quickLookTarget: ""
     property bool getInfoVisible: false
     property string getInfoTarget: ""
+    property var getInfoPaths: []
     property bool openWithDialogVisible: false
     property string openWithTarget: ""
     property string openWithMime: ""
@@ -96,6 +118,7 @@ Window {
     property bool allowWindowClose: false
     readonly property bool isModalOpen: confirmDestroyVisible || closeWhileOperatingVisible || quickLookVisible || getInfoVisible ||
                                         openWithDialogVisible || newFolderDialogVisible || renameDialogVisible ||
+                                        (thisComputerView && thisComputerView.driveInfoVisible) ||
                                         (typeof bridge !== "undefined" && bridge.conflictDialogVisible)
 
     onClosing: function(close) {
@@ -438,6 +461,7 @@ Window {
     function openGetInfo(targetPath) {
         var p = targetPath || (typeof bridge !== "undefined" ? bridge.selectedPath : "");
         if (!p || p === "") return;
+        rootWindow.getInfoPaths = [];
         rootWindow.getInfoTarget = p;
         if (typeof bridge !== "undefined") {
             var details = bridge.getFileDetails(p);
@@ -445,6 +469,17 @@ Window {
                 bridge.computeFolderSizeAsync(p);
             }
         }
+        rootWindow.getInfoVisible = true;
+    }
+
+    function openGetInfoMulti(paths) {
+        if (!paths || paths.length === 0) return;
+        if (paths.length === 1) {
+            openGetInfo(paths[0]);
+            return;
+        }
+        rootWindow.getInfoTarget = "";
+        rootWindow.getInfoPaths = paths.slice();
         rootWindow.getInfoVisible = true;
     }
 
@@ -505,15 +540,16 @@ Window {
             toolbarBar.compactSearchOpen = false;
             toolbarBar.searchDebounceTimer.stop();
             toolbarBar.searchInput.text = "";
-            toolbarBar.searchInput.focus = false;
             if (typeof bridge !== "undefined") {
                 bridge.clearAddressError();
                 bridge.clearSearch();
             }
+            rootWindow.focusViewport();
         }
     }
 
     Shortcut { sequence: "Ctrl+1"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 0 }
+    Shortcut { sequence: "Ctrl+B"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.toggleSidebar() }
     Shortcut { sequence: "Ctrl+2"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 1 }
     Shortcut { sequence: "Ctrl+3"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 2 }
     Shortcut { sequence: "Ctrl+4"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 3 }
@@ -521,8 +557,14 @@ Window {
     Shortcut { sequence: "F5"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.refresh() }
     Shortcut {
         sequence: "Alt+Return"
-        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount === 1
-        onActivated: rootWindow.openGetInfo("")
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount >= 1
+        onActivated: {
+            if (typeof bridge !== "undefined" && bridge.selectedCount > 1) {
+                rootWindow.openGetInfoMulti(bridge.selectedPaths);
+            } else {
+                rootWindow.openGetInfo("");
+            }
+        }
     }
 
     Shortcut {
@@ -785,11 +827,66 @@ Window {
     Shortcut { sequence: "PageDown"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(0, 8, false) }
 
     RoundedWindowFrame {
+        id: mainWindowFrame
         cornerRadius: 12
         isSharp: rootWindow.visibility === Window.Maximized || rootWindow.visibility === Window.FullScreen
         fillColor: rootWindow.windowBg
         borderColor: rootWindow.borderSubtle
         borderWidth: isSharp ? 0 : 1
+
+        // Passive outside-click observer: closes the editable path field and
+        // unfocuses the search bar without blocking or stealing clicks underneath.
+        Item {
+            id: addressBarOutsideDismissLayer
+            anchors.fill: parent
+            z: 900
+            enabled: rootWindow.addressBarEditMode || toolbarBar.searchInput.activeFocus || toolbarBar.compactSearchOpen
+
+            PointHandler {
+                id: addressBarOutsideDismiss
+                acceptedButtons: Qt.AllButtons
+                grabPermissions: PointerHandler.TakeOverForbidden
+                onActiveChanged: {
+                    if (!active) return;
+                    if (rootWindow.addressBarEditMode) {
+                        var addrPt = toolbarBar.addressBarContainer.mapFromItem(
+                            addressBarOutsideDismissLayer, point.position.x, point.position.y
+                        );
+                        var insideAddr = addrPt.x >= 0 && addrPt.y >= 0
+                                      && addrPt.x <= toolbarBar.addressBarContainer.width
+                                      && addrPt.y <= toolbarBar.addressBarContainer.height;
+                        if (!insideAddr) {
+                            Qt.callLater(function() {
+                                if (rootWindow.addressBarEditMode) {
+                                    rootWindow.addressBarEditMode = false;
+                                    if (typeof bridge !== "undefined") bridge.clearAddressError();
+                                    viewportArea.forceActiveFocus();
+                                }
+                            });
+                        }
+                    }
+                    if (toolbarBar.searchInput.activeFocus || toolbarBar.compactSearchOpen) {
+                        var sPt = toolbarBar.searchBarBox.mapFromItem(
+                            addressBarOutsideDismissLayer, point.position.x, point.position.y
+                        );
+                        var insideSearch = toolbarBar.searchBarBox.visible
+                                        && sPt.x >= 0 && sPt.y >= 0
+                                        && sPt.x <= toolbarBar.searchBarBox.width
+                                        && sPt.y <= toolbarBar.searchBarBox.height;
+                        if (!insideSearch) {
+                            Qt.callLater(function() {
+                                if (toolbarBar.searchInput.activeFocus) {
+                                    viewportArea.forceActiveFocus();
+                                }
+                                if (toolbarBar.compactSearchOpen && toolbarBar.searchInput.text.trim() === "") {
+                                    toolbarBar.compactSearchOpen = false;
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -819,8 +916,10 @@ Window {
                 // Central File Viewport Area
                 Item {
                     id: viewportArea
+                    objectName: "viewportArea"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    clip: true
                     focus: true
 
                     Keys.onPressed: function(event) {
@@ -841,7 +940,7 @@ Window {
                                 idx = bridge.jumpToPrefix(rootWindow.typeJumpBuffer, true);
                             }
                             if (idx >= 0) {
-                                var m = bridge.currentViewMode;
+                                const m = bridge.currentViewMode;
                                 if (m === 0) gridViewComp.grid.positionViewAtIndex(idx, GridView.Contain);
                                 else if (m === 1) listViewComp.listView.positionViewAtIndex(idx, ListView.Contain);
                                 else if (m === 3) galleryViewComp.galleryStripList.positionViewAtIndex(idx, ListView.Contain);
@@ -851,6 +950,8 @@ Window {
                     }
 
                     property var baseDragSelection: []
+                    property int dragSelectionMode: 0 // 0=replace, 1=add(Shift), 2=toggle(Ctrl)
+                    property bool rubberDragActive: false
                     property var activeRubberFlick: null
                     property var activeRubberItems: null
                     property bool activeRubberIsColumn: false
@@ -858,8 +959,8 @@ Window {
                     property real rubberAnchorContentY: 0
                     property real lastRubberViewportX: 0
                     property real lastRubberViewportY: 0
-                    property int rubberScrollDx: 0
-                    property int rubberScrollDy: 0
+                    property real rubberScrollSpeedX: 0
+                    property real rubberScrollSpeedY: 0
 
                     function currentRubberFlick() {
                         if (activeRubberIsColumn && activeRubberFlick) return activeRubberFlick;
@@ -870,10 +971,18 @@ Window {
                         return null;
                     }
 
+                    function clampViewportX(x) {
+                        return Math.max(0, Math.min(viewportArea.width, x));
+                    }
+
+                    function clampViewportY(y) {
+                        return Math.max(0, Math.min(viewportArea.height, y));
+                    }
+
                     function updateRubberBandRect() {
                         var flick = currentRubberFlick();
-                        var curX = lastRubberViewportX;
-                        var curY = lastRubberViewportY;
+                        var curX = clampViewportX(lastRubberViewportX);
+                        var curY = clampViewportY(lastRubberViewportY);
                         var startX = rubberBand.startX;
                         var startY = rubberBand.startY;
                         if (flick && flick.contentItem) {
@@ -883,10 +992,12 @@ Window {
                         }
                         rubberBand.startX = startX;
                         rubberBand.startY = startY;
-                        rubberBand.x = Math.min(startX, curX);
-                        rubberBand.y = Math.min(startY, curY);
-                        rubberBand.width = Math.abs(curX - startX);
-                        rubberBand.height = Math.abs(curY - startY);
+                        var visStartX = clampViewportX(startX);
+                        var visStartY = clampViewportY(startY);
+                        rubberBand.x = Math.min(visStartX, curX);
+                        rubberBand.y = Math.min(visStartY, curY);
+                        rubberBand.width = Math.abs(curX - visStartX);
+                        rubberBand.height = Math.abs(curY - visStartY);
                     }
 
                     function beginRubberBandInternal(flick, isCol, colItems, srcItem, localX, localY, modifiers) {
@@ -912,11 +1023,17 @@ Window {
                         rubberBand.width = 0;
                         rubberBand.height = 0;
                         rubberBand.visible = true;
-                        rubberScrollDx = 0;
-                        rubberScrollDy = 0;
-                        if (typeof bridge !== "undefined" && (modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
-                            viewportArea.baseDragSelection = bridge.selectedPaths.slice();
+                        rubberDragActive = false;
+                        rubberScrollSpeedX = 0;
+                        rubberScrollSpeedY = 0;
+                        if (modifiers & Qt.ControlModifier) {
+                            dragSelectionMode = 2; // toggle
+                            viewportArea.baseDragSelection = (typeof bridge !== "undefined") ? bridge.selectedPaths.slice() : [];
+                        } else if (modifiers & Qt.ShiftModifier) {
+                            dragSelectionMode = 1; // add
+                            viewportArea.baseDragSelection = (typeof bridge !== "undefined") ? bridge.selectedPaths.slice() : [];
                         } else {
+                            dragSelectionMode = 0; // replace
                             viewportArea.baseDragSelection = [];
                         }
                     }
@@ -926,7 +1043,13 @@ Window {
                         if (typeof bridge !== "undefined") {
                             if (bridge.currentViewMode === 0) flick = gridViewComp.grid;
                             else if (bridge.currentViewMode === 1) flick = listViewComp.listView;
-                            else if (bridge.currentViewMode === 3) flick = galleryViewComp.galleryStripList;
+                            else if (bridge.currentViewMode === 2) {
+                                var lastCol = columnViewComp.lastColumnTarget();
+                                if (lastCol && lastCol.list) {
+                                    beginRubberBandInternal(lastCol.list, true, lastCol.items, srcItem, localX, localY, modifiers);
+                                    return;
+                                }
+                            } else if (bridge.currentViewMode === 3) flick = galleryViewComp.galleryStripList;
                         }
                         beginRubberBandInternal(flick, false, null, srcItem, localX, localY, modifiers);
                     }
@@ -940,12 +1063,21 @@ Window {
                         var flick = currentRubberFlick();
                         if (!flick || !flick.contentItem) return;
 
-                        // Map rubberBand rect directly into flick.contentItem coordinates (no double scroll offset!)
-                        var rbTopLeft = viewportArea.mapToItem(flick.contentItem, rubberBand.x, rubberBand.y);
-                        var rbLeft = rbTopLeft.x;
-                        var rbTop = rbTopLeft.y;
-                        var rbRight = rbLeft + rubberBand.width;
-                        var rbBottom = rbTop + rubberBand.height;
+                        // Compute selection in flick.contentItem coordinates using anchor and clamped cursor
+                        // so dragging over the sidebar never expands selection outside the view,
+                        // while scrolled-past items between anchor and cursor stay selected.
+                        var curVpX = clampViewportX(lastRubberViewportX);
+                        var curVpY = clampViewportY(lastRubberViewportY);
+                        var anchorInContentX = rubberAnchorContentX;
+                        var anchorInContentY = rubberAnchorContentY;
+                        var curInContent = viewportArea.mapToItem(flick.contentItem, curVpX, curVpY);
+                        var rbLeft = Math.min(anchorInContentX, curInContent.x);
+                        var rbTop = Math.min(anchorInContentY, curInContent.y);
+                        var rbRight = Math.max(anchorInContentX, curInContent.x);
+                        var rbBottom = Math.max(anchorInContentY, curInContent.y);
+                        if (rbRight < 0 || rbBottom < 0 || rbLeft > Math.max(flick.width, flick.contentWidth)) {
+                            rbLeft = -2; rbRight = -1; rbTop = -2; rbBottom = -1;
+                        }
                         var hits = [];
 
                         if (activeRubberIsColumn && activeRubberItems) {
@@ -966,8 +1098,8 @@ Window {
                                     var r = Math.floor(i / cols);
                                     var itemX = c * 112;
                                     var itemY = r * 110;
-                                    if (!(rbLeft > itemX + 102 || rbRight < itemX ||
-                                          rbTop > itemY + 100 || rbBottom < itemY)) {
+                                    if (!(rbLeft > itemX + 100 || rbRight < itemX ||
+                                          rbTop > itemY + 98 || rbBottom < itemY)) {
                                         hits.push(bridge.entryPathAt(i));
                                     }
                                 }
@@ -991,67 +1123,139 @@ Window {
                             }
                         }
 
-                        var merged = viewportArea.baseDragSelection.slice();
-                        for (var m = 0; m < hits.length; ++m) {
-                            if (merged.indexOf(hits[m]) === -1) merged.push(hits[m]);
+                        var nextSel = [];
+                        if (dragSelectionMode === 2) {
+                            // Ctrl toggles items inside the marquee relative to initial selection
+                            for (var b = 0; b < baseDragSelection.length; ++b) {
+                                var bp = baseDragSelection[b];
+                                if (hits.indexOf(bp) === -1) nextSel.push(bp);
+                            }
+                            for (var h = 0; h < hits.length; ++h) {
+                                var hp = hits[h];
+                                if (baseDragSelection.indexOf(hp) === -1 && nextSel.indexOf(hp) === -1) nextSel.push(hp);
+                            }
+                        } else if (dragSelectionMode === 1) {
+                            // Shift adds items inside the marquee to initial selection
+                            nextSel = baseDragSelection.slice();
+                            for (var m = 0; m < hits.length; ++m) {
+                                if (nextSel.indexOf(hits[m]) === -1) nextSel.push(hits[m]);
+                            }
+                        } else {
+                            nextSel = hits;
                         }
-                        bridge.setSelectedPaths(merged);
+                        bridge.setSelectedPaths(nextSel);
                     }
 
                     function updateRubberBand(srcItem, localX, localY) {
                         if (!rubberBand.visible) return;
                         var pt = srcItem.mapToItem(viewportArea, localX, localY);
-                        lastRubberViewportX = pt.x;
-                        lastRubberViewportY = pt.y;
+                        lastRubberViewportX = clampViewportX(pt.x);
+                        lastRubberViewportY = clampViewportY(pt.y);
                         updateRubberBandRect();
 
-                        // Edge auto-scroll detection across all 4 views
+                        // Proportional edge auto-scroll across all 4 views (uses unclamped raw pt for speed)
                         var flick = currentRubberFlick();
-                        rubberScrollDx = 0;
-                        rubberScrollDy = 0;
+                        rubberScrollSpeedX = 0;
+                        rubberScrollSpeedY = 0;
                         if (flick) {
                             var fpt = viewportArea.mapToItem(flick, pt.x, pt.y);
-                            var edge = 28;
-                            if (bridge.currentViewMode === 3 && !activeRubberIsColumn) {
-                                if (fpt.x < edge) rubberScrollDx = -1;
-                                else if (fpt.x > flick.width - edge) rubberScrollDx = 1;
-                            } else {
-                                if (fpt.y < edge) rubberScrollDy = -1;
-                                else if (fpt.y > flick.height - edge) rubberScrollDy = 1;
+                            var edge = 32;
+                            if (fpt.y < edge) {
+                                rubberScrollSpeedY = -Math.min(36, Math.max(4, Math.round((edge - fpt.y) * 0.9)));
+                            } else if (fpt.y > flick.height - edge) {
+                                rubberScrollSpeedY = Math.min(36, Math.max(4, Math.round((fpt.y - (flick.height - edge)) * 0.9)));
+                            }
+                            if (typeof bridge !== "undefined" && bridge.currentViewMode === 3 && !activeRubberIsColumn) {
+                                if (fpt.x < edge) {
+                                    rubberScrollSpeedX = -Math.min(36, Math.max(4, Math.round((edge - fpt.x) * 0.9)));
+                                } else if (fpt.x > flick.width - edge) {
+                                    rubberScrollSpeedX = Math.min(36, Math.max(4, Math.round((fpt.x - (flick.width - edge)) * 0.9)));
+                                }
                             }
                         }
 
-                        if (rubberBand.width > 4 || rubberBand.height > 4) {
+                        if (rubberDragActive || rubberBand.width > 4 || rubberBand.height > 4) {
+                            rubberDragActive = true;
                             computeRubberBandSelection();
                         }
                     }
 
-                    Timer {
-                        id: rubberBandScrollTimer
-                        interval: 28
-                        repeat: true
-                        running: rubberBand.visible && (viewportArea.rubberScrollDx !== 0 || viewportArea.rubberScrollDy !== 0)
-                        onTriggered: {
-                            var flick = viewportArea.currentRubberFlick();
-                            if (!flick) return;
-                            var changed = false;
-                            if (viewportArea.rubberScrollDy !== 0) {
+                    function handleRubberWheel(srcItem, localX, localY, wheel) {
+                        if (!rubberBand.visible) return false;
+                        var flick = currentRubberFlick();
+                        if (!flick) return false;
+                        var dy = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : wheel.angleDelta.y * 0.5;
+                        var dx = wheel.pixelDelta.x !== 0 ? wheel.pixelDelta.x : wheel.angleDelta.x * 0.5;
+                        var changed = false;
+                        if (typeof bridge !== "undefined" && bridge.currentViewMode === 3 && !activeRubberIsColumn) {
+                            var d = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+                            if (d !== 0) {
+                                var maxGX = Math.max(0, flick.contentWidth - flick.width);
+                                var nextGX = Math.max(0, Math.min(maxGX, flick.contentX - d));
+                                if (nextGX !== flick.contentX) {
+                                    flick.contentX = nextGX;
+                                    changed = true;
+                                }
+                            }
+                        } else {
+                            if (dy !== 0) {
                                 var maxY = Math.max(0, flick.contentHeight - flick.height);
-                                var nextY = Math.max(0, Math.min(maxY, flick.contentY + viewportArea.rubberScrollDy * 16));
+                                var nextY = Math.max(0, Math.min(maxY, flick.contentY - dy));
                                 if (nextY !== flick.contentY) {
                                     flick.contentY = nextY;
                                     changed = true;
                                 }
                             }
-                            if (viewportArea.rubberScrollDx !== 0) {
+                        }
+                        var pt = srcItem.mapToItem(viewportArea, localX, localY);
+                        lastRubberViewportX = clampViewportX(pt.x);
+                        lastRubberViewportY = clampViewportY(pt.y);
+                        updateRubberBandRect();
+                        if (changed || rubberDragActive || rubberBand.width > 4 || rubberBand.height > 4) {
+                            rubberDragActive = true;
+                            computeRubberBandSelection();
+                        }
+                        wheel.accepted = true;
+                        return true;
+                    }
+
+                    function cancelRubberBand() {
+                        rubberScrollSpeedX = 0;
+                        rubberScrollSpeedY = 0;
+                        rubberDragActive = false;
+                        rubberBand.visible = false;
+                        activeRubberFlick = null;
+                        activeRubberItems = null;
+                        activeRubberIsColumn = false;
+                    }
+
+                    Timer {
+                        id: rubberBandScrollTimer
+                        interval: 20
+                        repeat: true
+                        running: rubberBand.visible && (viewportArea.rubberScrollSpeedX !== 0 || viewportArea.rubberScrollSpeedY !== 0)
+                        onTriggered: {
+                            var flick = viewportArea.currentRubberFlick();
+                            if (!flick) return;
+                            var changed = false;
+                            if (viewportArea.rubberScrollSpeedY !== 0) {
+                                var maxY = Math.max(0, flick.contentHeight - flick.height);
+                                var nextY = Math.max(0, Math.min(maxY, flick.contentY + viewportArea.rubberScrollSpeedY));
+                                if (nextY !== flick.contentY) {
+                                    flick.contentY = nextY;
+                                    changed = true;
+                                }
+                            }
+                            if (viewportArea.rubberScrollSpeedX !== 0) {
                                 var maxX = Math.max(0, flick.contentWidth - flick.width);
-                                var nextX = Math.max(0, Math.min(maxX, flick.contentX + viewportArea.rubberScrollDx * 16));
+                                var nextX = Math.max(0, Math.min(maxX, flick.contentX + viewportArea.rubberScrollSpeedX));
                                 if (nextX !== flick.contentX) {
                                     flick.contentX = nextX;
                                     changed = true;
                                 }
                             }
                             if (changed) {
+                                viewportArea.rubberDragActive = true;
                                 viewportArea.updateRubberBandRect();
                                 viewportArea.computeRubberBandSelection();
                             }
@@ -1059,18 +1263,13 @@ Window {
                     }
 
                     function endRubberBand(srcItem, localX, localY, button, modifiers) {
-                        rubberScrollDx = 0;
-                        rubberScrollDy = 0;
+                        var wasDragged = rubberBand.visible && (rubberDragActive || rubberBand.width > 5 || rubberBand.height > 5);
                         if (rubberBand.visible) {
-                            var wasDragged = rubberBand.width > 5 || rubberBand.height > 5;
                             if (wasDragged) {
                                 computeRubberBandSelection();
                             }
-                            rubberBand.visible = false;
-                            activeRubberFlick = null;
-                            activeRubberItems = null;
-                            activeRubberIsColumn = false;
-                            if (wasDragged) return;
+                            cancelRubberBand();
+                            if (wasDragged) return true;
                         }
                         if (button === Qt.RightButton) {
                             rootWindow.contextMenuTarget = typeof bridge !== "undefined" ? bridge.currentPath : "";
@@ -1087,16 +1286,18 @@ Window {
                                 bridge.clearSelection();
                             }
                         }
+                        return false;
                     }
 
                     // Background click & marquee rubberband selection catcher
                     Rectangle {
                         id: rubberBand
+                        objectName: "rubberBandRect"
                         visible: false
-                        color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.20)
-                        border.color: rootWindow.accentColor
-                        border.width: 1.5
-                        radius: 3
+                        color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.12)
+                        border.color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.65)
+                        border.width: 1
+                        radius: 2
                         z: 999
                         property real startX: 0
                         property real startY: 0
@@ -1121,12 +1322,19 @@ Window {
                         onReleased: function(mouse) {
                             viewportArea.endRubberBand(bgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
                         }
+
+                        onCanceled: viewportArea.cancelRubberBand()
+                        onWheel: function(wheel) {
+                            if (!viewportArea.handleRubberWheel(bgMouse, wheel.x, wheel.y, wheel)) {
+                                wheel.accepted = false;
+                            }
+                        }
                     }
 
                     DropArea {
                         id: viewportBgDropArea
                         anchors.fill: parent
-                        z: 1
+                        z: -1
                         function evaluateHover(drag) {
                             if (typeof bridge === "undefined") {
                                 drag.accepted = false;
@@ -1188,10 +1396,47 @@ Window {
                         }
                     }
 
-                    // ── STANDARD 4 FILE VIEWS (hidden on special pages) ─
+                    // ── STANDARD 4 FILE VIEWS (hidden on special pages unless searching from This Computer) ─
                     Item {
+                        id: viewsContainer
                         anchors.fill: parent
-                        visible: typeof bridge === "undefined" || !bridge.isSpecialPage
+                        visible: typeof bridge === "undefined" || !bridge.isSpecialPage || (bridge.isThisComputer && bridge.isSearching)
+
+                        property real navOffsetY: 0
+                        transform: Translate { y: viewsContainer.navOffsetY }
+
+                        ParallelAnimation {
+                            id: folderNavAnim
+                            NumberAnimation {
+                                target: viewsContainer
+                                property: "opacity"
+                                from: 0.72
+                                to: 1.0
+                                duration: rootWindow.motion.navMs
+                                easing.type: rootWindow.motion.ease
+                            }
+                            NumberAnimation {
+                                target: viewsContainer
+                                property: "navOffsetY"
+                                from: 6
+                                to: 0
+                                duration: rootWindow.motion.navMs
+                                easing.type: rootWindow.motion.ease
+                            }
+                        }
+
+                        Connections {
+                            target: typeof bridge !== "undefined" ? bridge : null
+                            function onCurrentPathChanged() {
+                                if (!rootWindow.motion.reduced) {
+                                    folderNavAnim.restart();
+                                } else {
+                                    folderNavAnim.stop();
+                                    viewsContainer.opacity = 1.0;
+                                    viewsContainer.navOffsetY = 0;
+                                }
+                            }
+                        }
 
                         // ── VIEW 0: ICONS / GRID VIEW ───────────────────
                         FilesGridView {
@@ -1236,7 +1481,7 @@ Window {
                         appWin: rootWindow
                         anchors.fill: parent
                         z: 20
-                        visible: typeof bridge !== "undefined" && bridge.isThisComputer
+                        visible: typeof bridge !== "undefined" && bridge.isThisComputer && !bridge.isSearching
                     }
 
                     // Type-to-jump transient pill
@@ -1296,7 +1541,13 @@ Window {
 
         // Sort By Menu
         Rectangle {
-            visible: rootWindow.toolbarSortMenuVisible
+            visible: rootWindow.toolbarSortMenuVisible || opacity > 0.01
+            enabled: rootWindow.toolbarSortMenuVisible
+            opacity: rootWindow.toolbarSortMenuVisible ? 1.0 : 0.0
+            scale: rootWindow.toolbarSortMenuVisible ? 1.0 : 0.96
+            transformOrigin: Item.TopLeft
+            Behavior on opacity { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
+            Behavior on scale { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
             z: 215
             width: 170
             height: sortMenuCol.implicitHeight + 10
@@ -1382,7 +1633,13 @@ Window {
 
         // Toolbar Overflow Menu (< 820px)
         Rectangle {
-            visible: rootWindow.toolbarOverflowVisible
+            visible: rootWindow.toolbarOverflowVisible || opacity > 0.01
+            enabled: rootWindow.toolbarOverflowVisible
+            opacity: rootWindow.toolbarOverflowVisible ? 1.0 : 0.0
+            scale: rootWindow.toolbarOverflowVisible ? 1.0 : 0.96
+            transformOrigin: Item.TopRight
+            Behavior on opacity { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
+            Behavior on scale { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
             z: 215
             width: 210
             height: overflowCol.implicitHeight + 10
@@ -1456,7 +1713,10 @@ Window {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 rootWindow.closeAllToolbarPopups();
-                                if (modelData.id === "newfolder") rootWindow.newFolderDialogVisible = true;
+                                if (modelData.id === "newfolder") {
+                                    rootWindow.newFolderTargetDir = "";
+                                    rootWindow.newFolderDialogVisible = true;
+                                }
                                 else if (modelData.id === "newtab" && typeof bridge !== "undefined") bridge.createTab();
                                 else if (modelData.id === "up" && typeof bridge !== "undefined") bridge.goUp();
                                 else if (modelData.id === "hidden" && typeof bridge !== "undefined") bridge.toggleHiddenFiles();
@@ -1473,7 +1733,13 @@ Window {
 
         // Collapsed Breadcrumb Ancestor Menu
         Rectangle {
-            visible: rootWindow.breadcrumbPopupVisible
+            visible: rootWindow.breadcrumbPopupVisible || opacity > 0.01
+            enabled: rootWindow.breadcrumbPopupVisible
+            opacity: rootWindow.breadcrumbPopupVisible ? 1.0 : 0.0
+            scale: rootWindow.breadcrumbPopupVisible ? 1.0 : 0.96
+            transformOrigin: Item.TopLeft
+            Behavior on opacity { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
+            Behavior on scale { NumberAnimation { duration: rootWindow.motion.menuMs; easing.type: rootWindow.motion.ease } }
             z: 215
             width: 190
             height: crumbPopCol.implicitHeight + 10

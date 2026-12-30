@@ -11,11 +11,21 @@ RowLayout {
     required property var appWin
     property var viewportArea: null
     property bool rubberBandVisible: false
+    property string lastColClickPath: ""
+    property double lastColClickMs: 0
+
+    function lastColumnTarget() {
+        if (!colRepeater || colRepeater.count <= 0) return null;
+        var wrap = colRepeater.itemAt(colRepeater.count - 1);
+        if (!wrap) return null;
+        var items = (typeof bridge !== "undefined") ? bridge.columnItemsAt(wrap.colIdx) : [];
+        return { list: wrap.colListRef, items: items };
+    }
 
     spacing: 0
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 2) ? 1.0 : 0.0
     visible: opacity > 0.01
-    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: appWin.motion.viewMs; easing.type: appWin.motion.ease } }
 
     readonly property var selDetails: typeof bridge !== "undefined" ? bridge.selectedItemDetails : null
     readonly property bool showInlineFileSummary: Boolean(columnsRoot.width >= 480 &&
@@ -31,8 +41,62 @@ RowLayout {
 
         ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
 
+        ListModel {
+            id: colIndexModel
+        }
+
+        function syncColumnIndexModel() {
+            var target = (typeof bridge !== "undefined") ? bridge.columnCount : 0;
+            while (colIndexModel.count < target) {
+                colIndexModel.append({ idx: colIndexModel.count });
+            }
+            while (colIndexModel.count > target) {
+                colIndexModel.remove(colIndexModel.count - 1, 1);
+            }
+        }
+
+        Component.onCompleted: {
+            if (contentItem && "interactive" in contentItem) {
+                contentItem.interactive = false;
+            }
+            syncColumnIndexModel();
+        }
+
+        MouseArea {
+            id: colOuterBgMouse
+            anchors.fill: parent
+            z: -1
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            preventStealing: true
+            onPressed: function(mouse) {
+                if (mouse.button === Qt.LeftButton && columnsRoot.viewportArea) {
+                    columnsRoot.viewportArea.beginRubberBand(colOuterBgMouse, mouse.x, mouse.y, mouse.modifiers);
+                }
+            }
+            onPositionChanged: function(mouse) {
+                if (columnsRoot.viewportArea) {
+                    columnsRoot.viewportArea.updateRubberBand(colOuterBgMouse, mouse.x, mouse.y);
+                }
+            }
+            onReleased: function(mouse) {
+                if (columnsRoot.viewportArea) {
+                    columnsRoot.viewportArea.endRubberBand(colOuterBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                }
+            }
+            onCanceled: if (columnsRoot.viewportArea) columnsRoot.viewportArea.cancelRubberBand()
+            onWheel: function(wheel) {
+                if (columnsRoot.viewportArea && columnsRoot.viewportArea.handleRubberWheel(colOuterBgMouse, wheel.x, wheel.y, wheel)) {
+                    return;
+                }
+                wheel.accepted = false;
+            }
+        }
+
         Connections {
             target: typeof bridge !== "undefined" ? bridge : null
+            function onColumnsCountChanged() {
+                colScrollView.syncColumnIndexModel();
+            }
             function onColumnsDataChanged() {
                 Qt.callLater(function() {
                     if (colRow.width > colScrollView.width) {
@@ -47,8 +111,8 @@ RowLayout {
             id: colScrollAnim
             target: colScrollView.contentItem
             property: "contentX"
-            duration: 220
-            easing.type: Easing.OutCubic
+            duration: appWin.motion.navMs
+            easing.type: appWin.motion.ease
         }
 
         Row {
@@ -57,12 +121,13 @@ RowLayout {
             spacing: 0
 
             Repeater {
-                model: typeof bridge !== "undefined" ? bridge.columnsData : []
+                id: colRepeater
+                model: colIndexModel
 
                 delegate: Item {
                     id: colWrap
-                    readonly property var colData: modelData
-                    readonly property int colIdx: colData.columnIndex
+                    readonly property int colIdx: model.idx
+                    readonly property alias colListRef: colList
                     width: 210
                     height: parent.height
 
@@ -82,8 +147,9 @@ RowLayout {
                         anchors.rightMargin: 7
                         clip: true
                         spacing: 2
-                        interactive: !columnsRoot.rubberBandVisible
-                        model: colData.items || []
+                        interactive: false
+                        reuseItems: true
+                        model: typeof bridge !== "undefined" ? bridge.columnModelAt(colWrap.colIdx) : null
                         boundsBehavior: Flickable.StopAtBounds
 
                         MouseArea {
@@ -97,9 +163,11 @@ RowLayout {
                             preventStealing: true
                             onPressed: function(mouse) {
                                 appWin.closeAllToolbarPopups();
-                                if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
+                                if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
+                                else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                 if (mouse.button === Qt.LeftButton && columnsRoot.viewportArea) {
-                                    columnsRoot.viewportArea.beginRubberBandColumn(colList, colData.items || [], colEmptyMouse, mouse.x, mouse.y, mouse.modifiers);
+                                    var colItems = (typeof bridge !== "undefined") ? bridge.columnItemsAt(colWrap.colIdx) : [];
+                                    columnsRoot.viewportArea.beginRubberBandColumn(colList, colItems, colEmptyMouse, mouse.x, mouse.y, mouse.modifiers);
                                 }
                             }
                             onPositionChanged: function(mouse) {
@@ -113,7 +181,8 @@ RowLayout {
                                     return;
                                 }
                                 if (mouse.button === Qt.RightButton) {
-                                    appWin.contextMenuTarget = colData.path ? colData.path : (typeof bridge !== "undefined" ? bridge.currentPath : "");
+                                    var colPath = (typeof bridge !== "undefined") ? bridge.columnPathAt(colWrap.colIdx) : "";
+                                    appWin.contextMenuTarget = colPath ? colPath : (typeof bridge !== "undefined" ? bridge.currentPath : "");
                                     appWin.contextMenuIsDir = true;
                                     appWin.contextMenuIsBg = true;
                                     var pt = colEmptyMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
@@ -121,6 +190,13 @@ RowLayout {
                                     appWin.contextMenuY = pt.y;
                                     appWin.contextMenuVisible = true;
                                 }
+                            }
+                            onCanceled: if (columnsRoot.viewportArea) columnsRoot.viewportArea.cancelRubberBand()
+                            onWheel: function(wheel) {
+                                if (columnsRoot.viewportArea && columnsRoot.viewportArea.handleRubberWheel(colEmptyMouse, wheel.x, wheel.y, wheel)) {
+                                    return;
+                                }
+                                wheel.accepted = false;
                             }
                         }
 
@@ -133,26 +209,66 @@ RowLayout {
                             width: colList.width
                             height: 28
                             radius: 6
-                            readonly property bool isColCursor: (typeof bridge !== "undefined" && bridge.getColumnSelectedIndex(colIdx) === index)
-                            readonly property bool isItemSelected: (typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path)))
+                            property bool pooled: false
+                            property bool suppressColorAnim: false
+                            readonly property bool isColCursor: {
+                                if (typeof bridge === "undefined") return false;
+                                const _cv = bridge.columnsVersion;
+                                return bridge.getColumnSelectedIndex(colIdx) === index;
+                            }
+                            readonly property bool isItemSelected: {
+                                if (typeof bridge === "undefined") return false;
+                                const _sel = bridge.selectedPaths;
+                                return bridge.isSelected(model.path || "");
+                            }
                             readonly property bool isSelected: isColCursor || isItemSelected
                             color: colDropTarget.activeDragHover
                                    ? (colDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
-                                   : (isSelected ? appWin.selectedBg : (cMouse.pressed ? appWin.pressBg : (cMouse.containsMouse ? appWin.hoverBg : "transparent")))
+                                   : (isSelected ? appWin.selectedBg : ((!colItemRect.pooled && cMouse.pressed) ? appWin.pressBg : ((!colItemRect.pooled && cMouse.containsMouse) ? appWin.hoverBg : "transparent")))
                             border.color: colDropTarget.activeDragHover
                                           ? (colDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                                           : (isSelected ? appWin.selectedBorder : "transparent")
                             border.width: colDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
-                            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                            Behavior on color {
+                                enabled: !colItemRect.pooled && !colItemRect.suppressColorAnim
+                                ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+                            }
+
+                            ListView.onPooled: {
+                                colItemRect.pooled = true;
+                                colItemRect.suppressColorAnim = true;
+                                colItemRect.opacity = 1.0;
+                                colItemRect.scale = 1.0;
+                                colDropTarget.resetForPool();
+                                colIcon.pooled = true;
+                                colProgRing.pooled = true;
+                                colInlineRename.resetForPool();
+                                cMouse.dragArmed = false;
+                            }
+                            ListView.onReused: {
+                                colItemRect.opacity = 1.0;
+                                colItemRect.scale = 1.0;
+                                colDropTarget.resetForPool();
+                                cMouse.dragArmed = false;
+                                colIcon.pooled = false;
+                                colProgRing.pooled = false;
+                                colInlineRename.restoreAfterReuse();
+                                colItemRect.pooled = false;
+                                Qt.callLater(function() {
+                                    if (colItemRect && !colItemRect.pooled) {
+                                        colItemRect.suppressColorAnim = false;
+                                    }
+                                });
+                            }
 
                             FolderDropTarget {
                                 id: colDropTarget
                                 anchors.fill: parent
                                 z: 4
-                                enabled: modelData.isDir === true && typeof bridge !== "undefined" && !bridge.isInTrash
+                                enabled: model.isDir === true && typeof bridge !== "undefined" && !bridge.isInTrash
                                 appWin: columnsRoot.appWin
-                                targetPath: modelData.path || ""
-                                enableSpringLoad: modelData.isDir === true
+                                targetPath: model.path || ""
+                                enableSpringLoad: model.isDir === true
                                 openTargetOnSpring: false
                                 onSpringTriggered: {
                                     if (typeof bridge !== "undefined") {
@@ -173,15 +289,17 @@ RowLayout {
                                     Layout.alignment: Qt.AlignVCenter
 
                                     FileVectorIcon {
+                                        id: colIcon
                                         anchors.centerIn: parent
-                                        iconKind: modelData.iconKind
-                                        iconName: modelData.iconName ? modelData.iconName : ""
-                                        isDir: modelData.isDir
-                                        isSymLink: modelData.isSymLink === true
+                                        iconKind: model.iconKind || "file"
+                                        iconName: model.iconName ? model.iconName : ""
+                                        isDir: model.isDir === true
+                                        isSymLink: model.isSymLink === true
                                         iconSize: 16
                                     }
 
                                     ItemProgressRing {
+                                        id: colProgRing
                                         anchors.right: parent.right
                                         anchors.bottom: parent.bottom
                                         anchors.margins: -2
@@ -190,7 +308,11 @@ RowLayout {
                                         fillColor: appWin.accentColor
                                         bgColor: appWin.modalBg
                                         trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
-                                        progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(modelData.path)) : -1.0
+                                        progress: {
+                                            if (typeof bridge === "undefined") return -1.0;
+                                            const _map = bridge.itemProgressMap;
+                                            return bridge.itemProgressFor(model.path || "");
+                                        }
                                     }
                                 }
 
@@ -199,8 +321,8 @@ RowLayout {
                                     visible: !colInlineRename.visible
                                     textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                                     text: (typeof bridge !== "undefined" && bridge.isSearching)
-                                          ? appWin.highlightMatch(modelData.name, bridge.searchQuery)
-                                          : modelData.name
+                                          ? appWin.highlightMatch(model.name || "", bridge.searchQuery)
+                                          : (model.name || "")
                                     color: appWin.textPrimary
                                     font.pixelSize: 12
                                     font.weight: isSelected ? Font.DemiBold : Font.Normal
@@ -216,13 +338,13 @@ RowLayout {
                                     appWin: columnsRoot.appWin
                                     focusReturnTarget: columnsRoot.parent
                                     viewActive: typeof bridge !== "undefined" && bridge.currentViewMode === 2
-                                    itemPath: modelData.path || ""
-                                    itemName: modelData.name || ""
-                                    isDir: modelData.isDir === true
+                                    itemPath: model.path || ""
+                                    itemName: model.name || ""
+                                    isDir: model.isDir === true
                                 }
 
                                 TinexusVectorIcon {
-                                    visible: modelData.isDir
+                                    visible: model.isDir === true
                                     name: "chevron-right-small"
                                     size: 11
                                     color: isSelected ? appWin.accentColor : appWin.textMuted
@@ -235,24 +357,18 @@ RowLayout {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 preventStealing: true
-                                enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === modelData.path)
+                                enabled: !colItemRect.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === (model.path || ""))
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.ArrowCursor
                                 property real pressX: 0
                                 property real pressY: 0
                                 property bool dragArmed: false
-                                property bool wasMultiOnPress: false
 
                                 onPressed: function(mouse) {
                                     appWin.closeAllToolbarPopups();
-                                    if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
+                                    if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
+                                    else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.LeftButton) {
-                                        if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) &&
-                                            typeof bridge !== "undefined") {
-                                            wasMultiOnPress = (bridge.isSelected(modelData.path) && bridge.selectedCount > 1);
-                                        } else {
-                                            wasMultiOnPress = false;
-                                        }
                                         // Do NOT call selectColumnItem() in onPressed (rebuilds columnsData
                                         // and destroys this MouseArea mid-gesture) (H-5).
                                         pressX = mouse.x;
@@ -265,7 +381,7 @@ RowLayout {
                                     if (dragArmed && (pressedButtons & Qt.LeftButton)) {
                                         if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
                                             dragArmed = false;
-                                            appWin.startItemDrag(modelData.path, mouse.modifiers, appWin);
+                                            appWin.startItemDrag(model.path || "", mouse.modifiers, appWin);
                                         }
                                     }
                                 }
@@ -275,29 +391,46 @@ RowLayout {
 
                                 onClicked: function(mouse) {
                                     appWin.closeAllToolbarPopups();
-                                    if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
+                                    if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
+                                    else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.RightButton) {
-                                        var pt = cMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
-                                        if (typeof bridge !== "undefined" && !bridge.isSelected(modelData.path)) {
+                                        const win = appWin;
+                                        const targetPath = model.path || "";
+                                        const targetIsDir = model.isDir === true;
+                                        const pt = cMouse.mapToItem(win.contentItem, mouse.x, mouse.y);
+                                        win.contextMenuTarget = targetPath;
+                                        win.contextMenuIsDir = targetIsDir;
+                                        win.contextMenuIsBg = false;
+                                        win.contextMenuX = pt.x;
+                                        win.contextMenuY = pt.y;
+                                        win.contextMenuVisible = true;
+                                        if (typeof bridge !== "undefined" && !bridge.isSelected(targetPath)) {
                                             bridge.selectColumnItem(colIdx, index);
                                         }
-                                        appWin.contextMenuTarget = modelData.path;
-                                        appWin.contextMenuIsDir = modelData.isDir;
-                                        appWin.contextMenuIsBg = false;
-                                        appWin.contextMenuX = pt.x;
-                                        appWin.contextMenuY = pt.y;
-                                        appWin.contextMenuVisible = true;
                                     } else {
+                                        // Hide menu before selectColumnItem()/openColumnItem() updates the column.
+                                        appWin.contextMenuVisible = false;
                                         if (typeof bridge !== "undefined") {
                                             if (mouse.modifiers & Qt.ControlModifier) {
-                                                bridge.toggleSelectItem(modelData.path);
+                                                bridge.toggleSelectItem(model.path || "");
                                             } else if (mouse.modifiers & Qt.ShiftModifier) {
-                                                bridge.selectRange(modelData.path);
+                                                bridge.selectRange(model.path || "");
                                             } else {
-                                                bridge.selectColumnItem(colIdx, index);
+                                                const nowMs = Date.now();
+                                                const dblInt = (Qt.styleHints && Qt.styleHints.mouseDoubleClickInterval > 0)
+                                                    ? Qt.styleHints.mouseDoubleClickInterval : 400;
+                                                if (columnsRoot.lastColClickPath === (model.path || "") &&
+                                                    (nowMs - columnsRoot.lastColClickMs) <= dblInt) {
+                                                    columnsRoot.lastColClickPath = "";
+                                                    columnsRoot.lastColClickMs = 0;
+                                                    bridge.openColumnItem(colIdx, index);
+                                                } else {
+                                                    columnsRoot.lastColClickPath = model.path || "";
+                                                    columnsRoot.lastColClickMs = nowMs;
+                                                    bridge.selectColumnItem(colIdx, index);
+                                                }
                                             }
                                         }
-                                        appWin.contextMenuVisible = false;
                                     }
                                 }
 
@@ -315,7 +448,7 @@ RowLayout {
             // Inline Preview Summary Column when a File is selected (Mockup 2)
             Item {
                 visible: columnsRoot.showInlineFileSummary
-                width: Math.max(210, colScrollView.width - ((typeof bridge !== "undefined" ? bridge.columnsData.length : 1) * 210))
+                width: Math.max(210, colScrollView.width - ((typeof bridge !== "undefined" ? bridge.columnCount : 1) * 210))
                 height: parent.height
 
                 Column {

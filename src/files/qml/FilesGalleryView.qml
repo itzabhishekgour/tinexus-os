@@ -17,10 +17,11 @@ ColumnLayout {
     spacing: 10
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 3) ? 1.0 : 0.0
     visible: opacity > 0.01
-    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: appWin.motion.viewMs; easing.type: appWin.motion.ease } }
 
     // Large Gallery Preview Hero
     Rectangle {
+        id: galleryHeroCard
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.margins: 16
@@ -36,13 +37,16 @@ ColumnLayout {
             anchors.centerIn: parent
             width: Math.max(120, parent.width - 48)
             height: Math.max(120, parent.height - 64)
+            readonly property real dpr: Math.max(1.0, Screen.devicePixelRatio || 1.0)
+            sourceSize.width: Math.max(120, Math.ceil(width * dpr))
+            sourceSize.height: Math.max(120, Math.ceil(height * dpr))
             fillMode: Image.PreserveAspectFit
-            source: (parent.details && parent.details.iconKind === "image" && parent.details.path)
-                    ? appWin.fileUrl(parent.details.path)
+            source: (galleryRoot.visible && galleryHeroCard.details && galleryHeroCard.details.iconKind === "image" && galleryHeroCard.details.path)
+                    ? appWin.fileUrl(galleryHeroCard.details.path)
                     : ""
-            visible: parent.details && parent.details.iconKind === "image" && status !== Image.Error
+            visible: Boolean(galleryHeroCard.details && galleryHeroCard.details.iconKind === "image" && status !== Image.Error)
             asynchronous: true
-            cache: true
+            cache: false
         }
 
         Column {
@@ -52,10 +56,11 @@ ColumnLayout {
 
             FileVectorIcon {
                 anchors.horizontalCenter: parent.horizontalCenter
-                iconKind: (parent.parent.details && parent.parent.details.iconKind) ? parent.parent.details.iconKind : "file"
-                iconName: (parent.parent.details && parent.parent.details.iconName) ? parent.parent.details.iconName : ""
-                isDir: parent.parent.details ? (parent.parent.details.isDir === true) : false
-                isSymLink: parent.parent.details ? (parent.parent.details.isSymLink === true) : false
+                iconKind: (galleryHeroCard.details && galleryHeroCard.details.iconKind) ? galleryHeroCard.details.iconKind : "file"
+                iconName: (galleryHeroCard.details && galleryHeroCard.details.iconName) ? galleryHeroCard.details.iconName : ""
+                filePath: (galleryHeroCard.details && galleryHeroCard.details.path) ? galleryHeroCard.details.path : ""
+                isDir: galleryHeroCard.details ? (galleryHeroCard.details.isDir === true) : false
+                isSymLink: galleryHeroCard.details ? (galleryHeroCard.details.isSymLink === true) : false
                 iconSize: 110
             }
 
@@ -64,7 +69,8 @@ ColumnLayout {
                 width: Math.max(160, galleryRoot.width - 80)
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideMiddle
-                text: (parent.parent.details && parent.parent.details.name) ? parent.parent.details.name : "Select an item"
+                textFormat: Text.PlainText
+                text: (galleryHeroCard.details && galleryHeroCard.details.name) ? galleryHeroCard.details.name : "Select an item"
                 color: appWin.textPrimary
                 font.pixelSize: 16
                 font.bold: true
@@ -72,10 +78,11 @@ ColumnLayout {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
                 text: {
-                    var d = parent.parent.details;
+                    const d = galleryHeroCard.details;
                     if (!d) return "";
-                    var parts = [];
+                    const parts = [];
                     if (d.kind) parts.push(d.kind);
                     if (d.sizeStr) parts.push(d.sizeStr);
                     return parts.join(" • ");
@@ -86,10 +93,49 @@ ColumnLayout {
         }
 
         MouseArea {
+            id: heroMouse
             anchors.fill: parent
-            enabled: Boolean(parent.details && parent.details.path && parent.details.path !== "")
-            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: appWin.openQuickLook(parent.details.path)
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            preventStealing: true
+            property bool marqueeActive: false
+            property bool wasDragged: false
+            cursorShape: (galleryHeroCard.details && galleryHeroCard.details.path && galleryHeroCard.details.path !== "")
+                         ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onPressed: function(mouse) {
+                wasDragged = false;
+                if (mouse.button === Qt.LeftButton) {
+                    marqueeActive = true;
+                    galleryRoot.viewportArea.beginRubberBand(heroMouse, mouse.x, mouse.y, mouse.modifiers);
+                }
+            }
+            onPositionChanged: function(mouse) {
+                if (marqueeActive && (pressedButtons & Qt.LeftButton)) {
+                    galleryRoot.viewportArea.updateRubberBand(heroMouse, mouse.x, mouse.y);
+                }
+            }
+            onReleased: function(mouse) {
+                if (marqueeActive) {
+                    marqueeActive = false;
+                    wasDragged = galleryRoot.viewportArea.endRubberBand(heroMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                }
+                if (!wasDragged && mouse.button === Qt.LeftButton &&
+                    galleryHeroCard.details && galleryHeroCard.details.path && galleryHeroCard.details.path !== "") {
+                    appWin.openQuickLook(galleryHeroCard.details.path);
+                } else if (mouse.button === Qt.RightButton) {
+                    galleryRoot.viewportArea.endRubberBand(heroMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                }
+            }
+            onCanceled: {
+                if (marqueeActive) {
+                    marqueeActive = false;
+                    galleryRoot.viewportArea.cancelRubberBand();
+                }
+            }
+            onWheel: function(wheel) {
+                if (!galleryRoot.viewportArea.handleRubberWheel(heroMouse, wheel.x, wheel.y, wheel)) {
+                    wheel.accepted = false;
+                }
+            }
         }
     }
 
@@ -111,7 +157,8 @@ ColumnLayout {
                 orientation: ListView.Horizontal
                 spacing: 10
                 keyNavigationEnabled: false
-                interactive: !galleryRoot.rubberBandVisible
+                interactive: false
+                reuseItems: true
                 model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
                 MouseArea {
@@ -134,20 +181,66 @@ ColumnLayout {
                     onReleased: function(mouse) {
                         galleryRoot.viewportArea.endRubberBand(galleryBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
                     }
+                    onCanceled: galleryRoot.viewportArea.cancelRubberBand()
+                    onWheel: function(wheel) {
+                        if (!galleryRoot.viewportArea.handleRubberWheel(galleryBgMouse, wheel.x, wheel.y, wheel)) {
+                            wheel.accepted = false;
+                        }
+                    }
                 }
 
                 delegate: Rectangle {
+                    id: galDelegate
                     width: 70
                     height: 70
                     radius: 6
-                    readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
+                    property bool pooled: false
+                    property bool suppressColorAnim: false
+                    readonly property bool isSelected: {
+                        if (typeof bridge === "undefined") return false;
+                        const _sel = bridge.selectedPaths;
+                        return bridge.isSelected(model.path);
+                    }
                     color: galDropTarget.activeDragHover
                            ? (galDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
-                           : (isSelected ? appWin.selectedBg : (gMouse.containsMouse ? appWin.hoverBg : "transparent"))
+                           : (isSelected ? appWin.selectedBg : ((!galDelegate.pooled && gMouse.containsMouse) ? appWin.hoverBg : "transparent"))
                     border.color: galDropTarget.activeDragHover
                                   ? (galDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                                   : (isSelected ? appWin.accentColor : "transparent")
                     border.width: galDropTarget.activeDragHover ? 2 : 1.5
+                    Behavior on color {
+                        enabled: !galDelegate.pooled && !galDelegate.suppressColorAnim
+                        ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+                    }
+
+                    ListView.onPooled: {
+                        galDelegate.pooled = true;
+                        galDelegate.suppressColorAnim = true;
+                        galDelegate.opacity = 1.0;
+                        galDelegate.scale = 1.0;
+                        galDropTarget.resetForPool();
+                        galIcon.pooled = true;
+                        galProgRing.pooled = true;
+                        galInlineRename.resetForPool();
+                        gMouse.dragArmed = false;
+                        gMouse.wasMultiOnPress = false;
+                    }
+                    ListView.onReused: {
+                        galDelegate.opacity = 1.0;
+                        galDelegate.scale = 1.0;
+                        galDropTarget.resetForPool();
+                        gMouse.dragArmed = false;
+                        gMouse.wasMultiOnPress = false;
+                        galIcon.pooled = false;
+                        galProgRing.pooled = false;
+                        galInlineRename.restoreAfterReuse();
+                        galDelegate.pooled = false;
+                        Qt.callLater(function() {
+                            if (galDelegate && !galDelegate.pooled) {
+                                galDelegate.suppressColorAnim = false;
+                            }
+                        });
+                    }
 
                     FolderDropTarget {
                         id: galDropTarget
@@ -171,6 +264,7 @@ ColumnLayout {
                             height: 32
 
                             FileVectorIcon {
+                                id: galIcon
                                 anchors.centerIn: parent
                                 iconKind: model.iconKind
                                 iconName: model.iconName ? model.iconName : ""
@@ -181,6 +275,7 @@ ColumnLayout {
                             }
 
                             ItemProgressRing {
+                                id: galProgRing
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
                                 anchors.margins: -2
@@ -189,12 +284,17 @@ ColumnLayout {
                                 fillColor: appWin.accentColor
                                 bgColor: appWin.modalBg
                                 trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
-                                progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(model.path)) : -1.0
+                                progress: {
+                                    if (typeof bridge === "undefined") return -1.0;
+                                    const _map = bridge.itemProgressMap;
+                                    return bridge.itemProgressFor(model.path);
+                                }
                             }
                         }
 
                         Text {
                             visible: !galInlineRename.visible
+                            textFormat: Text.PlainText
                             text: model.name
                             color: appWin.textPrimary
                             font.pixelSize: 10
@@ -223,7 +323,7 @@ ColumnLayout {
                         z: 5
                         hoverEnabled: true
                         preventStealing: true
-                        enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
+                        enabled: !galDelegate.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.ArrowCursor
                         property real pressX: 0

@@ -529,15 +529,17 @@ inline void sync_system_portal_theme(bool dark_mode) {
 
         write_atomic(dark_scheme,
             "[ColorScheme]\n"
-            "active_colors=#fff0f4fc, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #fff0f4fc, #ffffffff, #fff0f4fc, #ff181b22, #ff1e222b, #ff0b0d11, #ff38bdf8, #ff0b111a, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #fff0f4fc, #80f0f4fc\n"
-            "disabled_colors=#ff7a8499, #ff20242d, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ff7a8499, #ffffffff, #ff7a8499, #ff161920, #ff1e222b, #ff0b0d11, #ff29526b, #ff7a8499, #ff56ccf2, #ff9b87f5, #ff20242d, #ffffffff, #ff262b36, #ff7a8499, #807a8499\n"
-            "inactive_colors=#ffe2e8f0, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ffe2e8f0, #ffffffff, #ffe2e8f0, #ff181b22, #ff1e222b, #ff0b0d11, #ff296e94, #ffe2e8f0, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #ffe2e8f0, #80e2e8f0\n");
+            // Tinexus Dusk (warm umber-charcoal + Cobalt #4E88EB)
+            "active_colors=#fff4f2ed, #ff22211e, #ff3e3c37, #ff2e2c28, #ff131210, #ff1e1d1a, #fff4f2ed, #ffffffff, #fff4f2ed, #ff191816, #ff191816, #ff0e0d0c, #ff4e88eb, #ff191816, #ff6a9aee, #ff8a7af0, #ff242320, #fff4f2ed, #ff242320, #fff4f2ed, #80f4f2ed\n"
+            "disabled_colors=#ff5e5c56, #ff22211e, #ff3e3c37, #ff2e2c28, #ff131210, #ff1e1d1a, #ff5e5c56, #ffffffff, #ff5e5c56, #ff191816, #ff191816, #ff0e0d0c, #ff33312d, #ff5e5c56, #ff6a9aee, #ff8a7af0, #ff242320, #ff5e5c56, #ff242320, #ff5e5c56, #805e5c56\n"
+            "inactive_colors=#ff9e9b93, #ff22211e, #ff3e3c37, #ff2e2c28, #ff131210, #ff1e1d1a, #ff9e9b93, #ffffffff, #ff9e9b93, #ff191816, #ff191816, #ff0e0d0c, #ff3a5f9e, #fff4f2ed, #ff6a9aee, #ff8a7af0, #ff242320, #ff9e9b93, #ff242320, #ff9e9b93, #809e9b93\n");
 
         write_atomic(light_scheme,
             "[ColorScheme]\n"
-            "active_colors=#ff111827, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff111827, #ffffffff, #ff111827, #ffffffff, #fff5f7fa, #ffb6becb, #ff0284c7, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff111827, #ffffffff, #ff111827, #80111827\n"
-            "disabled_colors=#ff9ca3af, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff9ca3af, #ffffffff, #ff9ca3af, #fff5f7fa, #fff5f7fa, #ffb6becb, #ff93c5fd, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff9ca3af, #ffffffff, #ff9ca3af, #809ca3af\n"
-            "inactive_colors=#ff1f2937, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff1f2937, #ffffffff, #ff1f2937, #ffffffff, #fff5f7fa, #ffb6becb, #ff38bdf8, #ff0b111a, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff1f2937, #ffffffff, #ff1f2937, #801f2937\n");
+            // Tinexus Daylight (warm stone & alabaster + Cobalt #1860DC)
+            "active_colors=#ff1a1917, #ffeae8e2, #ffffffff, #ffdedcd5, #ff9a978f, #ffcfccc4, #ff1a1917, #ffffffff, #ff1a1917, #ffffffff, #fff4f3ef, #ffb8b5ad, #ff1860dc, #ffffffff, #ff1860dc, #ff6350e2, #ffeae8e2, #ff1a1917, #ffffffff, #ff1a1917, #801a1917\n"
+            "disabled_colors=#ff9a978f, #ffeae8e2, #ffffffff, #ffdedcd5, #ff9a978f, #ffcfccc4, #ff9a978f, #ffffffff, #ff9a978f, #fff4f3ef, #fff4f3ef, #ffb8b5ad, #ff93b4ec, #ffffffff, #ff1860dc, #ff6350e2, #ffeae8e2, #ff9a978f, #ffffffff, #ff9a978f, #809a978f\n"
+            "inactive_colors=#ff5e5c56, #ffeae8e2, #ffffffff, #ffdedcd5, #ff9a978f, #ffcfccc4, #ff5e5c56, #ffffffff, #ff5e5c56, #ffffffff, #fff4f3ef, #ffb8b5ad, #ff4e88eb, #ffffffff, #ff1860dc, #ff6350e2, #ffeae8e2, #ff5e5c56, #ffffffff, #ff5e5c56, #805e5c56\n");
 
         const std::string active_scheme = (dark_mode ? dark_scheme : light_scheme).string();
         const std::string icon_theme = dark_mode ? "Papirus-Dark" : "Papirus";

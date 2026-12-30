@@ -17,6 +17,7 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 #include <vector>
+#include <deque>
 #include <thread>
 #include <condition_variable>
 #include <mutex>
@@ -41,17 +42,28 @@ class FilesBridge : public QObject {
     Q_PROPERTY(bool isThisComputer READ isThisComputer NOTIFY currentPathChanged)
     Q_PROPERTY(bool isSpecialPage READ isSpecialPage NOTIFY currentPathChanged)
     Q_PROPERTY(QVariantList systemDrives READ systemDrives NOTIFY sidebarLocationsChanged)
+    Q_PROPERTY(int systemDriveCount READ systemDriveCount NOTIFY sidebarLocationsChanged)
+    Q_PROPERTY(QVariantMap systemInfo READ systemInfo NOTIFY thisComputerDataChanged)
+    Q_PROPERTY(QVariantList recentFiles READ recentFiles NOTIFY thisComputerDataChanged)
+    Q_PROPERTY(bool isLoadingThisComputer READ isLoadingThisComputer NOTIFY thisComputerDataChanged)
+    Q_PROPERTY(bool isLoadingDirectory READ isLoadingDirectory NOTIFY isLoadingDirectoryChanged)
+    Q_PROPERTY(QString textPreviewContent READ textPreviewContent NOTIFY textPreviewChanged)
+    Q_PROPERTY(QString textPreviewPath READ textPreviewPath NOTIFY textPreviewChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY appearanceChanged)
     Q_PROPERTY(QVariantList quickFolders READ quickFolders CONSTANT)
     Q_PROPERTY(QVariantList whatsNewEntries READ whatsNewEntries CONSTANT)
     Q_PROPERTY(QString osDisplayName READ osDisplayName CONSTANT)
+    Q_PROPERTY(QString logoUrl READ logoUrl CONSTANT)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QString qtRuntimeVersion READ qtRuntimeVersion CONSTANT)
     Q_PROPERTY(QVariantList breadcrumbs READ breadcrumbs NOTIFY currentPathChanged)
     Q_PROPERTY(QVariantList sidebarLocations READ sidebarLocations NOTIFY sidebarLocationsChanged)
     Q_PROPERTY(QVariantList fileList READ fileList NOTIFY fileListChanged)
+    Q_PROPERTY(int fileListRevision READ fileListRevision NOTIFY fileListRevisionChanged)
     Q_PROPERTY(tinexus::files::FileEntryListModel* fileModel READ fileModel CONSTANT)
     Q_PROPERTY(QVariantList columnsData READ columnsData NOTIFY columnsDataChanged)
     Q_PROPERTY(int columnsVersion READ columnsVersion NOTIFY columnsDataChanged)
+    Q_PROPERTY(int columnCount READ columnCount NOTIFY columnsCountChanged)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY navigationChanged)
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY navigationChanged)
     Q_PROPERTY(int itemCount READ itemCount NOTIFY fileListChanged)
@@ -94,6 +106,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
     Q_PROPERTY(bool isSearchFinished READ isSearchFinished NOTIFY searchFinishedChanged)
+    Q_PROPERTY(bool searchTruncated READ searchTruncated NOTIFY searchFinishedChanged)
     Q_PROPERTY(QString searchTypeFilter READ searchTypeFilter NOTIFY searchFiltersChanged)
     Q_PROPERTY(QString searchSizeFilter READ searchSizeFilter NOTIFY searchFiltersChanged)
     Q_PROPERTY(QString searchDateFilter READ searchDateFilter NOTIFY searchFiltersChanged)
@@ -104,6 +117,8 @@ class FilesBridge : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoStateChanged)
     Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY undoStateChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY previewVisibleChanged)
+    Q_PROPERTY(int sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY sidebarStateChanged)
+    Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarStateChanged)
 
     // Tabs: Multi-Tab Navigation
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
@@ -131,18 +146,33 @@ public:
     bool isThisComputer() const;
     bool isSpecialPage() const;
     QVariantList systemDrives() const;
+    int systemDriveCount() const;
+    QVariantMap systemInfo() const { return m_systemInfo; }
+    QVariantList recentFiles() const { return m_recentFiles; }
+    bool isLoadingThisComputer() const { return m_isLoadingThisComputer; }
+    Q_INVOKABLE void refreshThisComputerAsync();
+    bool isLoadingDirectory() const { return m_isLoadingDirectory; }
+    QString textPreviewContent() const { return m_textPreviewContent; }
+    QString textPreviewPath() const { return m_textPreviewPath; }
+    Q_INVOKABLE void requestTextPreviewAsync(const QString& path, int maxBytes = 4096);
     QVariantList quickFolders() const;
     QVariantList whatsNewEntries() const;
     QString osDisplayName() const;
+    QString logoUrl() const;
     QString appVersion() const;
     QString qtRuntimeVersion() const;
     Q_INVOKABLE void refreshSystemDrives();
     QVariantList breadcrumbs() const;
     QVariantList sidebarLocations() const;
     QVariantList fileList() const;
+    int fileListRevision() const { return m_fileListRevision; }
     FileEntryListModel* fileModel() { return &m_fileModel; }
     QVariantList columnsData() const { return m_columnsData; }
     int columnsVersion() const { return m_columnsVersion; }
+    int columnCount() const { return static_cast<int>(m_columnModels.size()); }
+    Q_INVOKABLE QAbstractListModel* columnModelAt(int colIdx) const;
+    Q_INVOKABLE QString columnPathAt(int colIdx) const;
+    Q_INVOKABLE QVariantList columnItemsAt(int colIdx) const;
     bool canGoBack() const { return m_historyIndex > 0; }
     bool canGoForward() const { return m_historyIndex + 1 < static_cast<int>(m_history.size()); }
     int itemCount() const { return m_fileModel.count(); }
@@ -197,6 +227,7 @@ public:
     void setSearchQuery(const QString& q);
     int searchResultCount() const { return static_cast<int>(m_searchEntries.size()); }
     bool isSearchFinished() const { return m_searchFinished; }
+    bool searchTruncated() const { return m_searchTruncated; }
 
     Q_INVOKABLE void startSearch(const QString& query, bool recursive = true);
     Q_INVOKABLE void clearSearch();
@@ -204,6 +235,14 @@ public:
     QString addressError() const { return m_addressError; }
     Q_INVOKABLE void clearAddressError();
     bool previewVisible() const { return m_previewVisible; }
+    int sidebarWidth() const { return m_sidebarWidth; }
+    Q_INVOKABLE void setSidebarWidth(int width);
+    Q_INVOKABLE void resetSidebarWidth();
+    bool sidebarCollapsed() const { return m_sidebarCollapsed; }
+    Q_INVOKABLE void setSidebarCollapsed(bool collapsed);
+    Q_INVOKABLE void toggleSidebar();
+    Q_INVOKABLE bool isSidebarSectionCollapsed(const QString& section) const;
+    Q_INVOKABLE void toggleSidebarSection(const QString& section);
     Q_INVOKABLE void setPreviewVisible(bool visible);
     Q_INVOKABLE void togglePreview();
     Q_INVOKABLE QVariantMap getOpenWithApps(const QString& path);
@@ -246,6 +285,14 @@ public:
     Q_INVOKABLE void goBack();
     Q_INVOKABLE void goForward();
     Q_INVOKABLE void openItem(const QString& path, bool isDir);
+    Q_INVOKABLE bool openSelected();
+    Q_INVOKABLE bool openSelectedInNewTabs();
+    Q_INVOKABLE bool extractSelectedArchives();
+    Q_INVOKABLE bool areAllSelectedDirs() const;
+    Q_INVOKABLE bool areAllSelectedArchives() const;
+    Q_INVOKABLE bool areAllSelectedFavorites() const;
+    Q_INVOKABLE bool addSelectedToFavorites();
+    Q_INVOKABLE bool removeSelectedFromFavorites();
     Q_INVOKABLE void refresh();
 
     // Column View Hierarchy
@@ -361,6 +408,7 @@ public:
     int accentIndex() const { return m_accentIndex; }
     QString accentBtnText() const { return m_accentBtnText; }
     bool darkMode() const { return m_darkMode; }
+    bool reducedMotion() const { return m_reducedMotion; }
 
 public slots:
     void reloadAppearance();
@@ -368,9 +416,12 @@ public slots:
 signals:
     void appearanceChanged();
     void sidebarLocationsChanged();
+    void thisComputerDataChanged();
     void currentPathChanged();
     void fileListChanged();
+    void fileListRevisionChanged();
     void columnsDataChanged();
+    void columnsCountChanged();
     void navigationChanged();
     void viewModeChanged();
     void selectedPathChanged();
@@ -405,6 +456,7 @@ signals:
     void inlineRenamePathChanged();
     void undoStateChanged();
     void previewVisibleChanged();
+    void sidebarStateChanged();
 
     // Tab signals
     void tabsChanged();
@@ -413,10 +465,14 @@ signals:
     void externalDragFinished(int dropAction);
     void desktopModeChanged();
     void desktopPositionsChanged();
+    void isLoadingDirectoryChanged();
+    void textPreviewChanged();
 
 private:
-    void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true);
+    void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true, bool preserveSelection = false);
     void rebuildColumnsData();
+    std::vector<FileEntryRecord> getFolderEntryRecords(const QString& folderPath) const;
+    void ensureColumnModelCount(int count);
     FileEntryRecord buildEntryRecord(const QFileInfo& info, const QString& relativePath = QString()) const;
     void loadFolderViewPrefs();
     void saveFolderViewPrefs() const;
@@ -447,16 +503,39 @@ private:
     void watchDirectory(const QString& path);
     void unwatchDirectory();
     void onInotifyEvent();
+    void flushInotifyEvents();
 
     int m_inotifyFd{-1};
     int m_watchDescriptor{-1};
     QSocketNotifier* m_inotifyNotifier{nullptr};
+    QTimer m_inotifyDebounceTimer;
+    struct PendingFsEvent {
+        bool created{false};
+        bool deleted{false};
+        bool modified{false};
+    };
+    std::unordered_map<QString, PendingFsEvent> m_pendingFsEvents;
+    bool m_pendingFsOverflow{false};
+    bool m_pendingFsSelfRemoved{false};
+
+    bool m_isLoadingDirectory{false};
+    uint64_t m_loadGeneration{0};
+    std::shared_ptr<std::atomic<bool>> m_loadStopFlag;
+
+    QString m_textPreviewPath;
+    QString m_textPreviewContent;
+    uint64_t m_textPreviewGeneration{0};
+    std::shared_ptr<std::atomic<bool>> m_textPreviewStopFlag;
+
+    int m_fileListRevision{0};
+    mutable int m_cachedSystemDriveCount{-1};
 
     QString m_currentPath;
     FileEntryListModel m_fileModel;
     std::vector<FileEntryRecord> m_dirEntries;
     std::vector<FileEntryRecord> m_searchEntries;
     QVariantList m_columnsData;
+    std::vector<std::unique_ptr<FileEntryListModel>> m_columnModels;
     int m_activeColumnIndex{0};
     std::vector<QString> m_history;
     int m_historyIndex{-1};
@@ -510,6 +589,8 @@ private:
         int itemsDone{0};
         int itemsTotal{0};
         bool dirty{true};
+        // Per-operation conflict policy (guarded by m_conflictMutex)
+        BatchConflictPolicy batchConflictPolicy{BatchConflictPolicy::AskEach};
     };
 
     std::vector<std::shared_ptr<ActiveOpEntry>> m_activeOps;
@@ -542,26 +623,34 @@ private:
     QString m_operationSpeedStr;
     QString m_currentOperationName;
 
-    // Phase 2B: Conflict resolution synchronization
-    std::condition_variable_any m_conflictCv;
+    // Phase 2B: Per-operation conflict resolution queue (no cross-op clobbering)
+    struct PendingConflict {
+        std::shared_ptr<ActiveOpEntry> op;
+        QVariantMap details;
+        bool isTypeMismatch{false};
+        bool resolved{false};
+        ConflictResolution resolution{ConflictResolution::Skip};
+        std::condition_variable_any cv;
+    };
     std::mutex m_conflictMutex;
-    bool m_conflictResolved{false};
-    ConflictResolution m_chosenResolution{ConflictResolution::Skip};
-    BatchConflictPolicy m_batchConflictPolicy{BatchConflictPolicy::AskEach};
+    std::deque<std::shared_ptr<PendingConflict>> m_conflictQueue;
+    BatchConflictPolicy m_defaultBatchConflictPolicy{BatchConflictPolicy::AskEach};
     bool m_conflictDialogVisible{false};
     QVariantMap m_conflictDetails;
     bool m_applyToAll{false};
+    void syncConflictDialogFromQueue();
 
-    // Search & D-Bus: Background search worker & state
-    std::jthread m_searchThread;
+    // Search & D-Bus: Background search worker & state (non-blocking cancel via stopFlag)
+    std::shared_ptr<std::atomic<bool>> m_searchStopFlag;
     bool m_isSearching{false};
     bool m_searchFinished{true};
+    bool m_searchTruncated{false};
     QString m_searchQuery;
     QString m_searchTypeFilter{QStringLiteral("all")};
     QString m_searchSizeFilter{QStringLiteral("any")};
     QString m_searchDateFilter{QStringLiteral("any")};
     uint64_t m_searchGeneration{0};
-    std::jthread m_sizeThread;
+    std::shared_ptr<std::atomic<bool>> m_sizeStopFlag;
     uint64_t m_sizeGeneration{0};
     QString m_computedFolderSizePath;
     QString m_computedFolderSizeStr;
@@ -601,6 +690,7 @@ private:
     int m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};
     bool m_darkMode{true};
+    bool m_reducedMotion{false};
     QFileSystemWatcher m_settingsWatcher;
     QFileSystemWatcher m_mediaWatcher;
     QTimer m_storageDebounceTimer;
@@ -620,6 +710,11 @@ private:
     std::vector<FavoriteEntry> m_favorites;
     void loadFavorites();
     void saveFavorites() const;
+    int m_sidebarWidth{204};
+    bool m_sidebarCollapsed{false};
+    QStringList m_collapsedSidebarSections;
+    void loadSidebarState();
+    void saveSidebarState() const;
 
     struct UnmountedVolume {
         QString label;
@@ -635,6 +730,11 @@ private:
         FilesBridge* owner{nullptr};
     };
     std::shared_ptr<StorageAliveGuard> m_storageAlive{std::make_shared<StorageAliveGuard>()};
+    std::atomic<bool> m_unmountedRefreshInFlight{false};
+    std::atomic<bool> m_thisComputerRefreshInFlight{false};
+    QVariantMap m_systemInfo;
+    QVariantList m_recentFiles;
+    bool m_isLoadingThisComputer{false};
 
     // Monotonic generation counter to drop stale worker callbacks after Cancel (H-21).
     std::atomic<uint64_t> m_opGeneration{0};

@@ -256,7 +256,13 @@ std::filesystem::path TrashManager::get_trash_dir() const {
 }
 
 bool TrashManager::move_to_trash(const std::filesystem::path& file_path, std::filesystem::path* out_trashed_path) {
-    if (file_path.empty() || !exists_nofollow(file_path)) {
+    std::filesystem::path normalized = file_path;
+    if (normalized.string().size() > 1 && normalized.string().back() == '/') {
+        std::string s = normalized.string();
+        while (s.size() > 1 && s.back() == '/') s.pop_back();
+        normalized = std::filesystem::path(s);
+    }
+    if (normalized.empty() || !exists_nofollow(normalized)) {
         log::error("TrashManager: File '{}' does not exist", file_path.string());
         return false;
     }
@@ -276,21 +282,23 @@ bool TrashManager::move_to_trash(const std::filesystem::path& file_path, std::fi
         log::error("TrashManager: Failed to create trash files dir: {}", ec.message());
         return false;
     }
+    ::chmod(files_dir.c_str(), 0700);
     ec.clear();
     std::filesystem::create_directories(info_dir, ec);
     if (ec) {
         log::error("TrashManager: Failed to create trash info dir: {}", ec.message());
         return false;
     }
+    ::chmod(info_dir.c_str(), 0700);
 
-    const std::filesystem::path abs_orig = std::filesystem::absolute(file_path, ec);
+    const std::filesystem::path abs_orig = std::filesystem::absolute(normalized, ec);
     if (ec || abs_orig.empty()) {
-        log::error("TrashManager: Failed to resolve absolute path for '{}': {}", file_path.string(), ec.message());
+        log::error("TrashManager: Failed to resolve absolute path for '{}': {}", normalized.string(), ec.message());
         return false;
     }
 
-    const std::string stem = file_path.stem().string();
-    const std::string ext = file_path.has_extension() ? file_path.extension().string() : "";
+    const std::string stem = normalized.stem().string();
+    const std::string ext = normalized.has_extension() ? normalized.extension().string() : "";
 
     std::filesystem::path target_files_path;
     std::filesystem::path target_info_path;
@@ -308,7 +316,7 @@ bool TrashManager::move_to_trash(const std::filesystem::path& file_path, std::fi
             continue;
         }
 
-        const int rerr = rename_noreplace(file_path, target_files_path);
+        const int rerr = rename_noreplace(normalized, target_files_path);
         if (rerr == 0) {
             moved = true;
             break;
@@ -317,35 +325,40 @@ bool TrashManager::move_to_trash(const std::filesystem::path& file_path, std::fi
             continue;
         }
         if (rerr == EXDEV) {
-            auto mv_res = detail::move_path_exact_verified(file_path, target_files_path);
+            auto mv_res = detail::move_path_exact_verified(normalized, target_files_path);
             if (!mv_res.success) {
-                log::error("TrashManager: Cross-device move failed for '{}': {}", file_path.string(), mv_res.error_message);
+                log::error("TrashManager: Cross-device move failed for '{}': {}", normalized.string(), mv_res.error_message);
                 return false;
             }
             moved = true;
             break;
         }
-        log::error("TrashManager: Failed to move '{}' to trash: {}", file_path.string(), std::strerror(rerr));
+        log::error("TrashManager: Failed to move '{}' to trash: {}", normalized.string(), std::strerror(rerr));
         return false;
     }
 
     if (!moved) {
-        log::error("TrashManager: Could not allocate unique trash name for '{}'", file_path.string());
+        log::error("TrashManager: Could not allocate unique trash name for '{}'", normalized.string());
         return false;
     }
 
     // Write Freedesktop Trash Specification .trashinfo atomically. If this fails, roll back.
     if (!write_trashinfo_atomic(info_dir, target_info_path, abs_orig)) {
-        log::error("TrashManager: Failed to write .trashinfo for '{}'; rolling back", file_path.string());
-        const int rollback_err = rename_noreplace(target_files_path, file_path);
+        log::error("TrashManager: Failed to write .trashinfo for '{}'; rolling back", normalized.string());
+        const int rollback_err = rename_noreplace(target_files_path, normalized);
         if (rollback_err == EXDEV) {
-            detail::move_path_exact_verified(target_files_path, file_path);
+            auto rb = detail::move_path_exact_verified(target_files_path, normalized);
+            if (!rb.success) {
+                log::error("TrashManager: EXDEV rollback failed for '{}': {}", normalized.string(), rb.error_message);
+            }
+        } else if (rollback_err != 0) {
+            log::error("TrashManager: Rollback failed for '{}': {}", normalized.string(), std::strerror(rollback_err));
         }
         return false;
     }
 
     if (out_trashed_path) *out_trashed_path = target_files_path;
-    log::info("TrashManager: Moved '{}' to trash -> {}", file_path.string(), target_files_path.string());
+    log::info("TrashManager: Moved '{}' to trash -> {}", normalized.string(), target_files_path.string());
     return true;
 }
 
@@ -391,6 +404,12 @@ bool TrashManager::restore_from_trash(const std::string& trash_item_name) {
     if (!orig_target.is_absolute() || orig_target.filename().empty()) {
         log::error("TrashManager: Invalid restore target '{}'", orig_path_str);
         return false;
+    }
+    for (const auto& part : orig_target) {
+        if (part == "." || part == "..") {
+            log::error("TrashManager: Refusing restore target with relative segment '{}'", orig_path_str);
+            return false;
+        }
     }
 
     std::error_code ec;
@@ -447,7 +466,11 @@ bool TrashManager::restore_from_trash(const std::string& trash_item_name) {
         return false;
     }
 
-    std::filesystem::remove(info_path, ec);
+    ec.clear();
+    if (!std::filesystem::remove(info_path, ec) && ec) {
+        log::warn("TrashManager: Restored '{}' but failed to remove '{}': {}",
+                  trash_item_name, info_path.string(), ec.message());
+    }
     fsync_dir_best_effort(trash_dir / "info");
     log::info("TrashManager: Restored '{}' from trash to '{}'", trash_item_name, restore_target.string());
     return true;

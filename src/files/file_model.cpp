@@ -17,7 +17,7 @@ FileItem FileModel::stat_file(const std::filesystem::path& file_path) {
     item.is_hidden = !item.name.empty() && item.name.front() == '.' && item.name != "." && item.name != "..";
 
     std::error_code ec;
-    auto status = std::filesystem::status(file_path, ec);
+    auto status = std::filesystem::symlink_status(file_path, ec);
     if (!ec) {
         if (std::filesystem::is_directory(status)) {
             item.type = FileType::Directory;
@@ -46,7 +46,9 @@ FileItem FileModel::stat_file(const std::filesystem::path& file_path) {
                 item.type = FileType::RegularFile;
             }
 
-            item.size_bytes = std::filesystem::file_size(file_path, ec);
+            std::error_code sz_ec;
+            const auto sz = std::filesystem::file_size(file_path, sz_ec);
+            item.size_bytes = sz_ec ? 0 : sz;
 
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".svg" || ext == ".webp") {
                 item.mime_type = "image/" + (ext == ".svg" ? "svg+xml" : (ext.empty() ? "generic" : ext.substr(1)));
@@ -63,7 +65,9 @@ FileItem FileModel::stat_file(const std::filesystem::path& file_path) {
             } else {
                 item.mime_type = "application/octet-stream";
             }
-            item.last_modified = std::filesystem::last_write_time(file_path, ec);
+            std::error_code mtime_ec;
+            const auto mtime = std::filesystem::last_write_time(file_path, mtime_ec);
+            if (!mtime_ec) item.last_modified = mtime;
         }
     } else {
         item.type = FileType::Unknown;
@@ -85,29 +89,32 @@ void FileModel::sort_items(std::vector<FileItem>& items, SortCriteria criteria, 
                 std::string b_lower = b.name;
                 std::transform(a_lower.begin(), a_lower.end(), a_lower.begin(), [](unsigned char c){ return std::tolower(c); });
                 std::transform(b_lower.begin(), b_lower.end(), b_lower.begin(), [](unsigned char c){ return std::tolower(c); });
-                result = (a_lower < b_lower);
+                result = (direction == SortDirection::Ascending) ? (a_lower < b_lower) : (b_lower < a_lower);
                 break;
             }
             case SortCriteria::DateModified:
-                result = (a.last_modified < b.last_modified);
+                result = (direction == SortDirection::Ascending) ? (a.last_modified < b.last_modified)
+                                                                 : (b.last_modified < a.last_modified);
                 break;
             case SortCriteria::Size:
-                result = (a.size_bytes < b.size_bytes);
+                result = (direction == SortDirection::Ascending) ? (a.size_bytes < b.size_bytes)
+                                                                 : (b.size_bytes < a.size_bytes);
                 break;
             case SortCriteria::Kind:
                 if (a.mime_type != b.mime_type) {
-                    result = (a.mime_type < b.mime_type);
+                    result = (direction == SortDirection::Ascending) ? (a.mime_type < b.mime_type)
+                                                                     : (b.mime_type < a.mime_type);
                 } else {
                     std::string a_lower = a.name;
                     std::string b_lower = b.name;
                     std::transform(a_lower.begin(), a_lower.end(), a_lower.begin(), [](unsigned char c){ return std::tolower(c); });
                     std::transform(b_lower.begin(), b_lower.end(), b_lower.begin(), [](unsigned char c){ return std::tolower(c); });
-                    result = (a_lower < b_lower);
+                    result = (direction == SortDirection::Ascending) ? (a_lower < b_lower) : (b_lower < a_lower);
                 }
                 break;
         }
 
-        return (direction == SortDirection::Ascending) ? result : !result;
+        return result;
     });
 }
 

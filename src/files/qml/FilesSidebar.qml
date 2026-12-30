@@ -5,23 +5,70 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 Rectangle {
     id: sidebarRoot
+    objectName: "filesSidebar"
     required property var appWin
 
-    Layout.preferredWidth: 204
-    Layout.minimumWidth: 204
-    Layout.maximumWidth: 204
+    readonly property int targetWidth: (typeof bridge !== "undefined") ? bridge.sidebarWidth : 204
+    readonly property bool isCollapsed: (typeof bridge !== "undefined") && bridge.sidebarCollapsed === true
+    readonly property real effectiveWidth: isCollapsed ? 0 : targetWidth
+    Layout.preferredWidth: effectiveWidth
+    Layout.minimumWidth: effectiveWidth
+    Layout.maximumWidth: effectiveWidth
     Layout.fillHeight: true
+    visible: width > 0.5 || !isCollapsed
+    clip: true
     color: appWin.sidebarBg
+    z: 10
+    Behavior on Layout.preferredWidth { NumberAnimation { duration: resizeMouse.pressed ? 0 : appWin.motion.navMs; easing.type: appWin.motion.ease } }
+    Behavior on Layout.minimumWidth { NumberAnimation { duration: resizeMouse.pressed ? 0 : appWin.motion.navMs; easing.type: appWin.motion.ease } }
+    Behavior on Layout.maximumWidth { NumberAnimation { duration: resizeMouse.pressed ? 0 : appWin.motion.navMs; easing.type: appWin.motion.ease } }
 
     Rectangle {
+        id: sidebarDivider
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: 1
-        color: appWin.borderSubtle
+        width: resizeMouse.pressed ? 2 : 1
+        color: (resizeMouse.containsMouse || resizeMouse.pressed) ? appWin.accentColor : appWin.borderSubtle
+        z: 5
+        Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
+    }
+
+    MouseArea {
+        id: resizeMouse
+        objectName: "sidebarResizeHandle"
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        anchors.rightMargin: -3
+        width: 7
+        z: 20
+        enabled: !sidebarRoot.isCollapsed
+        hoverEnabled: true
+        preventStealing: true
+        cursorShape: Qt.SplitHCursor
+        property real dragStartGlobalX: 0
+        property int dragStartWidth: 204
+
+        onPressed: function(mouse) {
+            dragStartGlobalX = resizeMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y).x;
+            dragStartWidth = sidebarRoot.targetWidth;
+        }
+        onPositionChanged: function(mouse) {
+            if (!pressed || typeof bridge === "undefined") return;
+            var curX = resizeMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y).x;
+            var nextW = Math.round(dragStartWidth + (curX - dragStartGlobalX));
+            bridge.setSidebarWidth(nextW);
+        }
+        onDoubleClicked: {
+            if (typeof bridge !== "undefined") {
+                bridge.resetSidebarWidth();
+            }
+        }
     }
 
     ScrollView {
@@ -48,19 +95,57 @@ Rectangle {
                     width: sidebarCol.width
                     height: modelData.isHeader ? 22 : 28
 
-                    // Section Header
-                    Text {
+                    // Collapsible Section Header
+                    Rectangle {
+                        id: sectionHeaderBtn
+                        objectName: modelData.isHeader ? ("sidebarSection_" + String(modelData.sectionKey || modelData.label || "")) : ""
                         visible: modelData.isHeader
-                        anchors.left: parent.left
-                        anchors.leftMargin: 8
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        color: appWin.textMuted
-                        font.family: "Inter"
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
+                        anchors.fill: parent
+                        radius: 5
+                        color: hdrMouse.containsMouse ? appWin.hoverBg : "transparent"
+                        activeFocusOnTab: modelData.isHeader
+                        border.color: activeFocus ? appWin.accentColor : "transparent"
+                        border.width: activeFocus ? 1.5 : 0
+                        Keys.onReturnPressed: if (typeof bridge !== "undefined" && modelData.sectionKey) bridge.toggleSidebarSection(modelData.sectionKey)
+                        Keys.onEnterPressed: if (typeof bridge !== "undefined" && modelData.sectionKey) bridge.toggleSidebarSection(modelData.sectionKey)
+                        Keys.onSpacePressed: if (typeof bridge !== "undefined" && modelData.sectionKey) bridge.toggleSidebarSection(modelData.sectionKey)
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            spacing: 4
+
+                            TinexusVectorIcon {
+                                name: modelData.isCollapsed === true ? "chevron-right-small" : "chevron-down"
+                                size: 10
+                                color: appWin.textMuted
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.label
+                                color: appWin.textMuted
+                                font.family: "Inter"
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+                        }
+
+                        MouseArea {
+                            id: hdrMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge !== "undefined" && modelData.sectionKey) {
+                                    bridge.toggleSidebarSection(modelData.sectionKey);
+                                }
+                            }
+                        }
                     }
 
                     // Interactive Sidebar Item
@@ -74,15 +159,15 @@ Rectangle {
                         readonly property bool anyDragHover: sidebarDropTarget.activeDragHover || appDropTarget.activeAppDragHover
                         readonly property bool anyDropAllowed: appDropTarget.activeAppDragHover ? appDropTarget.appDropAllowed : sidebarDropTarget.dropAllowed
                         color: sidebarItemRect.anyDragHover
-                               ? (sidebarItemRect.anyDropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                               ? (sidebarItemRect.anyDropAllowed ? appWin.selectedBg : Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.16))
                                : (sidebarItemRect.isCurrent
                                   ? appWin.selectedBg
                                   : (sbMouse.pressed ? appWin.pressBg : (sbMouse.containsMouse ? appWin.hoverBg : "transparent")))
                         border.color: sidebarItemRect.anyDragHover
-                                      ? (sidebarItemRect.anyDropAllowed ? appWin.accentColor : "#FF453A")
+                                      ? (sidebarItemRect.anyDropAllowed ? appWin.accentColor : appWin.errorColor)
                                       : "transparent"
                         border.width: sidebarItemRect.anyDragHover ? 2 : 0
-                        Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                        Behavior on color { ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease } }
 
                         FolderDropTarget {
                             id: sidebarDropTarget
@@ -243,11 +328,14 @@ Rectangle {
                                 radius: 5
                                 Layout.alignment: Qt.AlignVCenter
                                 color: mountMouse.pressed ? appWin.pressBg : (mountMouse.containsMouse ? appWin.hoverBg : "transparent")
-                                ToolTip.visible: mountMouse.containsMouse
-                                ToolTip.text: modelData.sizeStr && modelData.sizeStr.length > 0
-                                              ? ("Mount " + modelData.label + " (" + modelData.sizeStr + ")")
-                                              : ("Mount " + modelData.label)
-                                ToolTip.delay: 350
+                                TinexusToolTip {
+                                    darkMode: appWin.isDark
+                                    visible: mountMouse.containsMouse
+                                    text: modelData.sizeStr && modelData.sizeStr.length > 0
+                                          ? ("Mount " + modelData.label + " (" + modelData.sizeStr + ")")
+                                          : ("Mount " + modelData.label)
+                                    delay: 350
+                                }
 
                                 TinexusVectorIcon {
                                     anchors.centerIn: parent
@@ -280,11 +368,14 @@ Rectangle {
                                 color: ejectMouse.pressed
                                        ? appWin.pressBg
                                        : (ejectMouse.containsMouse ? appWin.hoverBg : "transparent")
-                                ToolTip.visible: ejectMouse.containsMouse
-                                ToolTip.text: modelData.sizeStr && modelData.sizeStr.length > 0
-                                              ? ("Eject " + modelData.label + " (" + modelData.sizeStr + ")")
-                                              : ("Eject " + modelData.label)
-                                ToolTip.delay: 350
+                                TinexusToolTip {
+                                    darkMode: appWin.isDark
+                                    visible: ejectMouse.containsMouse
+                                    text: modelData.sizeStr && modelData.sizeStr.length > 0
+                                          ? ("Eject " + modelData.label + " (" + modelData.sizeStr + ")")
+                                          : ("Eject " + modelData.label)
+                                    delay: 350
+                                }
 
                                 TinexusVectorIcon {
                                     anchors.centerIn: parent

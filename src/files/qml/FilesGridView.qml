@@ -8,6 +8,12 @@ import QtQuick.Controls
 ScrollView {
     id: gridScrollRoot
     required property var appWin
+    readonly property var tagColorMap: ({
+        "Red": "#FF453A", "Orange": "#FF9F0A",
+        "Yellow": "#FFD60A", "Green": "#30D158",
+        "Blue": "#0A84FF", "Purple": "#BF5AF2",
+        "Gray": "#8E8E93"
+    })
     required property var viewportArea
     required property bool rubberBandVisible
 
@@ -17,7 +23,7 @@ ScrollView {
     clip: true
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 0) ? 1.0 : 0.0
     visible: opacity > 0.01
-    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: appWin.motion.viewMs; easing.type: appWin.motion.ease } }
 
     GridView {
         id: grid
@@ -25,8 +31,27 @@ ScrollView {
         cellWidth: 112
         cellHeight: 110
         keyNavigationEnabled: false
-        interactive: !gridScrollRoot.rubberBandVisible
+        interactive: false
+        reuseItems: true
         model: typeof bridge !== "undefined" ? bridge.fileModel : null
+
+        add: appWin.motion.animateItems ? gridAddTrans : null
+        remove: appWin.motion.animateItems ? gridRemoveTrans : null
+        displaced: appWin.motion.animateItems ? gridDisplacedTrans : null
+
+        Transition {
+            id: gridAddTrans
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+            NumberAnimation { property: "scale"; from: 0.94; to: 1.0; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+        }
+        Transition {
+            id: gridRemoveTrans
+            NumberAnimation { property: "opacity"; to: 0.0; duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+        }
+        Transition {
+            id: gridDisplacedTrans
+            NumberAnimation { properties: "x,y"; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
+        }
 
         MouseArea {
             id: gridBgMouse
@@ -48,21 +73,66 @@ ScrollView {
             onReleased: function(mouse) {
                 gridScrollRoot.viewportArea.endRubberBand(gridBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
             }
+            onCanceled: gridScrollRoot.viewportArea.cancelRubberBand()
+            onWheel: function(wheel) {
+                if (!gridScrollRoot.viewportArea.handleRubberWheel(gridBgMouse, wheel.x, wheel.y, wheel)) {
+                    wheel.accepted = false;
+                }
+            }
         }
 
         delegate: Rectangle {
+            id: gridDelegate
             width: 100
             height: 98
             radius: 9
-            readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
+            property bool pooled: false
+            property bool suppressColorAnim: false
+            readonly property bool isSelected: {
+                if (typeof bridge === "undefined") return false;
+                const _sel = bridge.selectedPaths;
+                return bridge.isSelected(model.path);
+            }
             color: gridDropTarget.activeDragHover
                    ? (gridDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.18))
-                   : (isSelected ? appWin.selectedBg : (itemMouse.pressed ? appWin.pressBg : (itemMouse.containsMouse ? appWin.hoverBg : "transparent")))
+                   : (isSelected ? appWin.selectedBg : ((!gridDelegate.pooled && itemMouse.pressed) ? appWin.pressBg : ((!gridDelegate.pooled && itemMouse.containsMouse) ? appWin.hoverBg : "transparent")))
             border.color: gridDropTarget.activeDragHover
                           ? (gridDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
                           : (isSelected ? appWin.selectedBorder : "transparent")
             border.width: gridDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
-            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+            Behavior on color {
+                enabled: !gridDelegate.pooled && !gridDelegate.suppressColorAnim
+                ColorAnimation { duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
+            }
+
+            GridView.onPooled: {
+                gridDelegate.pooled = true;
+                gridDelegate.suppressColorAnim = true;
+                gridDelegate.opacity = 1.0;
+                gridDelegate.scale = 1.0;
+                gridDropTarget.resetForPool();
+                gridIcon.pooled = true;
+                gridProgRing.pooled = true;
+                gridInlineRename.resetForPool();
+                itemMouse.dragArmed = false;
+                itemMouse.wasMultiOnPress = false;
+            }
+            GridView.onReused: {
+                gridDelegate.opacity = 1.0;
+                gridDelegate.scale = 1.0;
+                gridDropTarget.resetForPool();
+                itemMouse.dragArmed = false;
+                itemMouse.wasMultiOnPress = false;
+                gridIcon.pooled = false;
+                gridProgRing.pooled = false;
+                gridInlineRename.restoreAfterReuse();
+                gridDelegate.pooled = false;
+                Qt.callLater(function() {
+                    if (gridDelegate && !gridDelegate.pooled) {
+                        gridDelegate.suppressColorAnim = false;
+                    }
+                });
+            }
 
             FolderDropTarget {
                 id: gridDropTarget
@@ -87,6 +157,7 @@ ScrollView {
                     height: 52
 
                     FileVectorIcon {
+                        id: gridIcon
                         anchors.centerIn: parent
                         iconKind: model.iconKind
                         iconName: model.iconName ? model.iconName : ""
@@ -97,6 +168,7 @@ ScrollView {
                     }
 
                     ItemProgressRing {
+                        id: gridProgRing
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         anchors.margins: -2
@@ -105,28 +177,20 @@ ScrollView {
                         fillColor: appWin.accentColor
                         bgColor: appWin.isDark ? "#2A2926" : "#FFFFFF"
                         trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(0, 0, 0, 0.16)
-                        progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(model.path)) : -1.0
+                        progress: {
+                            if (typeof bridge === "undefined") return -1.0;
+                            const _map = bridge.itemProgressMap;
+                            return bridge.itemProgressFor(model.path);
+                        }
                     }
 
                     Rectangle {
-                        visible: {
-                            if (typeof bridge === "undefined") return false;
-                            void(bridge.tagRevision);
-                            return (model.tag || "") !== "";
-                        }
+                        visible: (model.tag || "") !== ""
                         width: 10; height: 10; radius: 5
                         anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        color: {
-                            if (typeof bridge !== "undefined") void(bridge.tagRevision);
-                            var tagColors = {
-                                "Red": "#FF453A", "Orange": "#FF9F0A",
-                                "Yellow": "#FFD60A", "Green": "#30D158",
-                                "Blue": "#0A84FF", "Purple": "#BF5AF2",
-                                "Gray": "#8E8E93"
-                            };
-                            return tagColors[model.tag] || "transparent";
-                        }
+                        anchors.top: parent.top
+                        anchors.margins: -1
+                        color: gridScrollRoot.tagColorMap[model.tag] || "transparent"
                         border.color: appWin.windowBg
                         border.width: 1.5
                     }
@@ -142,8 +206,8 @@ ScrollView {
                         visible: !gridInlineRename.visible
                         textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                         text: (typeof bridge !== "undefined" && bridge.isSearching)
-                              ? appWin.highlightMatch(model.name, bridge.searchQuery)
-                              : model.name
+                              ? appWin.highlightMatch(model.name || "", bridge.searchQuery)
+                              : (model.name || "")
                         color: appWin.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 12
@@ -176,7 +240,7 @@ ScrollView {
                 z: 5
                 hoverEnabled: true
                 preventStealing: true
-                enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
+                enabled: !gridDelegate.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.ArrowCursor
                 property real pressX: 0
