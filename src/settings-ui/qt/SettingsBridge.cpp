@@ -228,6 +228,7 @@ void SettingsBridge::selectPage(int page) {
 }
 
 void SettingsBridge::syncSettingToDaemon(const QString& key, const QVariant& value) {
+    if (m_loadingConfig) return;
     saveConfig();
 
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -327,6 +328,12 @@ void SettingsBridge::loadConfig() {
     std::ifstream in(config_path);
     if (!in.is_open()) return;
 
+    struct LoadingGuard {
+        bool& flag;
+        explicit LoadingGuard(bool& f) : flag(f) { flag = true; }
+        ~LoadingGuard() { flag = false; }
+    } guard(m_loadingConfig);
+
     int loadedAccentIdx = 0;
     int loadedWallIdx = 0;
     QString loadedTheme = QStringLiteral("Dark");
@@ -389,7 +396,7 @@ void SettingsBridge::loadConfig() {
             QString tm = stripQuotes(rawVal);
             if (!tm.isEmpty()) loadedTheme = tm;
         } else if (key == "display_scale_idx" && isRootOrLegacyWallpaper) {
-            try { m_display->setDisplayScaleIndex(std::stoi(rawVal)); } catch (...) {}
+            try { m_display->applyLoadedScaleIndex(std::stoi(rawVal)); } catch (...) {}
         } else if (key == "resolution" && isRootOrLegacyWallpaper) {
             QString r = stripQuotes(rawVal);
             if (!r.isEmpty()) loadedResolution = r;
@@ -398,10 +405,10 @@ void SettingsBridge::loadConfig() {
         } else if (key == "night_light_temp" && isRootOrLegacyWallpaper) {
             try { m_display->setNightLightTempSilent(std::stoi(rawVal)); } catch (...) {}
         } else if (key == "night_light" && isRootOrLegacyWallpaper) {
-            m_display->setNightLight(rawVal.find("true") != std::string::npos);
+            m_display->setNightLightSilent(rawVal.find("true") != std::string::npos);
         } else if (key == "vrr_enabled" && isRootOrLegacyWallpaper) {
             if (m_display->vrrSupported()) {
-                m_display->setVrrEnabled(rawVal.find("true") != std::string::npos);
+                m_display->setVrrEnabledSilent(rawVal.find("true") != std::string::npos);
             }
         } else if (key == "ask_to_join" && isRootOrLegacyWallpaper) {
             try { m_network->setAskToJoinModeSilent(std::stoi(rawVal)); } catch (...) {}

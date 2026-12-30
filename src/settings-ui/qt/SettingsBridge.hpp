@@ -742,6 +742,7 @@ private:
     void syncSettingToDaemon(const QString& key, const QVariant& value);
 
     int m_currentPage{0};
+    bool m_loadingConfig{false};
 
     std::unique_ptr<DisplayController> m_display;
     std::unique_ptr<AudioController> m_audio;

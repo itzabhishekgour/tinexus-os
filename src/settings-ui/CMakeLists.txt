@@ -101,6 +101,7 @@ if(Qt6_FOUND)
         target_compile_definitions(test-settings-bridge-critical PRIVATE TINEXUS_SETTINGS_HAS_PAM=1)
     endif()
     add_test(NAME test_settings_toml_scoping COMMAND test-settings-bridge-critical toml-scoping)
+    add_test(NAME test_settings_load_no_rewrite COMMAND test-settings-bridge-critical load-no-rewrite)
 
     # Qt6 Visual Test Renderers
     add_executable(test-settings-render

@@ -874,6 +874,18 @@ void DisplayController::setDisplayScaleIndex(int index) {
     }
 }
 
+void DisplayController::applyLoadedScaleIndex(int index) {
+    index = std::clamp(index, 0, 3);
+    if (m_displayScaleIndex != index) {
+        m_displayScaleIndex = index;
+        if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].scaleIndex = index;
+        }
+        emit displayScaleIndexChanged();
+        emit displayHardwareChanged();
+    }
+}
+
 void DisplayController::setResolutionIndex(int index) {
     if (index < 0 || index >= static_cast<int>(m_uniqueResolutions.size())) return;
     const int nw = m_uniqueResolutions[static_cast<size_t>(index)].first;
@@ -978,6 +990,13 @@ void DisplayController::setNightLight(bool enabled) {
     }
 }
 
+void DisplayController::setNightLightSilent(bool enabled) {
+    if (m_nightLight != enabled) {
+        m_nightLight = enabled;
+        emit nightLightChanged();
+    }
+}
+
 void DisplayController::setNightLightDragging(bool dragging) {
     m_nightLightDragging = dragging;
     if (!dragging) {
@@ -1044,6 +1063,17 @@ void DisplayController::setVrrEnabled(bool enabled) {
         emit vrrEnabledChanged();
         emit displayHardwareChanged();
         emit settingModified(QStringLiteral("vrr_enabled"), enabled);
+    }
+}
+
+void DisplayController::setVrrEnabledSilent(bool enabled) {
+    if (m_vrrEnabled != enabled) {
+        m_vrrEnabled = enabled;
+        if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].vrrEnabled = enabled;
+        }
+        emit vrrEnabledChanged();
+        emit displayHardwareChanged();
     }
 }
 

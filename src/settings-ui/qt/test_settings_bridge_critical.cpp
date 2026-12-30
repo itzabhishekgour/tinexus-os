@@ -154,6 +154,53 @@ int runTomlScopingTest(const QString& configPath) {
     return 0;
 }
 
+int runLoadNoRewriteTest(const QString& configPath) {
+    const QByteArray initialToml =
+        "# sentinel_keep = 1\n"
+        "accent_index = 4\n"
+        "font_size_idx = 2\n"
+        "theme_mode = \"Light\"\n"
+        "display_scale_idx = 2\n"
+        "night_light = true\n"
+        "night_light_temp = 3700\n"
+        "screen_timeout_min = 7\n"
+        "sleep_after_min = 25\n"
+        "clipboard_history_size = 123\n"
+        "lock_on_sleep = false\n"
+        "clock_24h = true\n";
+    {
+        QFile f(configPath);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return fail("cannot seed initial settings.toml");
+        f.write(initialToml);
+    }
+
+    SettingsBridge bridge;
+    // 1. File MUST be byte-for-byte untouched during SettingsBridge construction/loadConfig()
+    QFile after(configPath);
+    if (!after.open(QIODevice::ReadOnly)) return fail("cannot re-read settings.toml");
+    const QByteArray afterBytes = after.readAll();
+    if (afterBytes != initialToml) {
+        return fail("loadConfig() rewrote settings.toml mid-read (sentinel/bytes changed)");
+    }
+    // 2. Startup MUST NOT trigger a 15s display revert confirmation
+    if (bridge.displayRevertSeconds() != 0) {
+        return fail("loadConfig() triggered displayRevertSeconds != 0 on startup");
+    }
+    // 3. Every value MUST still be loaded correctly
+    if (bridge.accentIndex() != 4) return fail("accent_index mismatch");
+    if (bridge.displayScaleIndex() != 2) return fail("display_scale_idx mismatch");
+    if (!bridge.nightLight()) return fail("night_light mismatch");
+    if (bridge.nightLightTemp() != 3700) return fail("night_light_temp mismatch");
+    if (bridge.screenTimeoutMin() != 7) return fail("screen_timeout_min mismatch");
+    if (bridge.sleepAfterMin() != 25) return fail("sleep_after_min mismatch");
+    if (bridge.clipboardHistorySize() != 123) return fail("clipboard_history_size mismatch");
+    if (bridge.lockOnSleep()) return fail("lock_on_sleep mismatch");
+    if (!bridge.clock24h()) return fail("clock_24h mismatch");
+
+    std::cout << "PASS: load-no-rewrite (settings.toml byte-identical after load, displayConfirmPending=false, all values loaded)\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -170,5 +217,6 @@ int main(int argc, char* argv[]) {
     const QString mode = (argc > 1) ? QString::fromUtf8(argv[1]) : QStringLiteral("toml-scoping");
     const QString cfgPath = cfgDir + QStringLiteral("/settings.toml");
     if (mode == QStringLiteral("toml-scoping")) return runTomlScopingTest(cfgPath);
+    if (mode == QStringLiteral("load-no-rewrite")) return runLoadNoRewriteTest(cfgPath);
     return fail("unknown mode");
 }

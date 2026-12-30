@@ -88,15 +88,18 @@ public slots:
     void revertDisplayChanges();
     void identifyDisplays();
     void setDisplayScaleIndex(int index);
+    void applyLoadedScaleIndex(int index);
     void setResolutionIndex(int index);
     void setRefreshIndex(int index);
     void setBrightness(int percent);
     void setNightLight(bool enabled);
+    void setNightLightSilent(bool enabled);
     void setNightLightDragging(bool dragging);
     void previewNightLightTemp(int kelvin);
     void setNightLightTemp(int kelvin);
     void setNightLightTempSilent(int kelvin);
     void setVrrEnabled(bool enabled);
+    void setVrrEnabledSilent(bool enabled);
     void applyLoadedMode(const QString& resolution, int refreshMhz);
     void refreshHardware();
 
