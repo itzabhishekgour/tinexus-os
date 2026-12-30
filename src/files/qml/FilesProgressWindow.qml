@@ -649,7 +649,11 @@ Window {
                                    ? Qt.darker(progWin.appWin.errorColor, 1.15)
                                    : (stopConfirmMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.hoverBg)
                             border.color: stopConfirmBtn.activeFocus ? progWin.appWin.accentColor : (stopConfirmMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.borderSubtle)
-                            border.width: 1
+                            border.width: stopConfirmBtn.activeFocus ? 2 : 1
+                            KeyNavigation.tab: keepBtn
+                            KeyNavigation.backtab: keepBtn
+                            KeyNavigation.right: keepBtn
+                            KeyNavigation.left: keepBtn
                             Keys.onReturnPressed: progWin.confirmStopAction()
                             Keys.onEnterPressed: progWin.confirmStopAction()
                             Keys.onSpacePressed: progWin.confirmStopAction()
@@ -683,8 +687,22 @@ Window {
                             color: keepMouse.pressed
                                    ? Qt.darker(progWin.appWin.accentColor, 1.12)
                                    : (keepMouse.containsMouse ? Qt.lighter(progWin.appWin.accentColor, 1.06) : progWin.appWin.accentColor)
-                            border.color: keepBtn.activeFocus ? progWin.appWin.textPrimary : "transparent"
-                            border.width: keepBtn.activeFocus ? 1 : 0
+                            border.color: keepBtn.activeFocus ? progWin.appWin.accentBtnText : "transparent"
+                            border.width: keepBtn.activeFocus ? 2 : 0
+                            KeyNavigation.tab: stopConfirmBtn
+                            KeyNavigation.backtab: stopConfirmBtn
+                            KeyNavigation.left: stopConfirmBtn
+                            KeyNavigation.right: stopConfirmBtn
+
+                            Rectangle {
+                                visible: keepBtn.activeFocus
+                                anchors.fill: parent
+                                anchors.margins: -3
+                                radius: 9
+                                color: "transparent"
+                                border.color: progWin.appWin.accentColor
+                                border.width: 2
+                            }
 
                             Keys.onReturnPressed: progWin.dismissConfirmation()
                             Keys.onEnterPressed: progWin.dismissConfirmation()

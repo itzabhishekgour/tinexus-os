@@ -552,7 +552,7 @@ Window {
     Shortcut { sequence: "F5"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.refresh() }
     Shortcut {
         sequence: "Alt+Return"
-        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount === 1
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount >= 1
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.selectedCount > 1) {
                 rootWindow.openGetInfoMulti(bridge.selectedPaths);

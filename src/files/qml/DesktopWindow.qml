@@ -1351,9 +1351,14 @@ Window {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 Rectangle {
+                    id: propsCloseBtn
                     Layout.preferredWidth: 78; Layout.preferredHeight: 30; radius: 7
                     color: propsCloseMouse.containsMouse ? desktopWin.hoverBg : "transparent"
-                    border.color: desktopWin.borderSubtle; border.width: 1
+                    border.color: activeFocus ? desktopWin.accentColor : desktopWin.borderSubtle; border.width: activeFocus ? 2 : 1
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: desktopWin.propertiesVisible = false
+                    Keys.onEnterPressed: desktopWin.propertiesVisible = false
+                    Keys.onSpacePressed: desktopWin.propertiesVisible = false
                     Text { anchors.centerIn: parent; text: "Close"; color: desktopWin.textPrimary; font.family: "Inter"; font.pixelSize: 12 }
                     MouseArea { id: propsCloseMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: desktopWin.propertiesVisible = false }
                 }
@@ -1374,6 +1379,7 @@ Window {
         cardColor: desktopWin.modalBg
         cardBorderColor: desktopWin.borderSubtle
         scrimOpacity: 0.56
+        initialFocusItem: owList
         onCloseRequested: desktopWin.openWithDialogVisible = false
 
         ColumnLayout {
@@ -1405,9 +1411,30 @@ Window {
                 Layout.preferredHeight: 210
                 clip: true
                 spacing: 4
+                activeFocusOnTab: true
                 model: desktopWin.openWithShowAll
                        ? desktopWin.openWithRecommended.concat(desktopWin.openWithAllApps)
                        : desktopWin.openWithRecommended
+                Keys.onUpPressed: {
+                    if (count <= 0) return;
+                    currentIndex = Math.max(0, currentIndex - 1);
+                    var it = model[currentIndex];
+                    if (it) {
+                        desktopWin.openWithSelectedExec = it.exec || "";
+                        desktopWin.openWithSelectedDesktop = it.desktopFile || "";
+                    }
+                }
+                Keys.onDownPressed: {
+                    if (count <= 0) return;
+                    currentIndex = Math.min(count - 1, currentIndex + 1);
+                    var it = model[currentIndex];
+                    if (it) {
+                        desktopWin.openWithSelectedExec = it.exec || "";
+                        desktopWin.openWithSelectedDesktop = it.desktopFile || "";
+                    }
+                }
+                Keys.onReturnPressed: desktopOwOpenBtn.triggerDesktopOpen()
+                Keys.onEnterPressed: desktopOwOpenBtn.triggerDesktopOpen()
 
                 delegate: Rectangle {
                     required property var modelData
@@ -1501,9 +1528,17 @@ Window {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                Item {
-                    Layout.preferredWidth: owAlwaysRow.implicitWidth
-                    Layout.preferredHeight: 20
+                Rectangle {
+                    Layout.preferredWidth: owAlwaysRow.implicitWidth + 8
+                    Layout.preferredHeight: 22
+                    radius: 4
+                    color: "transparent"
+                    activeFocusOnTab: true
+                    border.color: activeFocus ? desktopWin.accentColor : "transparent"
+                    border.width: activeFocus ? 2 : 0
+                    Keys.onReturnPressed: desktopWin.openWithSetDefault = !desktopWin.openWithSetDefault
+                    Keys.onEnterPressed: desktopWin.openWithSetDefault = !desktopWin.openWithSetDefault
+                    Keys.onSpacePressed: desktopWin.openWithSetDefault = !desktopWin.openWithSetDefault
 
                     Row {
                         id: owAlwaysRow
@@ -1530,27 +1565,44 @@ Window {
                 Rectangle {
                     Layout.preferredWidth: 78; Layout.preferredHeight: 30; radius: 7
                     color: owCancelMouse.containsMouse ? desktopWin.hoverBg : "transparent"
-                    border.color: desktopWin.borderSubtle; border.width: 1
+                    border.color: activeFocus ? desktopWin.accentColor : desktopWin.borderSubtle; border.width: activeFocus ? 2 : 1
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: desktopWin.openWithDialogVisible = false
+                    Keys.onEnterPressed: desktopWin.openWithDialogVisible = false
+                    Keys.onSpacePressed: desktopWin.openWithDialogVisible = false
                     Text { anchors.centerIn: parent; text: "Cancel"; color: desktopWin.textPrimary; font.family: "Inter"; font.pixelSize: 12 }
                     MouseArea { id: owCancelMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: desktopWin.openWithDialogVisible = false }
                 }
                 Rectangle {
+                    id: desktopOwOpenBtn
                     Layout.preferredWidth: 78; Layout.preferredHeight: 30; radius: 7
                     color: desktopWin.openWithSelectedExec !== "" ? desktopWin.accentColor : desktopWin.hoverBg
+                    border.color: activeFocus ? desktopWin.accentBtnText : "transparent"; border.width: activeFocus ? 2 : 0
+                    Rectangle {
+                        visible: desktopOwOpenBtn.activeFocus
+                        anchors.fill: parent; anchors.margins: -3; radius: 9
+                        color: "transparent"; border.color: desktopWin.accentColor; border.width: 2
+                    }
+                    activeFocusOnTab: true
+                    function triggerDesktopOpen() {
+                        if (desktopWin.openWithSelectedExec === "") return;
+                        if (typeof bridge !== "undefined") {
+                            bridge.openWithApp(desktopWin.openWithTarget,
+                                               desktopWin.openWithSelectedExec,
+                                               desktopWin.openWithSelectedDesktop,
+                                               desktopWin.openWithSetDefault);
+                        }
+                        desktopWin.openWithDialogVisible = false;
+                    }
+                    Keys.onReturnPressed: triggerDesktopOpen()
+                    Keys.onEnterPressed: triggerDesktopOpen()
+                    Keys.onSpacePressed: triggerDesktopOpen()
                     Text { anchors.centerIn: parent; text: "Open"; color: desktopWin.openWithSelectedExec !== "" ? desktopWin.accentBtnText : desktopWin.textMuted; font.family: "Inter"; font.pixelSize: 12; font.weight: Font.DemiBold }
                     MouseArea {
                         anchors.fill: parent
                         enabled: desktopWin.openWithSelectedExec !== ""
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: {
-                            if (typeof bridge !== "undefined") {
-                                bridge.openWithApp(desktopWin.openWithTarget,
-                                                   desktopWin.openWithSelectedExec,
-                                                   desktopWin.openWithSelectedDesktop,
-                                                   desktopWin.openWithSetDefault);
-                            }
-                            desktopWin.openWithDialogVisible = false;
-                        }
+                        onClicked: desktopOwOpenBtn.triggerDesktopOpen()
                     }
                 }
             }

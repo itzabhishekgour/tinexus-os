@@ -665,7 +665,12 @@ Rectangle {
                     radius: 6
                     color: appWin.accentColor
                     border.color: activeFocus ? appWin.accentBtnText : "transparent"
-                    border.width: activeFocus ? 1.5 : 0
+                    border.width: activeFocus ? 2 : 0
+                    Rectangle {
+                        visible: closeDriveInfoBtn.activeFocus
+                        anchors.fill: parent; anchors.margins: -3; radius: 8
+                        color: "transparent"; border.color: appWin.accentColor; border.width: 2
+                    }
                     activeFocusOnTab: true
                     Keys.onReturnPressed: computerRoot.driveInfoVisible = false
                     Keys.onEnterPressed: computerRoot.driveInfoVisible = false

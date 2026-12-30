@@ -95,6 +95,19 @@ FocusScope {
         }
     }
 
+    function _isArrowNavHost(item) {
+        if (!item) return false
+        var cur = item
+        while (cur && cur !== root) {
+            if (cur.cursorPosition !== undefined && cur.text !== undefined) return true
+            if (cur.currentIndex !== undefined && cur.count !== undefined) return true
+            if (cur.from !== undefined && cur.to !== undefined && cur.value !== undefined) return true
+            if (cur.contentY !== undefined && cur.contentHeight !== undefined) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
     function _stepFocus(delta) {
         var focusables = []
         _collectFocusable(contentContainer, focusables)
@@ -212,7 +225,13 @@ FocusScope {
                 if (root.initialFocusItem && root.initialFocusItem.visible && root.initialFocusItem.enabled) {
                     root.initialFocusItem.forceActiveFocus()
                 } else {
-                    root.forceActiveFocus()
+                    var focusables = []
+                    _collectFocusable(contentContainer, focusables)
+                    if (focusables.length > 0) {
+                        focusables[0].forceActiveFocus()
+                    } else {
+                        root.forceActiveFocus()
+                    }
                 }
                 root.opened()
             })
@@ -251,6 +270,24 @@ FocusScope {
             event.accepted = true
             _stepFocus(-1)
         }
+    }
+
+    Keys.onLeftPressed: (event) => {
+        if (!root.open) return
+        var win = Window.window
+        var active = win ? win.activeFocusItem : null
+        if (_isArrowNavHost(active)) return
+        event.accepted = true
+        _stepFocus(-1)
+    }
+
+    Keys.onRightPressed: (event) => {
+        if (!root.open) return
+        var win = Window.window
+        var active = win ? win.activeFocusItem : null
+        if (_isArrowNavHost(active)) return
+        event.accepted = true
+        _stepFocus(1)
     }
 
     // ── Theme-Synced Dimmed Scrim Backdrop ──────────────────────────────────
