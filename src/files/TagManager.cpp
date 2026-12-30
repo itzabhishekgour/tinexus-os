@@ -188,6 +188,7 @@ std::optional<std::string> TagManager::get_tag(const std::filesystem::path& path
 
 void TagManager::set_tag(const std::filesystem::path& path, const std::string& tag_name) {
     const std::string key = canonical_key(path);
+    std::lock_guard<std::mutex> save_lock(m_saveMutex);
     std::filesystem::path conf;
     std::string payload;
     {
@@ -206,6 +207,7 @@ void TagManager::set_tag(const std::filesystem::path& path, const std::string& t
 
 void TagManager::remove_tag(const std::filesystem::path& path) {
     const std::string key = canonical_key(path);
+    std::lock_guard<std::mutex> save_lock(m_saveMutex);
     std::filesystem::path conf;
     std::string payload;
     {
@@ -264,6 +266,7 @@ void TagManager::load() {
 }
 
 void TagManager::save() const {
+    std::lock_guard<std::mutex> save_lock(m_saveMutex);
     std::filesystem::path conf;
     std::string payload;
     {

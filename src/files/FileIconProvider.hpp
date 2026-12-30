@@ -16,8 +16,8 @@
 #include <QtCore/QUrl>
 #include <QtCore/QUrlQuery>
 #include <QtGui/QColor>
+#include <QtGui/QImage>
 #include <QtGui/QPainter>
-#include <QtGui/QPixmap>
 #include <QtQuick/QQuickImageProvider>
 #include <QtSvg/QSvgRenderer>
 #include <algorithm>
@@ -28,7 +28,7 @@ namespace tinexus::files {
 class FileIconProvider final : public QQuickImageProvider {
 public:
     FileIconProvider()
-        : QQuickImageProvider(QQuickImageProvider::Pixmap)
+        : QQuickImageProvider(QQuickImageProvider::Image)
     {
         if (qEnvironmentVariableIsSet("TINEXUS_FILE_ICONS_DIR")) {
             const QString envDir = QDir::cleanPath(qEnvironmentVariable("TINEXUS_FILE_ICONS_DIR"));
@@ -47,7 +47,7 @@ public:
 #endif
     }
 
-    QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override {
+    QImage requestImage(const QString& id, QSize* size, const QSize& requestedSize) override {
         const qsizetype qPos = id.indexOf(QLatin1Char('?'));
         QString rel = (qPos >= 0) ? id.left(qPos) : id;
         while (rel.startsWith(QLatin1Char('/'))) rel.remove(0, 1);
@@ -87,10 +87,10 @@ public:
         QSvgRenderer renderer(svgPath);
         if (!renderer.isValid()) return {};
 
-        QPixmap pm(targetSize);
-        pm.fill(Qt::transparent);
+        QImage img(targetSize, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
         {
-            QPainter p(&pm);
+            QPainter p(&img);
             p.setRenderHint(QPainter::Antialiasing, true);
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             renderer.render(&p);
@@ -99,26 +99,26 @@ public:
         if (!tintStr.isEmpty()) {
             const QColor tintColor(tintStr);
             if (tintColor.isValid()) {
-                QPixmap tinted(targetSize);
+                QImage tinted(targetSize, QImage::Format_ARGB32_Premultiplied);
                 tinted.fill(Qt::transparent);
                 QPainter p(&tinted);
                 p.setRenderHint(QPainter::Antialiasing, true);
                 p.setCompositionMode(QPainter::CompositionMode_Source);
-                p.drawPixmap(0, 0, pm);
+                p.drawImage(0, 0, img);
                 p.setCompositionMode(QPainter::CompositionMode_SourceIn);
                 p.fillRect(tinted.rect(), tintColor);
                 p.end();
-                pm = tinted;
+                img = std::move(tinted);
             }
         }
 
-        if (size) *size = pm.size();
+        if (size) *size = img.size();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_cache.size() >= 512) m_cache.clear();
-            m_cache.insert(cacheKey, pm);
+            m_cache.insert(cacheKey, img);
         }
-        return pm;
+        return img;
     }
 
 private:
@@ -136,7 +136,7 @@ private:
     }
 
     QStringList m_searchDirs;
-    QHash<QString, QPixmap> m_cache;
+    QHash<QString, QImage> m_cache;
     std::mutex m_mutex;
 };
 

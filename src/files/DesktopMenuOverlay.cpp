@@ -162,7 +162,7 @@ void DesktopMenuOverlay::closeMenu() {
     }
     m_window->setProperty("menuOpen", false);
 
-    QTimer::singleShot(120, m_window, [this, gen]() {
+    QTimer::singleShot(120, this, [this, gen]() {
         if (!m_isOpen && m_openGeneration == gen && m_window) {
             m_window->hide();
         }

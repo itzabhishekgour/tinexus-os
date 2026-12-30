@@ -54,16 +54,25 @@ public:
         std::vector<OperationResult> results;
         if (!has_items()) return results;
 
+        std::vector<std::filesystem::path> remaining_cut;
         for (const auto& p : m_paths) {
             if (m_mode == ClipboardMode::Copy) {
                 results.push_back(FileOperations::copy_path(p, dest_dir));
             } else if (m_mode == ClipboardMode::Cut) {
-                results.push_back(FileOperations::move_path(p, dest_dir));
+                auto res = FileOperations::move_path(p, dest_dir);
+                if (!res.success) {
+                    remaining_cut.push_back(p);
+                }
+                results.push_back(std::move(res));
             }
         }
 
         if (m_mode == ClipboardMode::Cut) {
-            clear();
+            if (remaining_cut.empty()) {
+                clear();
+            } else {
+                m_paths = std::move(remaining_cut);
+            }
         }
         return results;
     }
