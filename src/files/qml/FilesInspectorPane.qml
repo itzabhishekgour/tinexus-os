@@ -190,15 +190,16 @@ Rectangle {
                         anchors.centerIn: parent
                         width: Math.min(parent.width - 12, 196)
                         height: parent.height - 12
-                        sourceSize.width: Math.max(64, Math.round(width * 2))
-                        sourceSize.height: Math.max(64, Math.round(height * 2))
+                        readonly property real dpr: Math.max(1.0, Screen.devicePixelRatio || 1.0)
+                        sourceSize.width: Math.max(64, Math.ceil(width * dpr))
+                        sourceSize.height: Math.max(64, Math.ceil(height * dpr))
                         fillMode: Image.PreserveAspectFit
                         source: (universalInspector.active && universalInspector.isMediaThumb && universalInspector.details && universalInspector.details.path)
                                 ? ("image://thumb/" + encodeURIComponent(universalInspector.details.path))
                                 : ""
                         visible: universalInspector.isMediaThumb && status === Image.Ready
                         asynchronous: true
-                        cache: true
+                        cache: false
                     }
 
                     Text {

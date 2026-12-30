@@ -59,6 +59,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QVariantList breadcrumbs READ breadcrumbs NOTIFY currentPathChanged)
     Q_PROPERTY(QVariantList sidebarLocations READ sidebarLocations NOTIFY sidebarLocationsChanged)
     Q_PROPERTY(QVariantList fileList READ fileList NOTIFY fileListChanged)
+    Q_PROPERTY(int fileListRevision READ fileListRevision NOTIFY fileListRevisionChanged)
     Q_PROPERTY(tinexus::files::FileEntryListModel* fileModel READ fileModel CONSTANT)
     Q_PROPERTY(QVariantList columnsData READ columnsData NOTIFY columnsDataChanged)
     Q_PROPERTY(int columnsVersion READ columnsVersion NOTIFY columnsDataChanged)
@@ -163,6 +164,7 @@ public:
     QVariantList breadcrumbs() const;
     QVariantList sidebarLocations() const;
     QVariantList fileList() const;
+    int fileListRevision() const { return m_fileListRevision; }
     FileEntryListModel* fileModel() { return &m_fileModel; }
     QVariantList columnsData() const { return m_columnsData; }
     int columnsVersion() const { return m_columnsVersion; }
@@ -412,6 +414,7 @@ signals:
     void thisComputerDataChanged();
     void currentPathChanged();
     void fileListChanged();
+    void fileListRevisionChanged();
     void columnsDataChanged();
     void navigationChanged();
     void viewModeChanged();
@@ -516,6 +519,7 @@ private:
     uint64_t m_textPreviewGeneration{0};
     std::shared_ptr<std::atomic<bool>> m_textPreviewStopFlag;
 
+    int m_fileListRevision{0};
     mutable int m_cachedSystemDriveCount{-1};
 
     QString m_currentPath;

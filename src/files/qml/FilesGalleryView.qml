@@ -37,15 +37,16 @@ ColumnLayout {
             anchors.centerIn: parent
             width: Math.max(120, parent.width - 48)
             height: Math.max(120, parent.height - 64)
-            sourceSize.width: Math.max(120, Math.round(width * 2))
-            sourceSize.height: Math.max(120, Math.round(height * 2))
+            readonly property real dpr: Math.max(1.0, Screen.devicePixelRatio || 1.0)
+            sourceSize.width: Math.max(120, Math.ceil(width * dpr))
+            sourceSize.height: Math.max(120, Math.ceil(height * dpr))
             fillMode: Image.PreserveAspectFit
-            source: (galleryHeroCard.details && galleryHeroCard.details.iconKind === "image" && galleryHeroCard.details.path)
+            source: (galleryRoot.visible && galleryHeroCard.details && galleryHeroCard.details.iconKind === "image" && galleryHeroCard.details.path)
                     ? appWin.fileUrl(galleryHeroCard.details.path)
                     : ""
             visible: Boolean(galleryHeroCard.details && galleryHeroCard.details.iconKind === "image" && status !== Image.Error)
             asynchronous: true
-            cache: true
+            cache: false
         }
 
         Column {

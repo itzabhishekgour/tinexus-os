@@ -63,8 +63,9 @@ public:
 
     void storeMemory(const QString& key, const QImage& img) {
         if (img.isNull()) return;
+        const int costBytes = static_cast<int>(std::clamp<qsizetype>(img.sizeInBytes(), 1, kMaxMemoryBytes));
         std::lock_guard<std::mutex> lock(m_mu);
-        m_memCache.insert(key, new QImage(img), 1);
+        m_memCache.insert(key, new QImage(img), costBytes);
     }
 
     void clear() {
@@ -106,7 +107,8 @@ public:
     }
 
 private:
-    AsyncThumbnailCache() { m_memCache.setMaxCost(256); }
+    static constexpr int kMaxMemoryBytes = 12 * 1024 * 1024; // 12 MB RAM cache (disk cache handles reloads)
+    AsyncThumbnailCache() { m_memCache.setMaxCost(kMaxMemoryBytes); }
     std::mutex m_mu;
     QCache<QString, QImage> m_memCache;
     std::atomic<uint64_t> m_diskWrites{0};

@@ -39,11 +39,12 @@ Item {
             id: thumbImg
             anchors.fill: parent
             anchors.margins: 1
-            sourceSize.width: Math.max(64, Math.round(root.iconSize * 2))
-            sourceSize.height: Math.max(64, Math.round(root.iconSize * 2))
+            readonly property real dpr: Math.max(1.0, Screen.devicePixelRatio || 1.0)
+            sourceSize.width: Math.max(32, Math.ceil(root.iconSize * dpr))
+            sourceSize.height: Math.max(32, Math.ceil(root.iconSize * dpr))
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
-            cache: true
+            cache: false
             source: root.showRealThumb ? ("image://thumb/" + encodeURIComponent(root.filePath)) : ""
         }
     }
@@ -79,12 +80,13 @@ Item {
         anchors.centerIn: parent
         width: root.iconSize
         height: root.iconSize
-        sourceSize.width: Math.max(32, Math.round(root.iconSize * 2.5))
-        sourceSize.height: Math.max(32, Math.round(root.iconSize * 2.5))
+        readonly property real dpr: Math.max(1.0, Screen.devicePixelRatio || 1.0)
+        sourceSize.width: Math.max(24, Math.ceil(root.iconSize * dpr))
+        sourceSize.height: Math.max(24, Math.ceil(root.iconSize * dpr))
         fillMode: Image.PreserveAspectFit
         smooth: true
         asynchronous: false
-        source: root.resolvedSvgPath.length > 0
+        source: (!thumbFrame.visible && root.resolvedSvgPath.length > 0)
                 ? ("image://fileicon/" + root.resolvedSvgPath +
                    ((root.isMonochromeUi && root.tintColor.a > 0)
                     ? ("?tint=" + encodeURIComponent(root.tintColor.toString()))

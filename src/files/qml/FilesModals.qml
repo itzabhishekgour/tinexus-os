@@ -160,8 +160,8 @@ Item {
                             sourceSize.height: quickLookModal.zoomActual ? 0 : 1280
                             fillMode: quickLookModal.zoomActual ? Image.Pad : Image.PreserveAspectFit
                             asynchronous: true
-                            cache: true
-                            source: quickLookModal.isImage ? appWin.fileUrl(quickLookModal.details.path) : ""
+                            cache: false
+                            source: (quickLookModal.open && quickLookModal.isImage) ? appWin.fileUrl(quickLookModal.details.path) : ""
                         }
                     }
 
@@ -171,11 +171,11 @@ Item {
                         anchors.margins: 16
                         fillMode: Image.PreserveAspectFit
                         asynchronous: true
-                        cache: true
+                        cache: false
                         visible: quickLookModal.isThumbPreviewable && status === Image.Ready
                         sourceSize.width: 256
                         sourceSize.height: 256
-                        source: quickLookModal.isThumbPreviewable
+                        source: (quickLookModal.open && quickLookModal.isThumbPreviewable)
                                 ? ("image://thumb/" + encodeURIComponent(quickLookModal.details.path))
                                 : ""
                     }
@@ -248,7 +248,7 @@ Item {
         }
         readonly property var details: {
             if (!visible || isMulti || typeof bridge === "undefined" || appWin.getInfoTarget === "") return null;
-            const _fl = bridge.fileList;
+            const _rev = bridge.fileListRevision;
             return bridge.getFileDetails(appWin.getInfoTarget);
         }
         property string permError: ""

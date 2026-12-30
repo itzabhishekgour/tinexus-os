@@ -479,6 +479,10 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
     loadFolderViewPrefs();
     loadFavorites();
     loadSidebarState();
+    connect(this, &FilesBridge::fileListChanged, this, [this]() {
+        ++m_fileListRevision;
+        emit fileListRevisionChanged();
+    });
     QString home = homePath();
     for (const auto& sub : {QStringLiteral("/Desktop"), QStringLiteral("/Documents"), QStringLiteral("/Downloads"), QStringLiteral("/Pictures"), QStringLiteral("/Videos")}) {
         QDir().mkpath(home + sub);

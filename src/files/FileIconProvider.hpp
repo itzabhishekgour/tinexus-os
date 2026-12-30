@@ -8,10 +8,10 @@
 // ============================================================================
 #pragma once
 
+#include <QtCore/QCache>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
-#include <QtCore/QHash>
 #include <QtCore/QStringList>
 #include <QtCore/QUrl>
 #include <QtCore/QUrlQuery>
@@ -30,6 +30,7 @@ public:
     FileIconProvider()
         : QQuickImageProvider(QQuickImageProvider::Image)
     {
+        m_cache.setMaxCost(kMaxCacheBytes);
         if (qEnvironmentVariableIsSet("TINEXUS_FILE_ICONS_DIR")) {
             const QString envDir = QDir::cleanPath(qEnvironmentVariable("TINEXUS_FILE_ICONS_DIR"));
             if (!envDir.isEmpty()) m_searchDirs.append(envDir);
@@ -74,10 +75,9 @@ public:
                                      .arg(tintStr);
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            const auto it = m_cache.constFind(cacheKey);
-            if (it != m_cache.constEnd()) {
-                if (size) *size = it.value().size();
-                return it.value();
+            if (const QImage* cached = m_cache.object(cacheKey)) {
+                if (size) *size = cached->size();
+                return *cached;
             }
         }
 
@@ -115,8 +115,8 @@ public:
         if (size) *size = img.size();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_cache.size() >= 512) m_cache.clear();
-            m_cache.insert(cacheKey, img);
+            const int costBytes = static_cast<int>(std::clamp<qsizetype>(img.sizeInBytes(), 1, kMaxCacheBytes));
+            m_cache.insert(cacheKey, new QImage(img), costBytes);
         }
         return img;
     }
@@ -135,8 +135,9 @@ private:
         return {};
     }
 
+    static constexpr int kMaxCacheBytes = 8 * 1024 * 1024;
     QStringList m_searchDirs;
-    QHash<QString, QImage> m_cache;
+    QCache<QString, QImage> m_cache;
     std::mutex m_mutex;
 };
 
