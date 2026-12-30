@@ -463,7 +463,7 @@ signals:
     void textPreviewChanged();
 
 private:
-    void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true);
+    void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true, bool preserveSelection = false);
     void rebuildColumnsData();
     FileEntryRecord buildEntryRecord(const QFileInfo& info, const QString& relativePath = QString()) const;
     void loadFolderViewPrefs();

@@ -2442,7 +2442,7 @@ void FilesBridge::setTagOnSelected(const QString& tagName) {
     }
 }
 
-void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool applyFolderMemory) {
+void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool applyFolderMemory, bool preserveSelection) {
     if (m_isSearching) {
         clearSearch();
     }
@@ -2487,8 +2487,12 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
     QString canonical = dir.canonicalPath();
     if (canonical.isEmpty()) canonical = path;
 
+    const bool pathChanged = (canonical != m_currentPath);
     m_currentPath = canonical;
     clearAddressError();
+    if (pathChanged && !preserveSelection) {
+        clearSelection();
+    }
 
     if (applyFolderMemory) {
         const auto prefIt = m_folderViewPrefs.find(canonical.toStdString());
@@ -2583,7 +2587,7 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
     sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
     m_fileModel.resetEntries(m_dirEntries);
 
-    if (!m_desktopMode && !m_dirEntries.empty() && m_selectedPaths.isEmpty()) {
+    if (!m_desktopMode && !m_dirEntries.empty() && m_selectedPaths.isEmpty() && !pathChanged) {
         m_selectedPaths = QStringList{m_dirEntries.front().path};
         m_selectionAnchorPath = m_selectedPaths.first();
         m_selectionLeadPath = m_selectedPaths.first();
@@ -2627,7 +2631,7 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
         const auto guard = m_storageAlive;
         const QByteArray dirPathNative = dirNative;
         const QString home = homePath();
-        std::thread([this, guard, stopFlag, loadGen, canonical, dirPathNative, includeHidden, sortCol, sortAsc]() {
+        std::thread([this, guard, stopFlag, loadGen, canonical, dirPathNative, includeHidden, sortCol, sortAsc, pathChanged]() {
             DIR* d = ::opendir(dirPathNative.constData());
             if (!d) {
                 std::lock_guard<std::mutex> lock(guard->mu);
@@ -2666,13 +2670,13 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
             auto result = std::make_shared<std::vector<FileEntryRecord>>(std::move(all));
             std::lock_guard<std::mutex> lock(guard->mu);
             if (!guard->owner) return;
-            QMetaObject::invokeMethod(guard->owner, [this, loadGen, canonical, result]() {
+            QMetaObject::invokeMethod(guard->owner, [this, loadGen, canonical, result, pathChanged]() {
                 if (m_loadGeneration != loadGen || m_currentPath != canonical) return;
                 m_dirEntries = std::move(*result);
                 if (!m_isSearching) {
                     m_fileModel.resetEntries(m_dirEntries);
                 }
-                if (!m_desktopMode && !m_dirEntries.empty() && m_selectedPaths.isEmpty()) {
+                if (!m_desktopMode && !m_dirEntries.empty() && m_selectedPaths.isEmpty() && !pathChanged) {
                     m_selectedPaths = QStringList{m_dirEntries.front().path};
                     m_selectionAnchorPath = m_selectedPaths.first();
                     m_selectionLeadPath = m_selectedPaths.first();
@@ -6590,7 +6594,7 @@ void FilesBridge::switchTab(int index) {
     m_history = nextTab.history;
     m_historyIndex = nextTab.historyIndex;
 
-    loadDirectory(nextTab.currentPath, false, false);
+    loadDirectory(nextTab.currentPath, false, false, true);
 
     emit tabsChanged();
     emit activeTabIndexChanged();
@@ -6631,7 +6635,7 @@ bool FilesBridge::closeTab(int index) {
         m_sortAscending = nextTab.sortAscending;
         m_history = nextTab.history;
         m_historyIndex = nextTab.historyIndex;
-        loadDirectory(nextTab.currentPath, false, false);
+        loadDirectory(nextTab.currentPath, false, false, true);
         emit viewModeChanged();
         emit sortChanged();
         emit selectedPathsChanged();
