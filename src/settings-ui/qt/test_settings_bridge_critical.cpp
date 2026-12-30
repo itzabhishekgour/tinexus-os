@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "SettingsBridge.hpp"
+#include "controllers/AsyncUiDispatch.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -8,7 +9,10 @@
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <atomic>
 #include <iostream>
+#include <thread>
+#include <vector>
 
 using tinexus::settings_ui::SettingsBridge;
 
@@ -201,6 +205,70 @@ int runLoadNoRewriteTest(const QString& configPath) {
     return 0;
 }
 
+int runAsyncSafetyTest() {
+    // 1. Concurrent teardown stress on AsyncUiDispatch (no UAF/crash)
+    for (int iter = 0; iter < 50; ++iter) {
+        auto* obj = new QObject();
+        auto dispatch = std::make_shared<tinexus::settings_ui::AsyncUiDispatch>(obj);
+        std::atomic<int> hits{0};
+        std::vector<std::thread> workers;
+        for (int t = 0; t < 4; ++t) {
+            workers.emplace_back([dispatch, &hits]() {
+                for (int i = 0; i < 50; ++i) {
+                    dispatch->post<QObject>([&hits](QObject*) { hits.fetch_add(1, std::memory_order_relaxed); });
+                }
+            });
+        }
+        std::this_thread::yield();
+        dispatch->invalidate();
+        delete obj;
+        for (auto& w : workers) w.join();
+        QCoreApplication::processEvents();
+    }
+
+    // 2. Verify none of the 6 background-worker controllers dereference QPointer on std::thread
+    const QStringList controllers = {
+        QStringLiteral("AboutController.cpp"),
+        QStringLiteral("SystemController.cpp"),
+        QStringLiteral("BluetoothController.cpp"),
+        QStringLiteral("NetworkController.cpp"),
+        QStringLiteral("AudioController.cpp"),
+        QStringLiteral("UsersController.cpp"),
+    };
+    const QString base = QStringLiteral(TINEXUS_SRC_DIR "/src/settings-ui/qt/controllers/");
+    for (const QString& name : controllers) {
+        QFile f(base + name);
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return failDetail(QStringLiteral("cannot open controller: %1").arg(base + name));
+        }
+        const QString text = QString::fromUtf8(f.readAll());
+        if (text.contains(QStringLiteral("std::thread([self")) ||
+            text.contains(QStringLiteral("self->m_updatesAvailable"))) {
+            return failDetail(QStringLiteral("%1 still captures/dereferences QPointer on std::thread").arg(name));
+        }
+        if (text.contains(QStringLiteral("QPointer<"))) {
+            // Ensure remaining QPointer usage (if any) is strictly single-threaded QDBusPendingCallWatcher
+            if (text.contains(QStringLiteral("std::thread")) && text.contains(QStringLiteral("if (!self) return;"))) {
+                // Allowed only if no std::thread uses self
+                for (const QString& line : text.split(QLatin1Char('\n'))) {
+                    if (line.contains(QStringLiteral("std::thread")) && line.contains(QStringLiteral("self"))) {
+                        return failDetail(QStringLiteral("%1 passes QPointer into std::thread: %2").arg(name, line.trimmed()));
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Rapid SettingsBridge create/destroy with async polls in flight
+    for (int i = 0; i < 5; ++i) {
+        auto* bridge = new SettingsBridge();
+        delete bridge;
+    }
+    QCoreApplication::processEvents();
+    std::cout << "PASS: async-safety (AsyncUiDispatch 50x4 stress OK, 0 worker-thread QPointer captures, 5 rapid SettingsBridge teardowns OK)\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -218,5 +286,6 @@ int main(int argc, char* argv[]) {
     const QString cfgPath = cfgDir + QStringLiteral("/settings.toml");
     if (mode == QStringLiteral("toml-scoping")) return runTomlScopingTest(cfgPath);
     if (mode == QStringLiteral("load-no-rewrite")) return runLoadNoRewriteTest(cfgPath);
+    if (mode == QStringLiteral("async-safety")) return runAsyncSafetyTest();
     return fail("unknown mode");
 }

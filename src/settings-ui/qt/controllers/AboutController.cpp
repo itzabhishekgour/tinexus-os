@@ -578,24 +578,22 @@ void AboutController::checkForUpdates() {
     m_updateStatus = QStringLiteral("Refreshing APT package indexes...");
     emit updateStateChanged();
 
-    QPointer<AboutController> self(this);
+    auto dispatch = m_uiDispatch;
     const QString fallbackVer = m_platformVersion;
-    std::thread([self, fallbackVer]() {
+    std::thread([dispatch, fallbackVer]() {
         const bool hasPkexec = QFileInfo::exists(QStringLiteral("/usr/bin/pkexec"));
         const bool hasHelper = QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-apt-refresh"));
         if (!hasPkexec || !hasHelper) {
             const QString errMsg = !hasPkexec
                 ? QStringLiteral("Cannot check for updates: /usr/bin/pkexec is missing")
                 : QStringLiteral("Cannot check for updates: /usr/bin/tinexus-apt-refresh is missing");
-            if (!self) return;
-            QMetaObject::invokeMethod(self, [self, errMsg]() {
-                if (!self) return;
-                self->m_updateChecking = false;
-                self->m_updatesAvailable = 0;
-                self->m_updateStatus = errMsg;
-                emit self->updateStateChanged();
-                emit self->toastRequested(errMsg, true);
-            }, Qt::QueuedConnection);
+            dispatch->post<AboutController>([errMsg](AboutController* s) {
+                s->m_updateChecking = false;
+                s->m_updatesAvailable = 0;
+                s->m_updateStatus = errMsg;
+                emit s->updateStateChanged();
+                emit s->toastRequested(errMsg, true);
+            });
             return;
         }
         {
@@ -605,16 +603,14 @@ void AboutController::checkForUpdates() {
             if (!upd.waitForFinished(30000)) {
                 upd.kill();
                 upd.waitForFinished(1000);
-                if (!self) return;
                 const QString errMsg = QStringLiteral("No connection to the update server (request timed out). Check your internet connection and try again.");
-                QMetaObject::invokeMethod(self, [self, errMsg]() {
-                    if (!self) return;
-                    self->m_updateChecking = false;
-                    self->m_updatesAvailable = 0;
-                    self->m_updateStatus = errMsg;
-                    emit self->updateStateChanged();
-                    emit self->toastRequested(errMsg, true);
-                }, Qt::QueuedConnection);
+                dispatch->post<AboutController>([errMsg](AboutController* s) {
+                    s->m_updateChecking = false;
+                    s->m_updatesAvailable = 0;
+                    s->m_updateStatus = errMsg;
+                    emit s->updateStateChanged();
+                    emit s->toastRequested(errMsg, true);
+                });
                 return;
             }
             const QString updOut = QString::fromUtf8(upd.readAllStandardOutput()) + QLatin1Char('\n') +
@@ -638,28 +634,24 @@ void AboutController::checkForUpdates() {
                     : (looksOffline
                         ? QStringLiteral("No connection to the update server. Check your internet connection and try again.")
                         : QStringLiteral("Failed to refresh package lists (exit %1)").arg(rc));
-                if (!self) return;
-                QMetaObject::invokeMethod(self, [self, errMsg, cancelled]() {
-                    if (!self) return;
-                    self->m_updateChecking = false;
-                    self->m_updatesAvailable = 0;
-                    self->m_updateStatus = errMsg;
-                    emit self->updateStateChanged();
-                    emit self->toastRequested(errMsg, !cancelled);
-                }, Qt::QueuedConnection);
+                dispatch->post<AboutController>([errMsg, cancelled](AboutController* s) {
+                    s->m_updateChecking = false;
+                    s->m_updatesAvailable = 0;
+                    s->m_updateStatus = errMsg;
+                    emit s->updateStateChanged();
+                    emit s->toastRequested(errMsg, !cancelled);
+                });
                 return;
             }
             if (looksOffline) {
                 const QString errMsg = QStringLiteral("No connection to the update server. Check your internet connection and try again.");
-                if (!self) return;
-                QMetaObject::invokeMethod(self, [self, errMsg]() {
-                    if (!self) return;
-                    self->m_updateChecking = false;
-                    self->m_updatesAvailable = 0;
-                    self->m_updateStatus = errMsg;
-                    emit self->updateStateChanged();
-                    emit self->toastRequested(errMsg, true);
-                }, Qt::QueuedConnection);
+                dispatch->post<AboutController>([errMsg](AboutController* s) {
+                    s->m_updateChecking = false;
+                    s->m_updatesAvailable = 0;
+                    s->m_updateStatus = errMsg;
+                    emit s->updateStateChanged();
+                    emit s->toastRequested(errMsg, true);
+                });
                 return;
             }
         }
@@ -718,15 +710,13 @@ void AboutController::checkForUpdates() {
                     : QStringLiteral("Tinexus OS is up to date (v%1)").arg(coreVer);
             }
         }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, msg, isErr, avail]() {
-            if (!self) return;
-            self->m_updateChecking = false;
-            self->m_updatesAvailable = avail;
-            self->m_updateStatus = msg;
-            emit self->updateStateChanged();
-            emit self->toastRequested(msg, isErr);
-        }, Qt::QueuedConnection);
+        dispatch->post<AboutController>([msg, isErr, avail](AboutController* s) {
+            s->m_updateChecking = false;
+            s->m_updatesAvailable = avail;
+            s->m_updateStatus = msg;
+            emit s->updateStateChanged();
+            emit s->toastRequested(msg, isErr);
+        });
     }).detach();
 }
 
@@ -736,23 +726,21 @@ void AboutController::installUpdates() {
     m_updateStatus = QStringLiteral("Installing updates via APT...");
     emit updateStateChanged();
 
-    QPointer<AboutController> self(this);
-    const QString fallbackVer = m_platformVersion;
-    std::thread([self, fallbackVer]() {
+    auto dispatch = m_uiDispatch;
+    const int prevUpdates = m_updatesAvailable;
+    std::thread([dispatch, prevUpdates]() {
         const bool hasPkexec = QFileInfo::exists(QStringLiteral("/usr/bin/pkexec"));
         const bool hasHelper = QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-apt-upgrade"));
         if (!hasPkexec || !hasHelper) {
             const QString errMsg = !hasPkexec
                 ? QStringLiteral("Cannot install updates: /usr/bin/pkexec is missing")
                 : QStringLiteral("Cannot install updates: /usr/bin/tinexus-apt-upgrade is missing");
-            if (!self) return;
-            QMetaObject::invokeMethod(self, [self, errMsg]() {
-                if (!self) return;
-                self->m_updateInstalling = false;
-                self->m_updateStatus = errMsg;
-                emit self->updateStateChanged();
-                emit self->toastRequested(errMsg, true);
-            }, Qt::QueuedConnection);
+            dispatch->post<AboutController>([errMsg](AboutController* s) {
+                s->m_updateInstalling = false;
+                s->m_updateStatus = errMsg;
+                emit s->updateStateChanged();
+                emit s->toastRequested(errMsg, true);
+            });
             return;
         }
         QProcess upg;
@@ -760,7 +748,7 @@ void AboutController::installUpdates() {
                   {QStringLiteral("/usr/bin/tinexus-apt-upgrade")});
         QString msg;
         bool isErr = false;
-        int remaining = self ? self->m_updatesAvailable : 0;
+        int remaining = prevUpdates;
         if (!upg.waitForFinished(300000)) {
             upg.kill();
             msg = QStringLiteral("Update installation timed out");
@@ -775,15 +763,13 @@ void AboutController::installUpdates() {
             msg = QStringLiteral("Update failed (exit %1)").arg(upg.exitCode());
             isErr = true;
         }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, msg, isErr, remaining]() {
-            if (!self) return;
-            self->m_updateInstalling = false;
-            self->m_updatesAvailable = remaining;
-            self->m_updateStatus = msg;
-            emit self->updateStateChanged();
-            emit self->toastRequested(msg, isErr);
-        }, Qt::QueuedConnection);
+        dispatch->post<AboutController>([msg, isErr, remaining](AboutController* s) {
+            s->m_updateInstalling = false;
+            s->m_updatesAvailable = remaining;
+            s->m_updateStatus = msg;
+            emit s->updateStateChanged();
+            emit s->toastRequested(msg, isErr);
+        });
     }).detach();
 }
 

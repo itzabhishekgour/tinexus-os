@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "AsyncUiDispatch.hpp"
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -123,6 +124,7 @@ private:
     QDBusMessage m_pendingAgentMsg;
 
     std::shared_ptr<std::atomic<bool>> m_busy{std::make_shared<std::atomic<bool>>(false)};
+    std::shared_ptr<AsyncUiDispatch> m_uiDispatch{std::make_shared<AsyncUiDispatch>(this)};
 };
 
 } // namespace tinexus::settings_ui

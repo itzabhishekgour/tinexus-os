@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "AsyncUiDispatch.hpp"
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -15,7 +16,7 @@ class UsersController : public QObject {
 
 public:
     explicit UsersController(QObject* parent = nullptr);
-    ~UsersController() override = default;
+    ~UsersController() override { m_uiDispatch->invalidate(); }
 
     QVariantList users() const { return m_users; }
     QString currentUser() const { return m_currentUser; }
@@ -36,6 +37,7 @@ signals:
 private:
     QVariantList m_users;
     QString m_currentUser;
+    std::shared_ptr<AsyncUiDispatch> m_uiDispatch{std::make_shared<AsyncUiDispatch>(this)};
 };
 
 } // namespace tinexus::settings_ui

@@ -83,6 +83,7 @@ if(Qt6_FOUND)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     )
     target_include_directories(test-settings-bridge-critical PRIVATE include qt ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/ipcd/include)
+    target_compile_definitions(test-settings-bridge-critical PRIVATE TINEXUS_SRC_DIR="${CMAKE_SOURCE_DIR}")
     target_link_libraries(test-settings-bridge-critical PRIVATE
         tinexus_common
         tinexus-guard
@@ -102,6 +103,7 @@ if(Qt6_FOUND)
     endif()
     add_test(NAME test_settings_toml_scoping COMMAND test-settings-bridge-critical toml-scoping)
     add_test(NAME test_settings_load_no_rewrite COMMAND test-settings-bridge-critical load-no-rewrite)
+    add_test(NAME test_settings_async_safety COMMAND test-settings-bridge-critical async-safety)
 
     # Qt6 Visual Test Renderers
     add_executable(test-settings-render

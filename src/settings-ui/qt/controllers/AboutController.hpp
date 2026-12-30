@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "AsyncUiDispatch.hpp"
 #include <QObject>
 #include <QString>
 
@@ -58,7 +59,7 @@ class AboutController : public QObject {
 
 public:
     explicit AboutController(QObject* parent = nullptr);
-    ~AboutController() override = default;
+    ~AboutController() override { m_uiDispatch->invalidate(); }
 
     QString osVersion() const { return m_osVersion; }
     QString osName() const { return m_osName; }
@@ -175,6 +176,7 @@ private:
     bool m_updateInstalling{false};
     int m_updatesAvailable{0};
     QString m_updateStatus{"System software status: Ready to check"};
+    std::shared_ptr<AsyncUiDispatch> m_uiDispatch{std::make_shared<AsyncUiDispatch>(this)};
 };
 
 } // namespace tinexus::settings_ui

@@ -31,17 +31,16 @@ AudioController::AudioController(QObject* parent)
         }
         const int target = m_pendingVolume;
         m_pendingVolume = -1;
-        QPointer<AudioController> self(this);
+        auto dispatch = m_uiDispatch;
         auto busy = m_audioBusy;
-        std::thread([self, busy, target]() {
+        std::thread([dispatch, busy, target]() {
             hardware::AudioUtils::set_volume_percent(target, /*persist=*/true, /*throttle=*/false);
             busy->store(false);
-            if (!self) return;
-            QMetaObject::invokeMethod(self, [self]() {
-                if (self && self->m_pendingVolume >= 0) {
-                    self->m_volumeApplyTimer.start(0);
+            dispatch->post<AudioController>([](AudioController* s) {
+                if (s->m_pendingVolume >= 0) {
+                    s->m_volumeApplyTimer.start(0);
                 }
-            }, Qt::QueuedConnection);
+            });
         }).detach();
     });
 
@@ -72,20 +71,18 @@ void AudioController::setMuted(bool isMuted) {
     emit toastRequested(m_muted ? QStringLiteral("Audio output muted") : QStringLiteral("Audio output unmuted"), false);
     emit settingModified(QStringLiteral("muted"), isMuted);
 
-    QPointer<AudioController> self(this);
-    std::thread([self, isMuted]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch, isMuted]() {
         if (hardware::AudioUtils::is_muted() != isMuted) {
             hardware::AudioUtils::toggle_mute(/*persist=*/true);
         }
         const bool actualMuted = hardware::AudioUtils::is_muted();
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, actualMuted]() {
-            if (!self) return;
-            if (self->m_muted != actualMuted) {
-                self->m_muted = actualMuted;
-                emit self->mutedChanged();
+        dispatch->post<AudioController>([actualMuted](AudioController* s) {
+            if (s->m_muted != actualMuted) {
+                s->m_muted = actualMuted;
+                emit s->mutedChanged();
             }
-        }, Qt::QueuedConnection);
+        });
     }).detach();
 }
 
@@ -96,17 +93,15 @@ void AudioController::setOutputDevice(int index) {
     emit toastRequested(QStringLiteral("Audio output routed to: ") + m_outputDevices.at(index), false);
     emit settingModified(QStringLiteral("output_device_index"), index);
 
-    QPointer<AudioController> self(this);
-    std::thread([self, index]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch, index]() {
         hardware::AudioUtils::set_output_device_by_index(index);
         const int curVol = hardware::AudioUtils::get_volume_percent();
         const bool curMuted = hardware::AudioUtils::is_muted();
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, curVol, curMuted]() {
-            if (!self) return;
-            if (self->m_volume != curVol) { self->m_volume = curVol; emit self->volumeChanged(); }
-            if (self->m_muted != curMuted) { self->m_muted = curMuted; emit self->mutedChanged(); }
-        }, Qt::QueuedConnection);
+        dispatch->post<AudioController>([curVol, curMuted](AudioController* s) {
+            if (s->m_volume != curVol) { s->m_volume = curVol; emit s->volumeChanged(); }
+            if (s->m_muted != curMuted) { s->m_muted = curMuted; emit s->mutedChanged(); }
+        });
     }).detach();
 }
 
@@ -125,19 +120,18 @@ void AudioController::setInputMuted(bool isMuted) {
     if (m_inputMuted == isMuted) return;
     m_inputMuted = isMuted;
     emit inputMutedChanged();
-    QPointer<AudioController> self(this);
-    std::thread([self, isMuted]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch, isMuted]() {
         if (hardware::AudioUtils::is_input_muted() != isMuted) {
             hardware::AudioUtils::toggle_input_mute();
         }
         const bool actual = hardware::AudioUtils::is_input_muted();
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, actual]() {
-            if (self && self->m_inputMuted != actual) {
-                self->m_inputMuted = actual;
-                emit self->inputMutedChanged();
+        dispatch->post<AudioController>([actual](AudioController* s) {
+            if (s->m_inputMuted != actual) {
+                s->m_inputMuted = actual;
+                emit s->inputMutedChanged();
             }
-        }, Qt::QueuedConnection);
+        });
     }).detach();
 }
 
@@ -152,57 +146,53 @@ void AudioController::setInputDevice(int index) {
 }
 
 void AudioController::refreshAudioDevices() {
-    QPointer<AudioController> self(this);
-    std::thread([self]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch]() {
         auto outDevs = hardware::AudioUtils::get_output_devices();
         int outIdx = hardware::AudioUtils::get_current_output_device_index();
         auto inDevs = hardware::AudioUtils::get_input_devices();
         int inIdx = hardware::AudioUtils::get_current_input_device_index();
 
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, outDevs, outIdx, inDevs, inIdx]() {
-            if (!self) return;
+        dispatch->post<AudioController>([outDevs, outIdx, inDevs, inIdx](AudioController* s) {
             QStringList outList;
             for (const auto& d : outDevs) outList.append(QString::fromStdString(d));
-            self->m_hasOutputDevices = !outList.isEmpty();
+            s->m_hasOutputDevices = !outList.isEmpty();
             if (outList.isEmpty()) outList.append(QStringLiteral("Default Audio Output"));
-            self->m_outputDevices = outList;
-            self->m_currentOutputIndex = std::clamp(outIdx, 0, static_cast<int>(outList.size() - 1));
-            emit self->outputDevicesChanged();
-            emit self->outputDeviceChanged();
+            s->m_outputDevices = outList;
+            s->m_currentOutputIndex = std::clamp(outIdx, 0, static_cast<int>(outList.size() - 1));
+            emit s->outputDevicesChanged();
+            emit s->outputDeviceChanged();
 
             QStringList inList;
             for (const auto& d : inDevs) inList.append(QString::fromStdString(d));
-            self->m_hasInputDevices = !inList.isEmpty();
+            s->m_hasInputDevices = !inList.isEmpty();
             if (inList.isEmpty()) inList.append(QStringLiteral("No Audio Input Devices Available"));
-            self->m_inputDevices = inList;
-            self->m_currentInputIndex = std::clamp(inIdx, 0, static_cast<int>(inList.size() - 1));
-            emit self->inputDevicesChanged();
-            emit self->inputDeviceChanged();
-        }, Qt::QueuedConnection);
+            s->m_inputDevices = inList;
+            s->m_currentInputIndex = std::clamp(inIdx, 0, static_cast<int>(inList.size() - 1));
+            emit s->inputDevicesChanged();
+            emit s->inputDeviceChanged();
+        });
     }).detach();
 }
 
 void AudioController::syncAudioState() {
     if (m_audioBusy->exchange(true)) return;
-    QPointer<AudioController> self(this);
+    auto dispatch = m_uiDispatch;
     auto busy = m_audioBusy;
-    std::thread([self, busy]() {
+    std::thread([dispatch, busy]() {
         const int curVol = hardware::AudioUtils::get_volume_percent();
         const bool curMuted = hardware::AudioUtils::is_muted();
         const int curInVol = hardware::AudioUtils::get_input_volume_percent();
         const bool curInMuted = hardware::AudioUtils::is_input_muted();
         busy->store(false);
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, curVol, curMuted, curInVol, curInMuted]() {
-            if (!self) return;
-            if (self->m_pendingVolume < 0) {
-                if (self->m_volume != curVol) { self->m_volume = curVol; emit self->volumeChanged(); }
-                if (self->m_muted != curMuted) { self->m_muted = curMuted; emit self->mutedChanged(); }
+        dispatch->post<AudioController>([curVol, curMuted, curInVol, curInMuted](AudioController* s) {
+            if (s->m_pendingVolume < 0) {
+                if (s->m_volume != curVol) { s->m_volume = curVol; emit s->volumeChanged(); }
+                if (s->m_muted != curMuted) { s->m_muted = curMuted; emit s->mutedChanged(); }
             }
-            if (self->m_inputVolume != curInVol) { self->m_inputVolume = curInVol; emit self->inputVolumeChanged(); }
-            if (self->m_inputMuted != curInMuted) { self->m_inputMuted = curInMuted; emit self->inputMutedChanged(); }
-        }, Qt::QueuedConnection);
+            if (s->m_inputVolume != curInVol) { s->m_inputVolume = curInVol; emit s->inputVolumeChanged(); }
+            if (s->m_inputMuted != curInMuted) { s->m_inputMuted = curInMuted; emit s->inputMutedChanged(); }
+        });
     }).detach();
 }
 

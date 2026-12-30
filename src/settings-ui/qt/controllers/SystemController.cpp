@@ -141,8 +141,8 @@ SystemController::SystemController(QObject* parent)
 }
 
 void SystemController::refreshPowerStatus() {
-    QPointer<SystemController> self(this);
-    std::thread([self]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch]() {
         int profileIdx = 1;
         bool resolved = false;
         if (fs::exists("/usr/bin/powerprofilesctl")) {
@@ -241,19 +241,17 @@ void SystemController::refreshPowerStatus() {
             } catch (...) {}
         }
 
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, profileIdx, hasBat, pct, stateStr, onBat]() {
-            if (!self) return;
-            if (!self->m_profileLoadedFromConfig) {
-                self->m_powerProfileIndex = profileIdx;
-                emit self->powerProfileIndexChanged();
+        dispatch->post<SystemController>([profileIdx, hasBat, pct, stateStr, onBat](SystemController* s) {
+            if (!s->m_profileLoadedFromConfig) {
+                s->m_powerProfileIndex = profileIdx;
+                emit s->powerProfileIndexChanged();
             }
-            self->m_hasBattery = hasBat;
-            self->m_batteryPercent = pct;
-            self->m_batteryState = stateStr;
-            self->m_onBattery = onBat;
-            emit self->batteryStatusChanged();
-        }, Qt::QueuedConnection);
+            s->m_hasBattery = hasBat;
+            s->m_batteryPercent = pct;
+            s->m_batteryState = stateStr;
+            s->m_onBattery = onBat;
+            emit s->batteryStatusChanged();
+        });
     }).detach();
 }
 
@@ -284,7 +282,6 @@ void SystemController::applyLoadedPowerProfile(int index) {
 
     const char* sys_modes[] = {"low-power", "balanced", "performance"};
     const char* ctl_modes[] = {"power-saver", "balanced", "performance"};
-    QPointer<SystemController> self(this);
     std::thread([index, sys_modes, ctl_modes]() {
         bool ok = set_dbus_power_profile(ctl_modes[index]);
         if (!ok && fs::exists("/usr/bin/powerprofilesctl")) {
@@ -322,11 +319,11 @@ void SystemController::setPowerProfileIndex(int index) {
     const char* sys_modes[] = {"low-power", "balanced", "performance"};
     const char* ctl_modes[] = {"power-saver", "balanced", "performance"};
 
-    QPointer<SystemController> self(this);
+    auto dispatch = m_uiDispatch;
     const QString label = QString::fromLatin1(profiles[index]);
     const QString ctl = QString::fromLatin1(ctl_modes[index]);
     const QString sysMode = QString::fromLatin1(sys_modes[index]);
-    std::thread([self, index, label, ctl, sysMode]() {
+    std::thread([dispatch, index, label, ctl, sysMode]() {
         QString backendUsed;
         if (set_dbus_power_profile(ctl.toLatin1().constData())) {
             backendUsed = QStringLiteral("PowerProfiles");
@@ -354,21 +351,19 @@ void SystemController::setPowerProfileIndex(int index) {
             fs::exists("/sys/firmware/acpi/platform_profile") ||
             fs::exists("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
 
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, label, backendUsed, hasAnyKernelControl]() {
-            if (!self) return;
+        dispatch->post<SystemController>([label, backendUsed, hasAnyKernelControl](SystemController* s) {
             if (!backendUsed.isEmpty()) {
-                emit self->toastRequested(
+                emit s->toastRequested(
                     QStringLiteral("Energy mode set to %1 (%2)").arg(label, backendUsed), false);
             } else if (!hasAnyKernelControl) {
-                emit self->toastRequested(
+                emit s->toastRequested(
                     QStringLiteral("Energy mode set to %1").arg(label), false);
             } else {
-                emit self->toastRequested(
+                emit s->toastRequested(
                     QStringLiteral("Saved Energy mode (%1); kernel profile requires elevated permissions").arg(label),
                     true);
             }
-        }, Qt::QueuedConnection);
+        });
     }).detach();
 }
 
