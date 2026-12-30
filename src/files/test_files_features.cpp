@@ -353,15 +353,15 @@ int main(int argc, char* argv[]) {
 
     // Dragging inside empty toolbar/breadcrumb area >= 5px must NOT open addressBarEditMode
     win->setProperty("addressBarEditMode", false);
-    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(330, 25));
-    QTest::mouseMove(win, QPoint(350, 25));
-    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(350, 25));
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(410, 25));
+    QTest::mouseMove(win, QPoint(430, 25));
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(430, 25));
     QTest::qWait(30);
     CHECK_TRUE(!win->property("addressBarEditMode").toBool());
 
     // Clean click (< 5px movement) inside empty breadcrumb area opens addressBarEditMode
-    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(330, 25));
-    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(330, 25));
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(410, 25));
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(410, 25));
     QTest::qWait(30);
     CHECK_TRUE(win->property("addressBarEditMode").toBool());
     win->setProperty("addressBarEditMode", false);
