@@ -893,6 +893,7 @@ Window {
                     objectName: "viewportArea"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    clip: true
                     focus: true
 
                     Keys.onPressed: function(event) {
@@ -944,10 +945,18 @@ Window {
                         return null;
                     }
 
+                    function clampViewportX(x) {
+                        return Math.max(0, Math.min(viewportArea.width, x));
+                    }
+
+                    function clampViewportY(y) {
+                        return Math.max(0, Math.min(viewportArea.height, y));
+                    }
+
                     function updateRubberBandRect() {
                         var flick = currentRubberFlick();
-                        var curX = lastRubberViewportX;
-                        var curY = lastRubberViewportY;
+                        var curX = clampViewportX(lastRubberViewportX);
+                        var curY = clampViewportY(lastRubberViewportY);
                         var startX = rubberBand.startX;
                         var startY = rubberBand.startY;
                         if (flick && flick.contentItem) {
@@ -957,10 +966,12 @@ Window {
                         }
                         rubberBand.startX = startX;
                         rubberBand.startY = startY;
-                        rubberBand.x = Math.min(startX, curX);
-                        rubberBand.y = Math.min(startY, curY);
-                        rubberBand.width = Math.abs(curX - startX);
-                        rubberBand.height = Math.abs(curY - startY);
+                        var visStartX = clampViewportX(startX);
+                        var visStartY = clampViewportY(startY);
+                        rubberBand.x = Math.min(visStartX, curX);
+                        rubberBand.y = Math.min(visStartY, curY);
+                        rubberBand.width = Math.abs(curX - visStartX);
+                        rubberBand.height = Math.abs(curY - visStartY);
                     }
 
                     function beginRubberBandInternal(flick, isCol, colItems, srcItem, localX, localY, modifiers) {
@@ -1026,12 +1037,21 @@ Window {
                         var flick = currentRubberFlick();
                         if (!flick || !flick.contentItem) return;
 
-                        // Map rubberBand rect directly into flick.contentItem coordinates
-                        var rbTopLeft = viewportArea.mapToItem(flick.contentItem, rubberBand.x, rubberBand.y);
-                        var rbLeft = rbTopLeft.x;
-                        var rbTop = rbTopLeft.y;
-                        var rbRight = rbLeft + rubberBand.width;
-                        var rbBottom = rbTop + rubberBand.height;
+                        // Compute selection in flick.contentItem coordinates using anchor and clamped cursor
+                        // so dragging over the sidebar never expands selection outside the view,
+                        // while scrolled-past items between anchor and cursor stay selected.
+                        var curVpX = clampViewportX(lastRubberViewportX);
+                        var curVpY = clampViewportY(lastRubberViewportY);
+                        var anchorInContentX = rubberAnchorContentX;
+                        var anchorInContentY = rubberAnchorContentY;
+                        var curInContent = viewportArea.mapToItem(flick.contentItem, curVpX, curVpY);
+                        var rbLeft = Math.min(anchorInContentX, curInContent.x);
+                        var rbTop = Math.min(anchorInContentY, curInContent.y);
+                        var rbRight = Math.max(anchorInContentX, curInContent.x);
+                        var rbBottom = Math.max(anchorInContentY, curInContent.y);
+                        if (rbRight < 0 || rbBottom < 0 || rbLeft > Math.max(flick.width, flick.contentWidth)) {
+                            rbLeft = -2; rbRight = -1; rbTop = -2; rbBottom = -1;
+                        }
                         var hits = [];
 
                         if (activeRubberIsColumn && activeRubberItems) {
@@ -1103,11 +1123,11 @@ Window {
                     function updateRubberBand(srcItem, localX, localY) {
                         if (!rubberBand.visible) return;
                         var pt = srcItem.mapToItem(viewportArea, localX, localY);
-                        lastRubberViewportX = pt.x;
-                        lastRubberViewportY = pt.y;
+                        lastRubberViewportX = clampViewportX(pt.x);
+                        lastRubberViewportY = clampViewportY(pt.y);
                         updateRubberBandRect();
 
-                        // Proportional edge auto-scroll across all 4 views
+                        // Proportional edge auto-scroll across all 4 views (uses unclamped raw pt for speed)
                         var flick = currentRubberFlick();
                         rubberScrollSpeedX = 0;
                         rubberScrollSpeedY = 0;
@@ -1162,8 +1182,8 @@ Window {
                             }
                         }
                         var pt = srcItem.mapToItem(viewportArea, localX, localY);
-                        lastRubberViewportX = pt.x;
-                        lastRubberViewportY = pt.y;
+                        lastRubberViewportX = clampViewportX(pt.x);
+                        lastRubberViewportY = clampViewportY(pt.y);
                         updateRubberBandRect();
                         if (changed || rubberDragActive || rubberBand.width > 4 || rubberBand.height > 4) {
                             rubberDragActive = true;
