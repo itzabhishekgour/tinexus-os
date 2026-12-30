@@ -25,8 +25,15 @@ ApplicationWindow {
     property real pageTransitionOpacity: 1.0
     property real pageTransitionOffsetX: 0.0
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property bool reduceMotion: (typeof bridge !== "undefined" && bridge.reducedMotion === true)
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property var activePageItem: (contentStack.currentIndex >= 0 && contentStack.currentIndex < contentStack.children.length)
+                                          ? contentStack.children[contentStack.currentIndex] : null
+    readonly property bool inSubPage: (activePageItem && activePageItem.subPageDepth !== undefined && activePageItem.subPageDepth > 1)
+    readonly property string activeSubTitle: (inSubPage && activePageItem.subPageTitle !== undefined)
+                                             ? String(activePageItem.subPageTitle) : ""
+    readonly property bool canGoBack: inSubPage || window.historyIndex > 0
 
     Component.onCompleted: {
         if (typeof bridge !== "undefined") {
@@ -75,17 +82,17 @@ ApplicationWindow {
         NumberAnimation {
             target: window
             property: "pageTransitionOpacity"
-            from: 0.0
+            from: window.reduceMotion ? 1.0 : 0.0
             to: 1.0
-            duration: 150
+            duration: window.reduceMotion ? 0 : 160
             easing.type: Easing.OutCubic
         }
         NumberAnimation {
             target: window
             property: "pageTransitionOffsetX"
-            from: window.navDirection * 14.0
+            from: window.reduceMotion ? 0.0 : (window.navDirection * 18.0)
             to: 0.0
-            duration: 150
+            duration: window.reduceMotion ? 0 : 160
             easing.type: Easing.OutCubic
         }
     }
@@ -94,6 +101,12 @@ ApplicationWindow {
         target: bridge
         function onCurrentPageChanged() {
             toastBanner.opacity = 0.0
+            for (var i = 0; i < contentStack.children.length; ++i) {
+                var child = contentStack.children[i]
+                if (child && typeof child.resetSubPage === "function" && i !== bridge.currentPage) {
+                    child.resetSubPage()
+                }
+            }
             if (!internalNav) navDirection = 1.0
             pageEnterAnim.restart()
             if (internalNav) return
@@ -107,6 +120,10 @@ ApplicationWindow {
     }
 
     function goBack() {
+        if (window.inSubPage && window.activePageItem && typeof window.activePageItem.popSubPage === "function") {
+            window.activePageItem.popSubPage()
+            return
+        }
         if (historyIndex > 0) {
             historyIndex--
             navDirection = -1.0
@@ -132,6 +149,21 @@ ApplicationWindow {
         enabled: !window.reportOpen && !wifiModal.open && !wallpaperPickerModal.open &&
                  (typeof bridge === "undefined" || !bridge.recordingShortcutAction || bridge.recordingShortcutAction.length === 0)
         onActivated: sidebar.focusSearch()
+    }
+
+    Shortcut {
+        sequences: ["Alt+Left", "Backspace"]
+        enabled: window.inSubPage && !window.reportOpen && !wifiModal.open && !wallpaperPickerModal.open &&
+                 !(window.activeFocusItem && (window.activeFocusItem.hasOwnProperty("cursorPosition"))) &&
+                 (typeof bridge === "undefined" || !bridge.recordingShortcutAction || bridge.recordingShortcutAction.length === 0)
+        onActivated: window.goBack()
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Cancel]
+        enabled: window.inSubPage && !window.reportOpen && !wifiModal.open && !wallpaperPickerModal.open &&
+                 (typeof bridge === "undefined" || !bridge.recordingShortcutAction || bridge.recordingShortcutAction.length === 0)
+        onActivated: window.goBack()
     }
 
     // ── Main Rounded Window Frame ──────────────────────────────────────────
@@ -195,14 +227,14 @@ ApplicationWindow {
                                     width: 24
                                     height: 24
                                     radius: 6
-                                    activeFocusOnTab: window.historyIndex > 0
+                                    activeFocusOnTab: window.canGoBack
                                     Accessible.role: Accessible.Button
-                                    Accessible.name: qsTr("Back")
+                                    Accessible.name: window.inSubPage ? qsTr("Back to %1").arg(window.getPageTitle(typeof bridge !== "undefined" ? bridge.currentPage : 0)) : qsTr("Back")
                                     color: backArea.pressed ? window.pal.pressedFill : (backArea.containsMouse ? window.pal.hoverFill : "transparent")
                                     border.color: backBtn.activeFocus ? window.acc.focus_ring : "transparent"
                                     border.width: backBtn.activeFocus ? 2 : 0
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                                    opacity: window.historyIndex > 0 ? 1.0 : 0.45
+                                    opacity: window.canGoBack ? 1.0 : 0.42
 
                                     Keys.onReturnPressed: (event) => { window.goBack(); event.accepted = true }
                                     Keys.onEnterPressed: (event) => { window.goBack(); event.accepted = true }
@@ -222,7 +254,7 @@ ApplicationWindow {
                                         id: backArea
                                         anchors.fill: parent
                                         hoverEnabled: true
-                                        cursorShape: window.historyIndex > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        cursorShape: window.canGoBack ? Qt.PointingHandCursor : Qt.ArrowCursor
                                         onClicked: window.goBack()
                                     }
                                 }
@@ -232,7 +264,8 @@ ApplicationWindow {
                                     width: 24
                                     height: 24
                                     radius: 6
-                                    activeFocusOnTab: window.historyIndex < window.navHistory.length - 1
+                                    visible: !window.inSubPage
+                                    activeFocusOnTab: !window.inSubPage && window.historyIndex < window.navHistory.length - 1
                                     Accessible.role: Accessible.Button
                                     Accessible.name: qsTr("Forward")
                                     color: fwdArea.pressed ? window.pal.pressedFill : (fwdArea.containsMouse ? window.pal.hoverFill : "transparent")
@@ -265,14 +298,57 @@ ApplicationWindow {
                                 }
                             }
 
-                            Text {
-                                text: window.getPageTitle(typeof bridge !== "undefined" ? bridge.currentPage : 0)
-                                color: window.pal.textPrimary
-                                font.pixelSize: Theme.sp(15)
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideRight
+                            RowLayout {
                                 Layout.fillWidth: true
                                 Layout.alignment: Qt.AlignVCenter
+                                spacing: 6
+
+                                Text {
+                                    id: headerRootTitle
+                                    text: window.getPageTitle(typeof bridge !== "undefined" ? bridge.currentPage : 0)
+                                    color: window.inSubPage
+                                           ? (crumbParentArea.containsMouse ? window.pal.textPrimary : window.pal.textSecondary)
+                                           : window.pal.textPrimary
+                                    font.pixelSize: Theme.sp(15)
+                                    font.weight: window.inSubPage ? Font.Medium : Font.DemiBold
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: window.inSubPage ? 190 : 520
+
+                                    MouseArea {
+                                        id: crumbParentArea
+                                        anchors.fill: parent
+                                        enabled: window.inSubPage
+                                        hoverEnabled: window.inSubPage
+                                        cursorShape: window.inSubPage ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: if (window.inSubPage) window.goBack()
+                                    }
+                                }
+
+                                Image {
+                                    visible: window.inSubPage && window.activeSubTitle.length > 0
+                                    Layout.preferredWidth: 11
+                                    Layout.preferredHeight: 11
+                                    sourceSize: Qt.size(22, 22)
+                                    source: "image://tinexus/go-next-symbolic?color=" + encodeURIComponent(window.pal.textSecondary)
+                                    fillMode: Image.PreserveAspectFit
+                                    opacity: 0.65
+                                    Accessible.ignored: true
+                                }
+
+                                Text {
+                                    visible: window.inSubPage && window.activeSubTitle.length > 0
+                                    text: window.activeSubTitle
+                                    color: window.pal.textPrimary
+                                    font.pixelSize: Theme.sp(15)
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Item {
+                                    visible: !window.inSubPage || window.activeSubTitle.length === 0
+                                    Layout.fillWidth: true
+                                }
                             }
 
                             WindowControls {
@@ -297,6 +373,13 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.BackButton
+                            onClicked: window.goBack()
+                            z: 10
+                        }
 
                         StackLayout {
                             id: contentStack
