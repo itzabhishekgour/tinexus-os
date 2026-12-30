@@ -63,6 +63,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(tinexus::files::FileEntryListModel* fileModel READ fileModel CONSTANT)
     Q_PROPERTY(QVariantList columnsData READ columnsData NOTIFY columnsDataChanged)
     Q_PROPERTY(int columnsVersion READ columnsVersion NOTIFY columnsDataChanged)
+    Q_PROPERTY(int columnCount READ columnCount NOTIFY columnsCountChanged)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY navigationChanged)
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY navigationChanged)
     Q_PROPERTY(int itemCount READ itemCount NOTIFY fileListChanged)
@@ -168,6 +169,10 @@ public:
     FileEntryListModel* fileModel() { return &m_fileModel; }
     QVariantList columnsData() const { return m_columnsData; }
     int columnsVersion() const { return m_columnsVersion; }
+    int columnCount() const { return static_cast<int>(m_columnModels.size()); }
+    Q_INVOKABLE QAbstractListModel* columnModelAt(int colIdx) const;
+    Q_INVOKABLE QString columnPathAt(int colIdx) const;
+    Q_INVOKABLE QVariantList columnItemsAt(int colIdx) const;
     bool canGoBack() const { return m_historyIndex > 0; }
     bool canGoForward() const { return m_historyIndex + 1 < static_cast<int>(m_history.size()); }
     int itemCount() const { return m_fileModel.count(); }
@@ -416,6 +421,7 @@ signals:
     void fileListChanged();
     void fileListRevisionChanged();
     void columnsDataChanged();
+    void columnsCountChanged();
     void navigationChanged();
     void viewModeChanged();
     void selectedPathChanged();
@@ -465,6 +471,8 @@ signals:
 private:
     void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true, bool preserveSelection = false);
     void rebuildColumnsData();
+    std::vector<FileEntryRecord> getFolderEntryRecords(const QString& folderPath) const;
+    void ensureColumnModelCount(int count);
     FileEntryRecord buildEntryRecord(const QFileInfo& info, const QString& relativePath = QString()) const;
     void loadFolderViewPrefs();
     void saveFolderViewPrefs() const;
@@ -527,6 +535,7 @@ private:
     std::vector<FileEntryRecord> m_dirEntries;
     std::vector<FileEntryRecord> m_searchEntries;
     QVariantList m_columnsData;
+    std::vector<std::unique_ptr<FileEntryListModel>> m_columnModels;
     int m_activeColumnIndex{0};
     std::vector<QString> m_history;
     int m_historyIndex{-1};

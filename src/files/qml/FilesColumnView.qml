@@ -18,7 +18,8 @@ RowLayout {
         if (!colRepeater || colRepeater.count <= 0) return null;
         var wrap = colRepeater.itemAt(colRepeater.count - 1);
         if (!wrap) return null;
-        return { list: wrap.colListRef, items: wrap.colData ? (wrap.colData.items || []) : [] };
+        var items = (typeof bridge !== "undefined") ? bridge.columnItemsAt(wrap.colIdx) : [];
+        return { list: wrap.colListRef, items: items };
     }
 
     spacing: 0
@@ -40,10 +41,25 @@ RowLayout {
 
         ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
 
+        ListModel {
+            id: colIndexModel
+        }
+
+        function syncColumnIndexModel() {
+            var target = (typeof bridge !== "undefined") ? bridge.columnCount : 0;
+            while (colIndexModel.count < target) {
+                colIndexModel.append({ idx: colIndexModel.count });
+            }
+            while (colIndexModel.count > target) {
+                colIndexModel.remove(colIndexModel.count - 1, 1);
+            }
+        }
+
         Component.onCompleted: {
             if (contentItem && "interactive" in contentItem) {
                 contentItem.interactive = false;
             }
+            syncColumnIndexModel();
         }
 
         MouseArea {
@@ -78,6 +94,9 @@ RowLayout {
 
         Connections {
             target: typeof bridge !== "undefined" ? bridge : null
+            function onColumnsCountChanged() {
+                colScrollView.syncColumnIndexModel();
+            }
             function onColumnsDataChanged() {
                 Qt.callLater(function() {
                     if (colRow.width > colScrollView.width) {
@@ -103,12 +122,11 @@ RowLayout {
 
             Repeater {
                 id: colRepeater
-                model: typeof bridge !== "undefined" ? bridge.columnsData : []
+                model: colIndexModel
 
                 delegate: Item {
                     id: colWrap
-                    readonly property var colData: modelData
-                    readonly property int colIdx: colData.columnIndex
+                    readonly property int colIdx: model.idx
                     readonly property alias colListRef: colList
                     width: 210
                     height: parent.height
@@ -131,7 +149,7 @@ RowLayout {
                         spacing: 2
                         interactive: false
                         reuseItems: true
-                        model: colData.items || []
+                        model: typeof bridge !== "undefined" ? bridge.columnModelAt(colWrap.colIdx) : null
                         boundsBehavior: Flickable.StopAtBounds
 
                         MouseArea {
@@ -148,7 +166,8 @@ RowLayout {
                                 if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
                                 else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                 if (mouse.button === Qt.LeftButton && columnsRoot.viewportArea) {
-                                    columnsRoot.viewportArea.beginRubberBandColumn(colList, colData.items || [], colEmptyMouse, mouse.x, mouse.y, mouse.modifiers);
+                                    var colItems = (typeof bridge !== "undefined") ? bridge.columnItemsAt(colWrap.colIdx) : [];
+                                    columnsRoot.viewportArea.beginRubberBandColumn(colList, colItems, colEmptyMouse, mouse.x, mouse.y, mouse.modifiers);
                                 }
                             }
                             onPositionChanged: function(mouse) {
@@ -162,7 +181,8 @@ RowLayout {
                                     return;
                                 }
                                 if (mouse.button === Qt.RightButton) {
-                                    appWin.contextMenuTarget = colData.path ? colData.path : (typeof bridge !== "undefined" ? bridge.currentPath : "");
+                                    var colPath = (typeof bridge !== "undefined") ? bridge.columnPathAt(colWrap.colIdx) : "";
+                                    appWin.contextMenuTarget = colPath ? colPath : (typeof bridge !== "undefined" ? bridge.currentPath : "");
                                     appWin.contextMenuIsDir = true;
                                     appWin.contextMenuIsBg = true;
                                     var pt = colEmptyMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
@@ -199,7 +219,7 @@ RowLayout {
                             readonly property bool isItemSelected: {
                                 if (typeof bridge === "undefined") return false;
                                 const _sel = bridge.selectedPaths;
-                                return bridge.isSelected(modelData.path);
+                                return bridge.isSelected(model.path || "");
                             }
                             readonly property bool isSelected: isColCursor || isItemSelected
                             color: colDropTarget.activeDragHover
@@ -245,10 +265,10 @@ RowLayout {
                                 id: colDropTarget
                                 anchors.fill: parent
                                 z: 4
-                                enabled: modelData.isDir === true && typeof bridge !== "undefined" && !bridge.isInTrash
+                                enabled: model.isDir === true && typeof bridge !== "undefined" && !bridge.isInTrash
                                 appWin: columnsRoot.appWin
-                                targetPath: modelData.path || ""
-                                enableSpringLoad: modelData.isDir === true
+                                targetPath: model.path || ""
+                                enableSpringLoad: model.isDir === true
                                 openTargetOnSpring: false
                                 onSpringTriggered: {
                                     if (typeof bridge !== "undefined") {
@@ -271,10 +291,10 @@ RowLayout {
                                     FileVectorIcon {
                                         id: colIcon
                                         anchors.centerIn: parent
-                                        iconKind: modelData.iconKind
-                                        iconName: modelData.iconName ? modelData.iconName : ""
-                                        isDir: modelData.isDir
-                                        isSymLink: modelData.isSymLink === true
+                                        iconKind: model.iconKind || "file"
+                                        iconName: model.iconName ? model.iconName : ""
+                                        isDir: model.isDir === true
+                                        isSymLink: model.isSymLink === true
                                         iconSize: 16
                                     }
 
@@ -291,7 +311,7 @@ RowLayout {
                                         progress: {
                                             if (typeof bridge === "undefined") return -1.0;
                                             const _map = bridge.itemProgressMap;
-                                            return bridge.itemProgressFor(modelData.path);
+                                            return bridge.itemProgressFor(model.path || "");
                                         }
                                     }
                                 }
@@ -301,8 +321,8 @@ RowLayout {
                                     visible: !colInlineRename.visible
                                     textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                                     text: (typeof bridge !== "undefined" && bridge.isSearching)
-                                          ? appWin.highlightMatch(modelData.name, bridge.searchQuery)
-                                          : modelData.name
+                                          ? appWin.highlightMatch(model.name || "", bridge.searchQuery)
+                                          : (model.name || "")
                                     color: appWin.textPrimary
                                     font.pixelSize: 12
                                     font.weight: isSelected ? Font.DemiBold : Font.Normal
@@ -318,13 +338,13 @@ RowLayout {
                                     appWin: columnsRoot.appWin
                                     focusReturnTarget: columnsRoot.parent
                                     viewActive: typeof bridge !== "undefined" && bridge.currentViewMode === 2
-                                    itemPath: modelData.path || ""
-                                    itemName: modelData.name || ""
-                                    isDir: modelData.isDir === true
+                                    itemPath: model.path || ""
+                                    itemName: model.name || ""
+                                    isDir: model.isDir === true
                                 }
 
                                 TinexusVectorIcon {
-                                    visible: modelData.isDir
+                                    visible: model.isDir === true
                                     name: "chevron-right-small"
                                     size: 11
                                     color: isSelected ? appWin.accentColor : appWin.textMuted
@@ -337,7 +357,7 @@ RowLayout {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 preventStealing: true
-                                enabled: !colItemRect.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === modelData.path)
+                                enabled: !colItemRect.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === (model.path || ""))
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.ArrowCursor
                                 property real pressX: 0
@@ -361,7 +381,7 @@ RowLayout {
                                     if (dragArmed && (pressedButtons & Qt.LeftButton)) {
                                         if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
                                             dragArmed = false;
-                                            appWin.startItemDrag(modelData.path, mouse.modifiers, appWin);
+                                            appWin.startItemDrag(model.path || "", mouse.modifiers, appWin);
                                         }
                                     }
                                 }
@@ -375,8 +395,8 @@ RowLayout {
                                     else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.RightButton) {
                                         const win = appWin;
-                                        const targetPath = modelData.path;
-                                        const targetIsDir = modelData.isDir;
+                                        const targetPath = model.path || "";
+                                        const targetIsDir = model.isDir === true;
                                         const pt = cMouse.mapToItem(win.contentItem, mouse.x, mouse.y);
                                         win.contextMenuTarget = targetPath;
                                         win.contextMenuIsDir = targetIsDir;
@@ -388,24 +408,24 @@ RowLayout {
                                             bridge.selectColumnItem(colIdx, index);
                                         }
                                     } else {
-                                        // Hide menu before selectColumnItem()/openColumnItem() rebuilds this delegate.
+                                        // Hide menu before selectColumnItem()/openColumnItem() updates the column.
                                         appWin.contextMenuVisible = false;
                                         if (typeof bridge !== "undefined") {
                                             if (mouse.modifiers & Qt.ControlModifier) {
-                                                bridge.toggleSelectItem(modelData.path);
+                                                bridge.toggleSelectItem(model.path || "");
                                             } else if (mouse.modifiers & Qt.ShiftModifier) {
-                                                bridge.selectRange(modelData.path);
+                                                bridge.selectRange(model.path || "");
                                             } else {
                                                 const nowMs = Date.now();
                                                 const dblInt = (Qt.styleHints && Qt.styleHints.mouseDoubleClickInterval > 0)
                                                     ? Qt.styleHints.mouseDoubleClickInterval : 400;
-                                                if (columnsRoot.lastColClickPath === modelData.path &&
+                                                if (columnsRoot.lastColClickPath === (model.path || "") &&
                                                     (nowMs - columnsRoot.lastColClickMs) <= dblInt) {
                                                     columnsRoot.lastColClickPath = "";
                                                     columnsRoot.lastColClickMs = 0;
                                                     bridge.openColumnItem(colIdx, index);
                                                 } else {
-                                                    columnsRoot.lastColClickPath = modelData.path;
+                                                    columnsRoot.lastColClickPath = model.path || "";
                                                     columnsRoot.lastColClickMs = nowMs;
                                                     bridge.selectColumnItem(colIdx, index);
                                                 }
@@ -428,7 +448,7 @@ RowLayout {
             // Inline Preview Summary Column when a File is selected (Mockup 2)
             Item {
                 visible: columnsRoot.showInlineFileSummary
-                width: Math.max(210, colScrollView.width - ((typeof bridge !== "undefined" ? bridge.columnsData.length : 1) * 210))
+                width: Math.max(210, colScrollView.width - ((typeof bridge !== "undefined" ? bridge.columnCount : 1) * 210))
                 height: parent.height
 
                 Column {

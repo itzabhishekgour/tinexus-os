@@ -2103,15 +2103,65 @@ void FilesBridge::recordCurrentFolderPref() {
     saveFolderViewPrefs();
 }
 
+QAbstractListModel* FilesBridge::columnModelAt(int colIdx) const {
+    if (colIdx < 0 || colIdx >= static_cast<int>(m_columnModels.size())) return nullptr;
+    return m_columnModels[static_cast<size_t>(colIdx)].get();
+}
+
+QString FilesBridge::columnPathAt(int colIdx) const {
+    if (colIdx < 0 || colIdx >= m_columnsData.size()) return {};
+    return m_columnsData[colIdx].toMap().value(QStringLiteral("path")).toString();
+}
+
+QVariantList FilesBridge::columnItemsAt(int colIdx) const {
+    if (colIdx < 0 || colIdx >= static_cast<int>(m_columnsData.size())) return {};
+    return m_columnsData[colIdx].toMap().value(QStringLiteral("items")).toList();
+}
+
+void FilesBridge::ensureColumnModelCount(int count) {
+    const int target = std::max(0, count);
+    const int oldCount = static_cast<int>(m_columnModels.size());
+    if (oldCount == target) return;
+    if (oldCount < target) {
+        m_columnModels.reserve(static_cast<size_t>(target));
+        while (static_cast<int>(m_columnModels.size()) < target) {
+            m_columnModels.push_back(std::make_unique<FileEntryListModel>(this));
+        }
+    } else {
+        m_columnModels.resize(static_cast<size_t>(target));
+    }
+    emit columnsCountChanged();
+}
+
+std::vector<FileEntryRecord> FilesBridge::getFolderEntryRecords(const QString& folderPath) const {
+    std::vector<FileEntryRecord> recs;
+    QDir dir(folderPath);
+    if (!dir.exists()) return recs;
+
+    QDir::Filters filters = QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot;
+    if (m_showHiddenFiles) filters |= QDir::Hidden;
+    const QFileInfoList entries = dir.entryInfoList(filters, QDir::NoSort);
+    recs.reserve(static_cast<size_t>(entries.size()));
+    for (const auto& info : entries) {
+        recs.push_back(const_cast<FilesBridge*>(this)->buildEntryRecord(info));
+    }
+    sort_entry_records(recs, m_sortColumn, m_sortAscending);
+    return recs;
+}
+
 void FilesBridge::rebuildColumnsData() {
     m_columnsData.clear();
     m_activeColumnIndex = 0;
+    const auto& rootRecs = m_isSearching ? m_searchEntries : m_dirEntries;
+    ensureColumnModelCount(1);
+    m_columnModels[0]->resetEntries(rootRecs);
+
     QVariantMap rootCol;
     rootCol[QStringLiteral("columnIndex")] = 0;
     rootCol[QStringLiteral("path")] = m_currentPath;
     rootCol[QStringLiteral("dirName")] = m_isSearching ? QStringLiteral("Search Results") : currentDirName();
     rootCol[QStringLiteral("selectedIndex")] = -1;
-    rootCol[QStringLiteral("items")] = fileList();
+    rootCol[QStringLiteral("items")] = m_columnModels[0]->toVariantList();
     m_columnsData.append(rootCol);
     m_columnsVersion++;
     emit columnsDataChanged();
@@ -2147,14 +2197,18 @@ void FilesBridge::selectColumnItem(int colIdx, int itemIdx) {
     selectItem(targetPath);
 
     if (isDir) {
-        QVariantList subItems = getFolderContents(targetPath);
+        std::vector<FileEntryRecord> subRecs = getFolderEntryRecords(targetPath);
+        ensureColumnModelCount(colIdx + 2);
+        m_columnModels[static_cast<size_t>(colIdx + 1)]->resetEntries(subRecs);
         QVariantMap nextCol;
         nextCol[QStringLiteral("columnIndex")] = colIdx + 1;
         nextCol[QStringLiteral("path")] = targetPath;
         nextCol[QStringLiteral("dirName")] = item[QStringLiteral("name")].toString();
         nextCol[QStringLiteral("selectedIndex")] = -1;
-        nextCol[QStringLiteral("items")] = subItems;
+        nextCol[QStringLiteral("items")] = m_columnModels[static_cast<size_t>(colIdx + 1)]->toVariantList();
         newCols.append(nextCol);
+    } else {
+        ensureColumnModelCount(colIdx + 1);
     }
 
     m_columnsData = newCols;
@@ -5887,6 +5941,7 @@ void FilesBridge::reSortOpenColumnsInPlace() {
         rebuildColumnsData();
         return;
     }
+    ensureColumnModelCount(static_cast<int>(m_columnsData.size()));
     QVariantList updatedCols;
     updatedCols.reserve(m_columnsData.size());
     for (int i = 0; i < m_columnsData.size(); ++i) {
@@ -5898,17 +5953,14 @@ void FilesBridge::reSortOpenColumnsInPlace() {
         if (oldSelIdx >= 0 && oldSelIdx < oldItems.size()) {
             selectedPath = oldItems[oldSelIdx].toMap().value(QStringLiteral("path")).toString();
         }
-        QVariantList newItems = (i == 0 && m_isSearching) ? fileList() : getFolderContents(colPath);
-        int newSelIdx = -1;
-        if (!selectedPath.isEmpty()) {
-            for (int r = 0; r < newItems.size(); ++r) {
-                if (newItems[r].toMap().value(QStringLiteral("path")).toString() == selectedPath) {
-                    newSelIdx = r;
-                    break;
-                }
-            }
-        }
-        col[QStringLiteral("items")] = newItems;
+        std::vector<FileEntryRecord> newRecs = (i == 0)
+            ? (m_isSearching ? m_searchEntries : m_dirEntries)
+            : getFolderEntryRecords(colPath);
+        m_columnModels[static_cast<size_t>(i)]->resetEntries(newRecs);
+        const int newSelIdx = selectedPath.isEmpty()
+            ? -1
+            : m_columnModels[static_cast<size_t>(i)]->indexOfPath(selectedPath);
+        col[QStringLiteral("items")] = m_columnModels[static_cast<size_t>(i)]->toVariantList();
         col[QStringLiteral("selectedIndex")] = newSelIdx;
         updatedCols.append(col);
     }
