@@ -355,6 +355,25 @@ static void test_scrollback_wide_resize_default_bg() {
     std::cout << "[PASS] test_scrollback_wide_resize_default_bg\n";
 }
 
+static void test_shrink_scrollback_fires_evicted() {
+    tinexus::terminal::TerminalEmulator emu(4, 40);
+    emu.set_max_scrollback(5000);
+    for (int i = 0; i < 1500; ++i) {
+        const std::string l = "row " + std::to_string(i) + "\r\n";
+        emu.write_input(l.c_str(), l.size());
+    }
+    const int before = emu.scrollback_size();
+    assert(before > 1000);
+    int evictedTotal = 0;
+    emu.on_scrollback_evicted = [&](int n) { evictedTotal += n; };
+    emu.set_max_scrollback(1000);
+    assert(emu.scrollback_size() == 1000);
+    assert(evictedTotal == before - 1000);
+    (void)before;
+    (void)evictedTotal;
+    std::cout << "[PASS] test_shrink_scrollback_fires_evicted\n";
+}
+
 int main() {
     test_scrollback_resize_no_hang();
     test_dirty_rects_bounded();
@@ -369,5 +388,6 @@ int main() {
     test_terminal_config_parser();
     test_abs_row_access_and_eviction();
     test_scrollback_wide_resize_default_bg();
+    test_shrink_scrollback_fires_evicted();
     return 0;
 }

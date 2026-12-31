@@ -379,11 +379,19 @@ void TerminalEmulator::clear_scrollback() {
 
 void TerminalEmulator::set_max_scrollback(int max_lines) {
     m_max_scrollback = std::clamp(max_lines, 1000, 100000);
+    int evicted = 0;
     while (static_cast<int>(m_scrollback.size()) > m_max_scrollback) {
         m_scrollback.pop_back();
+        ++evicted;
     }
     if (m_scroll_offset > static_cast<int>(m_scrollback.size())) {
         m_scroll_offset = static_cast<int>(m_scrollback.size());
+    }
+    if (evicted > 0) {
+        if (on_scrollback_evicted) {
+            on_scrollback_evicted(evicted);
+        }
+        mark_all_dirty();
     }
 }
 

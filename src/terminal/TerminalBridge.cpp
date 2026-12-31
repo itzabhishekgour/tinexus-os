@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QProcess>
@@ -201,9 +202,15 @@ TerminalBridge::TerminalBridge(QObject* parent)
     if (QFile::exists(termCfgFile)) {
         m_settingsWatcher.addPath(termCfgFile);
     }
-    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged, this, [this, settingsFile, termCfgFile](const QString&) {
-        reloadAppearance();
-        reloadTerminalConfig();
+    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged, this, [this, settingsFile, termCfgFile](const QString& changedPath) {
+        if (changedPath == settingsFile) {
+            reloadAppearance();
+        } else if (changedPath == termCfgFile) {
+            reloadTerminalConfig();
+        } else {
+            reloadAppearance();
+            reloadTerminalConfig();
+        }
         if (QFile::exists(settingsFile) && !m_settingsWatcher.files().contains(settingsFile)) {
             m_settingsWatcher.addPath(settingsFile);
         }
@@ -213,7 +220,19 @@ TerminalBridge::TerminalBridge(QObject* parent)
     });
     connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged, this, [this, settingsFile, termCfgFile](const QString&) {
         reloadAppearance();
-        reloadTerminalConfig();
+        // Only reload terminal.toml if its contents actually changed so editing
+        // settings.toml (e.g. theme/accent) never resets a running program's cursor.
+        const auto cfgPath = terminal_config_path();
+        std::string currentRaw;
+        if (!cfgPath.empty()) {
+            std::ifstream in(cfgPath);
+            if (in.is_open()) {
+                currentRaw.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            }
+        }
+        if (currentRaw != m_lastTermCfgRaw) {
+            reloadTerminalConfig();
+        }
         if (QFile::exists(settingsFile) && !m_settingsWatcher.files().contains(settingsFile)) {
             m_settingsWatcher.addPath(settingsFile);
         }
@@ -240,13 +259,15 @@ TerminalBridge::TerminalBridge(QObject* parent)
 void TerminalBridge::reloadAppearance() {
     const auto st = tinexus::common::load_appearance_settings();
     const bool nextDark = st.dark_mode;
+    const bool nextReduced = st.reduced_motion;
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const int nextIndex = st.accent_index;
     const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
     const bool themeChanged = (m_darkMode != nextDark);
-    if (themeChanged || m_accentColor != nextAccent ||
+    if (themeChanged || m_reducedMotion != nextReduced || m_accentColor != nextAccent ||
         m_accentIndex != nextIndex || m_accentBtnText != nextBtnText) {
         m_darkMode = nextDark;
+        m_reducedMotion = nextReduced;
         m_accentColor = nextAccent;
         m_accentIndex = nextIndex;
         m_accentBtnText = nextBtnText;
@@ -325,8 +346,54 @@ QString TerminalBridge::configPath() const {
     return QString::fromStdString(terminal_config_path().string());
 }
 
+QStringList TerminalBridge::availableMonoFonts() const {
+    QStringList out;
+    const QStringList families = QFontDatabase::families(QFontDatabase::Any);
+    for (const QString& fam : families) {
+        if (fam.isEmpty() || fam.contains(QLatin1Char(','))) continue;
+        if (fam.contains(QStringLiteral("Emoji"), Qt::CaseInsensitive) ||
+            fam.contains(QStringLiteral("SignWriting"), Qt::CaseInsensitive) ||
+            fam.contains(QStringLiteral("Symbols"), Qt::CaseInsensitive)) {
+            continue;
+        }
+        // Skip weight-specific sub-family entries that clutter the picker.
+        if (fam.endsWith(QStringLiteral(" ExtraBold")) ||
+            fam.endsWith(QStringLiteral(" ExtraLight")) ||
+            fam.endsWith(QStringLiteral(" SemiBold")) ||
+            fam.endsWith(QStringLiteral(" Thin")) ||
+            fam.endsWith(QStringLiteral(" Light")) ||
+            fam.endsWith(QStringLiteral(" Medium")) ||
+            fam.endsWith(QStringLiteral(" Bold")) ||
+            fam.endsWith(QStringLiteral(" Regular"))) {
+            continue;
+        }
+        if (!QFontDatabase::isFixedPitch(fam)) continue;
+        if (!out.contains(fam)) {
+            out.append(fam);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const QString& a, const QString& b) {
+        if (a == QStringLiteral("JetBrains Mono")) return true;
+        if (b == QStringLiteral("JetBrains Mono")) return false;
+        return a.compare(b, Qt::CaseInsensitive) < 0;
+    });
+    if (out.isEmpty()) {
+        out.append(QStringLiteral("Monospace"));
+    }
+    return out;
+}
+
 void TerminalBridge::reloadTerminalConfig() {
-    const auto cfg = load_terminal_config();
+    const auto cfgPath = terminal_config_path();
+    std::string raw;
+    if (!cfgPath.empty()) {
+        std::ifstream in(cfgPath);
+        if (in.is_open()) {
+            raw.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }
+    }
+    m_lastTermCfgRaw = std::move(raw);
+    const auto cfg = parse_terminal_config(m_lastTermCfgRaw);
     const QString nextFamily = QString::fromStdString(cfg.font_family);
     const QString nextShape = QString::fromStdString(cfg.cursor_shape);
     const bool fontSizeUpdated = (m_defaultFontSize != cfg.font_size);
@@ -351,6 +418,13 @@ void TerminalBridge::reloadTerminalConfig() {
 
     if (m_emulator) {
         m_emulator->set_max_scrollback(cfg.scrollback);
+        const int curSize = m_emulator->scrollback_size();
+        const int curOff = m_emulator->scroll_offset();
+        if (curSize != m_lastScrollbackSize || curOff != m_lastScrollOffset) {
+            m_lastScrollbackSize = curSize;
+            m_lastScrollOffset = curOff;
+            emit scrollChanged(curOff);
+        }
         m_emulator->set_cursor_blink(cfg.cursor_blink);
         int shapeEnum = VTERM_PROP_CURSORSHAPE_BLOCK;
         if (nextShape == QStringLiteral("underline")) shapeEnum = VTERM_PROP_CURSORSHAPE_UNDERLINE;
@@ -416,14 +490,16 @@ bool TerminalBridge::saveTerminalSettings(const QVariantMap& values) {
     return true;
 }
 
-void TerminalBridge::resetTerminalSettings() {
+bool TerminalBridge::resetTerminalSettings() {
     TerminalConfig defaults;
     std::string err;
     if (!save_terminal_config(defaults, &err)) {
         tinexus::log::warn("[terminal] Failed to reset terminal.toml: {}", err);
-        return;
+        return false;
     }
     reloadTerminalConfig();
+    setFontSize(defaults.font_size);
+    return true;
 }
 
 void TerminalBridge::openConfigFolder() {

@@ -26,6 +26,21 @@ int qtButtonToVterm(Qt::MouseButton btn) noexcept {
     if (btn == Qt::RightButton) return 3;
     return 0;
 }
+
+QFont resolveMonoFont(const QString& family, int pointSize) {
+    QFont f;
+    if (family.compare(QStringLiteral("Monospace"), Qt::CaseInsensitive) == 0) {
+        f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    } else {
+        f = QFont(family);
+        if (!QFontInfo(f).exactMatch()) {
+            f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        }
+    }
+    f.setPointSize(pointSize);
+    f.setStyleHint(QFont::Monospace);
+    return f;
+}
 } // namespace
 
 TerminalCanvas::TerminalCanvas(QQuickItem* parent)
@@ -36,13 +51,9 @@ TerminalCanvas::TerminalCanvas(QQuickItem* parent)
     setAcceptedMouseButtons(Qt::AllButtons);
     setAcceptHoverEvents(true);
     setActiveFocusOnTab(true);
+    setFillColor(Qt::transparent);
 
-    m_font = QFont(QStringLiteral("JetBrains Mono"));
-    if (!QFontInfo(m_font).exactMatch()) {
-        m_font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    }
-    m_font.setPointSize(10);
-    m_font.setStyleHint(QFont::Monospace);
+    m_font = resolveMonoFont(QStringLiteral("JetBrains Mono"), 10);
     updateFontMetrics();
     m_click_timer.start();
     m_autoscroll_timer.setInterval(35);
@@ -83,13 +94,7 @@ void TerminalCanvas::setBridge(TerminalBridge* bridge) {
         connect(m_bridge, &TerminalBridge::configChanged, this, [this]() {
             m_pad_x = m_bridge->paddingX();
             m_pad_y = m_bridge->paddingY();
-            QFont f(m_bridge->fontFamily());
-            if (!QFontInfo(f).exactMatch()) {
-                f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-            }
-            f.setPointSize(m_bridge->fontSize());
-            f.setStyleHint(QFont::Monospace);
-            m_font = f;
+            m_font = resolveMonoFont(m_bridge->fontFamily(), m_bridge->fontSize());
             updateFontMetrics();
             notifyResize();
             update();
@@ -103,13 +108,7 @@ void TerminalCanvas::setBridge(TerminalBridge* bridge) {
 
         m_pad_x = m_bridge->paddingX();
         m_pad_y = m_bridge->paddingY();
-        QFont f(m_bridge->fontFamily());
-        if (!QFontInfo(f).exactMatch()) {
-            f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        }
-        f.setPointSize(m_bridge->fontSize());
-        f.setStyleHint(QFont::Monospace);
-        m_font = f;
+        m_font = resolveMonoFont(m_bridge->fontFamily(), m_bridge->fontSize());
         updateFontMetrics();
         notifyResize();
     }
@@ -260,11 +259,22 @@ void TerminalCanvas::paint(QPainter* painter) {
     const QColor accentBtnText = m_bridge ? QColor(m_bridge->accentBtnText()) : QColor(0x19, 0x18, 0x16);
 
     TerminalEmulator* emu = m_bridge ? m_bridge->emulator() : nullptr;
-    if (emu && emu->reverse_screen()) {
+    const bool reversed = (emu && emu->reverse_screen());
+    if (reversed) {
         std::swap(defaultFg, defaultBg);
     }
 
-    painter->fillRect(boundingRect(), defaultBg);
+    // Let RoundedWindowFrame's translucent fillColor control background opacity cleanly
+    // (avoid opaque defaultBg painting over it and double-blending).
+    painter->setCompositionMode(QPainter::CompositionMode_Source);
+    if (reversed) {
+        QColor revBg = defaultBg;
+        revBg.setAlphaF(static_cast<float>(m_bridge ? std::clamp(m_bridge->windowOpacity(), 0.0, 1.0) : 1.0));
+        painter->fillRect(boundingRect(), revBg);
+    } else {
+        painter->fillRect(boundingRect(), Qt::transparent);
+    }
+    painter->setCompositionMode(QPainter::CompositionMode_SourceOver);
 
     if (!m_bridge || !emu) return;
 

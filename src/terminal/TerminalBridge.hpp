@@ -31,6 +31,7 @@ class TerminalBridge : public QObject {
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(int defaultFontSize READ defaultFontSize NOTIFY configChanged)
     Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY configChanged)
+    Q_PROPERTY(QStringList availableMonoFonts READ availableMonoFonts CONSTANT)
     Q_PROPERTY(int paddingX READ paddingX NOTIFY configChanged)
     Q_PROPERTY(int paddingY READ paddingY NOTIFY configChanged)
     Q_PROPERTY(double windowOpacity READ windowOpacity NOTIFY configChanged)
@@ -48,6 +49,7 @@ class TerminalBridge : public QObject {
     Q_PROPERTY(int exitCode READ exitCode NOTIFY shellStateChanged)
     Q_PROPERTY(bool activeFocus READ activeFocus WRITE setActiveFocus NOTIFY activeFocusChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
@@ -69,6 +71,7 @@ public:
     int fontSize() const noexcept { return m_fontSize; }
     int defaultFontSize() const noexcept { return m_defaultFontSize; }
     QString fontFamily() const { return m_fontFamily; }
+    QStringList availableMonoFonts() const;
     int paddingX() const noexcept { return m_paddingX; }
     int paddingY() const noexcept { return m_paddingY; }
     double windowOpacity() const noexcept { return m_windowOpacity; }
@@ -86,6 +89,7 @@ public:
     int exitCode() const noexcept { return m_exitCode; }
     bool activeFocus() const noexcept { return m_active_focus; }
     bool darkMode() const noexcept { return m_darkMode; }
+    bool reducedMotion() const noexcept { return m_reducedMotion; }
     QString accentColor() const { return m_accentColor; }
     int accentIndex() const noexcept { return m_accentIndex; }
     QString accentBtnText() const { return m_accentBtnText; }
@@ -109,7 +113,7 @@ public:
     Q_INVOKABLE void setWorkingDirectory(const QString& dir);
     Q_INVOKABLE void prepareNextTabDir(const QString& dir);
     Q_INVOKABLE bool saveTerminalSettings(const QVariantMap& values);
-    Q_INVOKABLE void resetTerminalSettings();
+    Q_INVOKABLE bool resetTerminalSettings();
     Q_INVOKABLE void openConfigFolder();
     Q_INVOKABLE void search(const QString& query, bool caseSensitive);
     Q_INVOKABLE void nextSearchMatch();
@@ -202,11 +206,13 @@ private:
     bool m_blink_state{true};
     bool m_active_focus{false};
     bool m_darkMode{true};
+    bool m_reducedMotion{false};
     bool m_shellRunning{false};
     int  m_exitCode{-1};
     bool m_suppressDamageEmit{false};
     int  m_lastScrollbackSize{0};
     int  m_lastScrollOffset{0};
+    std::string m_lastTermCfgRaw;
     QString m_windowTitle{QStringLiteral("Tinexus Terminal")};
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int m_accentIndex{0};
