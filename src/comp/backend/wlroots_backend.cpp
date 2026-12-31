@@ -1428,6 +1428,7 @@ public:
                     wl_list_remove(&ls->commit.link);
                     ls->commit.link.next = nullptr;
                 }
+                safe_remove_listener(ls->scene_tree_destroy);
                 ls->scene_tree = nullptr;
             }
             m_lock_surfaces.clear();
