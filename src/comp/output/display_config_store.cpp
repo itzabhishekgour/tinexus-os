@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -70,7 +71,7 @@ std::string sanitize_id_part(const std::string& raw) {
     return trim(out);
 }
 
-bool write_all_fd(int fd, const std::string& data) {
+bool write_all_fd(int fd, const std::string& data, int& out_errno) {
     size_t sent = 0;
     while (sent < data.size()) {
         const ssize_t n = ::write(fd, data.data() + sent, data.size() - sent);
@@ -79,8 +80,69 @@ bool write_all_fd(int fd, const std::string& data) {
         } else if (n < 0 && errno == EINTR) {
             continue;
         } else {
+            out_errno = (n < 0) ? errno : EIO;
             return false;
         }
+    }
+    return true;
+}
+
+bool atomic_write_file(const std::string& target_path,
+                       const std::string& content,
+                       const char* label,
+                       std::string* error_out) {
+    auto record_error = [&](const char* step, int err_code, const std::string& path) {
+        const std::string msg = std::string(step) + " failed (errno=" + std::to_string(err_code) +
+                                ": " + std::strerror(err_code) + ")";
+        log::error("[DisplayStore] Failed to save {} '{}' at step {} (errno={}: {})",
+                   label, path, step, err_code, std::strerror(err_code));
+        if (error_out) {
+            *error_out = msg;
+        }
+    };
+
+    const std::string tmp = target_path + ".tmp";
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        record_error("open", errno, tmp);
+        return false;
+    }
+
+    int io_err = 0;
+    std::error_code ec;
+    if (!write_all_fd(fd, content, io_err)) {
+        ::close(fd);
+        std::filesystem::remove(tmp, ec);
+        record_error("write", io_err, tmp);
+        return false;
+    }
+    if (::fchmod(fd, 0644) != 0) {
+        io_err = errno;
+        ::close(fd);
+        std::filesystem::remove(tmp, ec);
+        record_error("fchmod", io_err, tmp);
+        return false;
+    }
+    if (::fsync(fd) != 0) {
+        io_err = errno;
+        ::close(fd);
+        std::filesystem::remove(tmp, ec);
+        record_error("fsync", io_err, tmp);
+        return false;
+    }
+    if (::close(fd) != 0) {
+        io_err = errno;
+        std::filesystem::remove(tmp, ec);
+        record_error("close", io_err, tmp);
+        return false;
+    }
+    std::filesystem::rename(tmp, target_path, ec);
+    if (ec) {
+        const int ren_err = ec.value() != 0 ? ec.value() : EIO;
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
+        record_error("rename", ren_err, target_path);
+        return false;
     }
     return true;
 }
@@ -388,12 +450,22 @@ bool DisplayConfigStore::load(const std::string& path) {
     return true;
 }
 
-bool DisplayConfigStore::save_atomic(const std::string& path) const {
+bool DisplayConfigStore::save_atomic(const std::string& path, std::string* error_out) const {
+    if (error_out) error_out->clear();
     const std::string p = path.empty() ? default_config_path() : path;
     std::error_code ec;
     const auto parent = std::filesystem::path(p).parent_path();
     if (!parent.empty()) {
         std::filesystem::create_directories(parent, ec);
+        if (ec) {
+            const int mk_err = ec.value() != 0 ? ec.value() : EIO;
+            log::error("[DisplayStore] Failed to save displays.toml '{}' at step mkdir (errno={}: {})",
+                       parent.string(), mk_err, std::strerror(mk_err));
+            if (error_out) {
+                *error_out = "mkdir failed (errno=" + std::to_string(mk_err) + ": " + std::strerror(mk_err) + ")";
+            }
+            return false;
+        }
     }
 
     std::ostringstream oss;
@@ -421,24 +493,7 @@ bool DisplayConfigStore::save_atomic(const std::string& path) const {
         }
     }
 
-    const std::string tmp = p + ".tmp";
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        log::warn("[DisplayStore] Failed to open temp config '{}': errno={}", tmp, errno);
-        return false;
-    }
-    const bool ok = write_all_fd(fd, oss.str()) && (::fchmod(fd, 0644) == 0) && (::fsync(fd) == 0);
-    ::close(fd);
-    if (!ok) {
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-    std::filesystem::rename(tmp, p, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-    return true;
+    return atomic_write_file(p, oss.str(), "displays.toml", error_out);
 }
 
 int DisplayConfigStore::nearest_scale_index(float scale) noexcept {
@@ -456,7 +511,10 @@ int DisplayConfigStore::nearest_scale_index(float scale) noexcept {
     return best;
 }
 
-bool DisplayConfigStore::sync_legacy_scale_in_settings(const std::string& settings_path, float canonical_scale) {
+bool DisplayConfigStore::sync_legacy_scale_in_settings(const std::string& settings_path,
+                                                       float canonical_scale,
+                                                       std::string* error_out) {
+    if (error_out) error_out->clear();
     if (settings_path.empty()) return false;
     std::ifstream in(settings_path);
     if (!in.is_open()) return false;
@@ -539,25 +597,7 @@ bool DisplayConfigStore::sync_legacy_scale_in_settings(const std::string& settin
     if (!changed) return false;
     out << '\n';
 
-    const std::string tmp = settings_path + ".tmp";
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        log::warn("[DisplayStore] Failed to open temp settings '{}': errno={}", tmp, errno);
-        return false;
-    }
-    const bool ok = write_all_fd(fd, out.str()) && (::fchmod(fd, 0644) == 0) && (::fsync(fd) == 0);
-    ::close(fd);
-    std::error_code ec;
-    if (!ok) {
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-    std::filesystem::rename(tmp, settings_path, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-    return true;
+    return atomic_write_file(settings_path, out.str(), "settings.toml", error_out);
 }
 
 const OutputProfileEntry* DisplayConfigStore::find_output_entry(

@@ -9577,9 +9577,48 @@ private:
             m_display_confirm_pending = false;
             m_display_revert_secs = 0;
             m_display_store.upsert_profile(next);
-            m_display_store.save_atomic();
+            std::string save_err;
+            const bool saved_ok = m_display_store.save_atomic({}, &save_err);
+            if (!saved_ok) {
+                log::error("[DisplayLayout] Applied layout '{}' but failed to save displays.toml: {}",
+                           next.profile_key, save_err);
+                if (TinexusServer::instance()) {
+                    TinexusServer::instance()->notify_display_config_result(
+                        false, false, 0, false, "Display settings were not saved: " + save_err);
+                }
+                return false;
+            }
+            float canonical_scale = 1.0f;
+            bool found_primary = false;
+            for (const auto& e : next.entries) {
+                if (e.enabled && e.primary) {
+                    canonical_scale = e.scale;
+                    found_primary = true;
+                    break;
+                }
+            }
+            if (!found_primary) {
+                for (const auto& e : next.entries) {
+                    if (e.enabled) {
+                        canonical_scale = e.scale;
+                        break;
+                    }
+                }
+            }
+            std::string sync_err;
+            DisplayConfigStore::sync_legacy_scale_in_settings(
+                DisplayConfigStore::default_legacy_settings_path(), canonical_scale, &sync_err);
+            if (!sync_err.empty()) {
+                log::error("[DisplayLayout] Saved displays.toml for '{}' but failed to sync settings.toml: {}",
+                           next.profile_key, sync_err);
+                if (TinexusServer::instance()) {
+                    TinexusServer::instance()->notify_display_config_result(
+                        false, false, 0, false, "Display profile saved, but settings.toml sync failed: " + sync_err);
+                }
+                return false;
+            }
             if (TinexusServer::instance()) {
-                TinexusServer::instance()->notify_display_config_result(true, false, 0, false, "Display settings applied");
+                TinexusServer::instance()->notify_display_config_result(true, false, 0, false, "Display settings saved");
             }
         }
         return true;
@@ -9595,27 +9634,46 @@ private:
             ? m_display_pending_profile
             : capture_current_layout_profile();
         m_display_store.upsert_profile(to_save);
-        const bool saved_ok = m_display_store.save_atomic();
-        if (saved_ok) {
-            float canonical_scale = 1.0f;
-            bool found_primary = false;
+        std::string save_err;
+        const bool saved_ok = m_display_store.save_atomic({}, &save_err);
+        if (!saved_ok) {
+            log::error("[DisplayLayout] Failed to save profile '{}': {}", to_save.profile_key, save_err);
+            publish_display_telemetry();
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_display_config_result(
+                    false, false, 0, false, "Display settings were not saved: " + save_err);
+            }
+            return false;
+        }
+        float canonical_scale = 1.0f;
+        bool found_primary = false;
+        for (const auto& e : to_save.entries) {
+            if (e.enabled && e.primary) {
+                canonical_scale = e.scale;
+                found_primary = true;
+                break;
+            }
+        }
+        if (!found_primary) {
             for (const auto& e : to_save.entries) {
-                if (e.enabled && e.primary) {
+                if (e.enabled) {
                     canonical_scale = e.scale;
-                    found_primary = true;
                     break;
                 }
             }
-            if (!found_primary) {
-                for (const auto& e : to_save.entries) {
-                    if (e.enabled) {
-                        canonical_scale = e.scale;
-                        break;
-                    }
-                }
+        }
+        std::string sync_err;
+        DisplayConfigStore::sync_legacy_scale_in_settings(
+            DisplayConfigStore::default_legacy_settings_path(), canonical_scale, &sync_err);
+        if (!sync_err.empty()) {
+            log::error("[DisplayLayout] Saved displays.toml for '{}' but failed to sync settings.toml: {}",
+                       to_save.profile_key, sync_err);
+            publish_display_telemetry();
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_display_config_result(
+                    false, false, 0, false, "Display profile saved, but settings.toml sync failed: " + sync_err);
             }
-            DisplayConfigStore::sync_legacy_scale_in_settings(
-                DisplayConfigStore::default_legacy_settings_path(), canonical_scale);
+            return false;
         }
         publish_display_telemetry();
         if (TinexusServer::instance()) {
@@ -13932,10 +13990,17 @@ private:
                             }
                         }
                     }
+                    std::string sync_err;
                     if (DisplayConfigStore::sync_legacy_scale_in_settings(
-                            DisplayConfigStore::default_legacy_settings_path(), canonical_scale)) {
+                            DisplayConfigStore::default_legacy_settings_path(), canonical_scale, &sync_err)) {
                         log::info("[DisplayConfig] Healed disagreeing legacy scale in settings.toml to {:.2f}",
                                   canonical_scale);
+                    } else if (!sync_err.empty()) {
+                        log::error("[DisplayConfig] Failed to heal legacy scale in settings.toml: {}", sync_err);
+                        if (TinexusServer::instance()) {
+                            TinexusServer::instance()->notify_display_config_result(
+                                false, false, 0, false, "Could not sync legacy display scale: " + sync_err);
+                        }
                     }
                     self->apply_profile_immediate(*saved);
                     self->update_lock_cover_geometry();
@@ -13947,7 +14012,15 @@ private:
                     const auto migrated = self->m_display_store.build_migrated_profile(
                         cur_prof.profile_key, cur_prof.entries, self->m_legacy_display_settings);
                     self->m_display_store.upsert_profile(migrated);
-                    self->m_display_store.save_atomic();
+                    std::string save_err;
+                    if (!self->m_display_store.save_atomic({}, &save_err)) {
+                        log::error("[DisplayConfig] Failed to save migrated displays.toml profile '{}': {}",
+                                   migrated.profile_key, save_err);
+                        if (TinexusServer::instance()) {
+                            TinexusServer::instance()->notify_display_config_result(
+                                false, false, 0, false, "Display profile could not be saved: " + save_err);
+                        }
+                    }
                     self->apply_profile_immediate(migrated);
                     self->update_lock_cover_geometry();
                     self->ensure_splash_curtains();

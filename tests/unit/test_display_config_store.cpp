@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
@@ -188,6 +189,74 @@ int main() {
         const std::string missing_path = dir + "/does_not_exist.toml";
         CHECK(!DisplayConfigStore::sync_legacy_scale_in_settings(missing_path, 1.0f));
         CHECK(!std::filesystem::exists(missing_path, ec));
+    }
+
+    // 8. Forced save failure must log failing step + errno and clean up .tmp
+    {
+        auto run_capturing_logs = [&](auto&& fn) -> std::string {
+            const std::string log_path = dir + "/captured_log.txt";
+            std::fflush(stdout);
+            std::fflush(stderr);
+            const int saved_out = ::dup(STDOUT_FILENO);
+            const int saved_err = ::dup(STDERR_FILENO);
+            const int lfd = ::open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+            CHECK(saved_out >= 0 && saved_err >= 0 && lfd >= 0);
+            ::dup2(lfd, STDOUT_FILENO);
+            ::dup2(lfd, STDERR_FILENO);
+            ::close(lfd);
+            fn();
+            std::fflush(stdout);
+            std::fflush(stderr);
+            ::dup2(saved_out, STDOUT_FILENO);
+            ::dup2(saved_err, STDERR_FILENO);
+            ::close(saved_out);
+            ::close(saved_err);
+            std::ifstream in(log_path);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+
+        // 8a. Target path is a directory -> open/write/fchmod/fsync succeed, rename() fails with EISDIR (21)
+        const std::string target_is_dir = dir + "/target_dir_displays.toml";
+        std::filesystem::create_directories(target_is_dir, ec);
+        bool ok = true;
+        const std::string rename_logs = run_capturing_logs([&]() {
+            ok = store.save_atomic(target_is_dir);
+        });
+        CHECK(!ok);
+        CHECK(!std::filesystem::exists(target_is_dir + ".tmp", ec));
+        if (rename_logs.find("rename") == std::string::npos ||
+            rename_logs.find("errno=21") == std::string::npos) {
+            std::fprintf(stderr, "FAIL: save_atomic() rename failure did not log step+errno. Got: '%s'\n",
+                         rename_logs.c_str());
+            std::filesystem::remove_all(dir, ec);
+            return 1;
+        }
+
+        // 8b. sync_legacy_scale_in_settings() fails when settings.toml.tmp is a directory -> logs open + errno=21
+        const std::string sync_fail_path = dir + "/settings_sync_fail.toml";
+        {
+            std::ofstream out(sync_fail_path);
+            out << "display_scale_idx = 2\n[display]\nscale = 1.5\n";
+        }
+        std::filesystem::create_directories(sync_fail_path + ".tmp", ec);
+        bool sync_ok = true;
+        const std::string sync_logs = run_capturing_logs([&]() {
+            sync_ok = DisplayConfigStore::sync_legacy_scale_in_settings(sync_fail_path, 1.0f);
+        });
+        CHECK(!sync_ok);
+        if (sync_logs.find("open") == std::string::npos ||
+            sync_logs.find("errno=21") == std::string::npos) {
+            std::fprintf(stderr, "FAIL: sync_legacy_scale_in_settings() failure did not log step+errno. Got: '%s'\n",
+                         sync_logs.c_str());
+            std::filesystem::remove_all(dir, ec);
+            return 1;
+        }
+        // Original settings file must remain untouched.
+        {
+            std::ifstream in(sync_fail_path);
+            const std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            CHECK(body.find("display_scale_idx = 2") != std::string::npos);
+        }
     }
 
     std::filesystem::remove_all(dir, ec);
