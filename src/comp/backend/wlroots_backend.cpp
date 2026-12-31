@@ -5,6 +5,7 @@
 #include "common/RuntimePaths.hpp"
 #include "common/DBusNames.hpp"
 #include "common/DesktopEntryFilter.hpp"
+#include "common/DesktopEntryResolver.hpp"
 #include "common/DisplayUtils.hpp"
 #include "common/GraphicsProbe.hpp"
 #include "common/WindowThumbShm.hpp"
@@ -7130,59 +7131,56 @@ private:
     }
 
     bool wrapper_matches_app_id(const WindowWrapperBase* base,
-                                const std::string& app_id,
-                                const std::string& canonical) const noexcept {
+                                const std::string& app_id) const noexcept {
         if (!base) return false;
+        auto& resolver = tinexus::common::DesktopEntryResolver::instance();
         if (base->wrapper_type == WrapperType::NativeToplevel) {
             const auto* w = static_cast<const ToplevelWrapper*>(base);
             if (!w->toplevel || !w->toplevel->app_id || w->is_closing) return false;
-            return std::string(w->toplevel->app_id) == app_id ||
-                   get_canonical_app_id(w->toplevel->app_id) == canonical;
+            return resolver.matches_app_id_exact(app_id, w->toplevel->app_id);
         }
         const auto* xw = static_cast<const XwaylandWrapper*>(base);
         if (!xw->xsurface || !xw->xsurface->c_class || xw->is_closing) return false;
-        return std::string(xw->xsurface->c_class) == app_id ||
-               get_canonical_app_id(xw->xsurface->c_class) == canonical;
+        return resolver.matches_app_id_exact(app_id, xw->xsurface->c_class);
     }
 
     WindowWrapperBase* find_best_window_by_app_id(const std::string& app_id) const noexcept {
         if (app_id.empty()) return nullptr;
-        const std::string canonical = get_canonical_app_id(app_id);
         const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
 
         // 1. Most recently used matching window on the active workspace
         for (WindowWrapperBase* w : m_focus_mru) {
-            if (wrapper_matches_app_id(w, app_id, canonical) &&
+            if (wrapper_matches_app_id(w, app_id) &&
                 resolve_wrapper_workspace_id(w) == active_ws) {
                 return w;
             }
         }
         // 2. Most recently used matching window on any workspace
         for (WindowWrapperBase* w : m_focus_mru) {
-            if (wrapper_matches_app_id(w, app_id, canonical)) {
+            if (wrapper_matches_app_id(w, app_id)) {
                 return w;
             }
         }
         // 3. Fallback scan if a mapped window has not entered MRU yet
         for (const auto& w : m_toplevels) {
-            if (wrapper_matches_app_id(w.get(), app_id, canonical) &&
+            if (wrapper_matches_app_id(w.get(), app_id) &&
                 resolve_wrapper_workspace_id(w.get()) == active_ws) {
                 return w.get();
             }
         }
         for (const auto& xw : m_xwayland_surfaces) {
-            if (wrapper_matches_app_id(xw.get(), app_id, canonical) &&
+            if (wrapper_matches_app_id(xw.get(), app_id) &&
                 resolve_wrapper_workspace_id(xw.get()) == active_ws) {
                 return xw.get();
             }
         }
         for (const auto& w : m_toplevels) {
-            if (wrapper_matches_app_id(w.get(), app_id, canonical)) {
+            if (wrapper_matches_app_id(w.get(), app_id)) {
                 return w.get();
             }
         }
         for (const auto& xw : m_xwayland_surfaces) {
-            if (wrapper_matches_app_id(xw.get(), app_id, canonical)) {
+            if (wrapper_matches_app_id(xw.get(), app_id)) {
                 return xw.get();
             }
         }

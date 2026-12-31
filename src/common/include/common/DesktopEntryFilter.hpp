@@ -266,6 +266,29 @@ inline bool is_blocked_desktop_entry(std::string_view desktop_file_or_id,
     return false;
 }
 
+struct DesktopActionInfo {
+    std::string id;
+    std::string name;
+    std::string exec;
+    std::string raw_exec;
+    std::string icon;
+};
+
+inline std::optional<DesktopActionInfo> find_new_window_action(
+    const std::vector<DesktopActionInfo>& actions) noexcept {
+    for (const auto& a : actions) {
+        const std::string id_low = to_lower(a.id);
+        const std::string name_low = to_lower(a.name);
+        if (id_low == "new-window" || id_low == "new_window" || id_low == "newwindow" ||
+            name_low == "new window") {
+            if (!a.exec.empty()) {
+                return a;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 struct ParsedDesktopEntry {
     std::string desktop_id;
     std::string desktop_file_name;
@@ -286,6 +309,7 @@ struct ParsedDesktopEntry {
     std::vector<std::string> keywords;
     std::vector<std::string> aliases;
     std::vector<std::string> mime_types;
+    std::vector<DesktopActionInfo> actions;
     bool        no_display{false};
     bool        hidden{false};
     bool        terminal{false};
@@ -318,6 +342,16 @@ inline std::optional<ParsedDesktopEntry> parse_desktop_entry(
     }
 
     bool in_desktop_entry = false;
+    std::string current_action_id;
+    std::vector<std::string> declared_action_ids;
+    std::vector<DesktopActionInfo> parsed_actions;
+    auto find_or_add_action = [&](const std::string& id) -> DesktopActionInfo& {
+        for (auto& a : parsed_actions) {
+            if (a.id == id) return a;
+        }
+        parsed_actions.push_back(DesktopActionInfo{id, {}, {}, {}, {}});
+        return parsed_actions.back();
+    };
     std::string line;
     while (std::getline(file, line)) {
         const std::string_view sv = trim_sv(line);
@@ -326,9 +360,18 @@ inline std::optional<ParsedDesktopEntry> parse_desktop_entry(
         }
         if (sv.front() == '[') {
             in_desktop_entry = (sv == "[Desktop Entry]");
+            constexpr std::string_view kActPrefix = "[Desktop Action ";
+            if (sv.size() > kActPrefix.size() + 1 &&
+                sv.substr(0, kActPrefix.size()) == kActPrefix &&
+                sv.back() == ']') {
+                current_action_id = std::string(trim_sv(
+                    sv.substr(kActPrefix.size(), sv.size() - kActPrefix.size() - 1)));
+            } else {
+                current_action_id.clear();
+            }
             continue;
         }
-        if (!in_desktop_entry) {
+        if (!in_desktop_entry && current_action_id.empty()) {
             continue;
         }
 
@@ -338,6 +381,19 @@ inline std::optional<ParsedDesktopEntry> parse_desktop_entry(
         }
         const std::string_view key = trim_sv(sv.substr(0, eq));
         const std::string_view val = trim_sv(sv.substr(eq + 1));
+
+        if (!current_action_id.empty()) {
+            auto& act = find_or_add_action(current_action_id);
+            if (key == "Name" && act.name.empty()) {
+                act.name = std::string(val);
+            } else if (key == "Exec" && act.raw_exec.empty()) {
+                act.raw_exec = std::string(val);
+                act.exec = clean_exec_field_codes(val, opts.keep_percent_escape_in_exec);
+            } else if (key == "Icon" && act.icon.empty()) {
+                act.icon = std::string(val);
+            }
+            continue;
+        }
 
         if (key == "Name" && entry.name.empty()) {
             entry.name = std::string(val);
@@ -373,12 +429,23 @@ inline std::optional<ParsedDesktopEntry> parse_desktop_entry(
             entry.mime_types.insert(entry.mime_types.end(),
                                     std::make_move_iterator(parsed_mimes.begin()),
                                     std::make_move_iterator(parsed_mimes.end()));
+        } else if (key == "Actions" && declared_action_ids.empty()) {
+            declared_action_ids = split_semicolon(val);
         } else if (key == "NoDisplay") {
             entry.no_display = is_true_value(val);
         } else if (key == "Hidden") {
             entry.hidden = is_true_value(val);
         } else if (key == "Terminal") {
             entry.terminal = is_true_value(val);
+        }
+    }
+
+    for (const auto& act_id : declared_action_ids) {
+        for (auto& a : parsed_actions) {
+            if (a.id == act_id && !a.name.empty() && !a.exec.empty()) {
+                entry.actions.push_back(std::move(a));
+                break;
+            }
         }
     }
 

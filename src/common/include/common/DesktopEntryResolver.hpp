@@ -33,6 +33,7 @@ struct DesktopEntryInfo {
     std::string exec;              // cleaned Exec without field codes (%u, %F)
     std::string wm_class;          // StartupWMClass if present
     std::vector<std::string> mime_types; // lowercase MimeType entries
+    std::vector<desktop::DesktopActionInfo> actions;
     bool        no_display{false};
 };
 
@@ -47,6 +48,7 @@ public:
         std::lock_guard<std::mutex> lock(m_mutex);
         m_entries.clear();
         m_by_key.clear();
+        m_exact_by_key.clear();
         m_loaded = true;
 
         const std::vector<std::filesystem::path> dirs = desktop::standard_desktop_dirs();
@@ -94,6 +96,84 @@ public:
         if (auto idx = lookup_locked(canonical)) return m_entries[*idx];
 
         return std::nullopt;
+    }
+
+    std::optional<DesktopEntryInfo> resolve_exact(std::string_view query) {
+        if (query.empty()) return std::nullopt;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_loaded) {
+            m_mutex.unlock();
+            reload();
+            m_mutex.lock();
+        }
+        const std::string q = strip_desktop_suffix(to_lower(trim(query)));
+        if (q.empty()) return std::nullopt;
+        if (auto idx = lookup_exact_locked(q)) return m_entries[*idx];
+        return std::nullopt;
+    }
+
+    std::optional<desktop::DesktopActionInfo> find_new_window_action(std::string_view query) {
+        if (auto entry = resolve_exact(query)) {
+            return desktop::find_new_window_action(entry->actions);
+        }
+        if (auto entry = resolve(query)) {
+            return desktop::find_new_window_action(entry->actions);
+        }
+        return std::nullopt;
+    }
+
+    // Strict exact matching for window restore/focus: NO substring heuristics.
+    // Matches exact desktop_id, exact StartupWMClass, or the explicit Settings app_id alias.
+    bool matches_app_id_exact(std::string_view query, std::string_view window_app_id) {
+        const std::string q = strip_desktop_suffix(to_lower(trim(query)));
+        const std::string w = strip_desktop_suffix(to_lower(trim(window_app_id)));
+        if (q.empty() || w.empty()) return false;
+        if (q == w) return true;
+
+        // Explicit first-party Settings mapping (tinexus-settings.desktop <-> io.tinexus.shell.Settings)
+        const auto is_settings_id = [](std::string_view s) {
+            return s == "tinexus-settings" || s == "tinexus-settings-ui" ||
+                   s == "io.tinexus.shell.settings";
+        };
+        if (is_settings_id(q) && is_settings_id(w)) return true;
+
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_loaded) {
+            m_mutex.unlock();
+            reload();
+            m_mutex.lock();
+        }
+
+        const auto entry_matches = [](const DesktopEntryInfo& e, std::string_view key) {
+            if (!e.desktop_id.empty() && to_lower(e.desktop_id) == key) return true;
+            if (!e.wm_class.empty() && to_lower(e.wm_class) == key) return true;
+            return false;
+        };
+
+        if (auto q_idx = lookup_exact_locked(q)) {
+            if (entry_matches(m_entries[*q_idx], w)) return true;
+        }
+        if (auto w_idx = lookup_exact_locked(w)) {
+            if (entry_matches(m_entries[*w_idx], q)) return true;
+        }
+        // Also compare resolved entries directly (handles e.g. com.google.Chrome vs google-chrome via StartupWMClass).
+        auto q_idx = lookup_exact_locked(q);
+        auto w_idx = lookup_exact_locked(w);
+        if (q_idx && w_idx) {
+            const auto& qe = m_entries[*q_idx];
+            const auto& we = m_entries[*w_idx];
+            if (!qe.wm_class.empty() && !we.wm_class.empty() &&
+                to_lower(qe.wm_class) == to_lower(we.wm_class)) {
+                return true;
+            }
+            if (!qe.wm_class.empty() && to_lower(qe.wm_class) == to_lower(we.desktop_id)) {
+                return true;
+            }
+            if (!we.wm_class.empty() && to_lower(we.wm_class) == to_lower(qe.desktop_id)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     std::vector<DesktopEntryInfo> list_apps_for_mime(std::string_view mime_type) {
@@ -208,6 +288,7 @@ private:
         info.exec = std::move(parsed->exec);
         info.wm_class = std::move(parsed->wm_class);
         info.mime_types = std::move(parsed->mime_types);
+        info.actions = std::move(parsed->actions);
         info.no_display = parsed->no_display;
         return info;
     }
@@ -245,6 +326,25 @@ private:
         if (auto dot = id_low.rfind('.'); dot != std::string::npos && dot + 1 < id_low.size()) {
             index_key(id_low.substr(dot + 1), idx);
         }
+
+        index_exact_key(id_low, idx);
+        index_exact_key(wm_low, idx);
+    }
+
+    void index_exact_key(const std::string& raw_key, size_t idx) {
+        if (raw_key.empty()) return;
+        const std::string key = to_lower(raw_key);
+        auto it = m_exact_by_key.find(key);
+        if (it == m_exact_by_key.end() || entry_priority(m_entries[idx]) > entry_priority(m_entries[it->second])) {
+            m_exact_by_key[key] = idx;
+        }
+    }
+
+    std::optional<size_t> lookup_exact_locked(const std::string& key) const {
+        if (key.empty()) return std::nullopt;
+        auto it = m_exact_by_key.find(key);
+        if (it != m_exact_by_key.end()) return it->second;
+        return std::nullopt;
     }
 
     std::optional<size_t> lookup_locked(const std::string& key) const {
@@ -258,6 +358,7 @@ private:
     bool m_loaded{false};
     std::vector<DesktopEntryInfo> m_entries;
     std::unordered_map<std::string, size_t> m_by_key;
+    std::unordered_map<std::string, size_t> m_exact_by_key;
 };
 
 } // namespace tinexus::common
