@@ -22,6 +22,7 @@ Window {
     readonly property bool isDark: (typeof bridge !== "undefined") ? bridge.darkMode : true
     readonly property var pal: Theme.palette(root.isDark)
     readonly property var acc: Theme.accent(root.isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property color accentPrimary: root.acc.primary
     readonly property bool reduceMotion: (typeof bridge !== "undefined") ? bridge.reducedMotion : false
     readonly property int animMs: root.reduceMotion ? 0 : 160
     readonly property bool isMaximized: root.visibility === Window.Maximized || root.visibility === Window.FullScreen
@@ -123,6 +124,39 @@ Window {
             height: 1
             color: root.pal.borderSubtle
             visible: rowRoot.showDivider
+        }
+    }
+
+    component CompactSpecRow: RowLayout {
+        id: compactRowRoot
+        property string label: ""
+        property string value: ""
+        property bool mono: false
+
+        spacing: 12
+        Layout.fillWidth: true
+
+        Text {
+            text: compactRowRoot.label
+            textFormat: Text.PlainText
+            color: root.pal.textPrimary
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.preferredWidth: 82
+            Layout.alignment: Qt.AlignTop
+        }
+
+        Text {
+            text: compactRowRoot.value.length > 0 ? compactRowRoot.value : qsTr("Unknown")
+            textFormat: Text.PlainText
+            color: root.pal.textSecondary
+            font.pixelSize: Theme.sp(12)
+            font.family: compactRowRoot.mono ? "monospace" : "Inter"
+            wrapMode: Text.Wrap
+            elide: Text.ElideRight
+            maximumLineCount: 2
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignTop
         }
     }
 
@@ -450,65 +484,169 @@ Window {
                     }
 
                     ColumnLayout {
-                        width: Math.max(300, Math.min(overviewScroll.availableWidth - 48, 660))
+                        width: Math.max(300, Math.min(overviewScroll.availableWidth - 56, 700))
                         anchors.horizontalCenter: parent.horizontalCenter
                         spacing: 12
 
-                        // Hero Logo + Wordmark + Release Version
+                        // Side-by-Side Overview Hero (Circular Emblem Left, Summary Right)
                         Item {
-                            implicitHeight: heroCol.implicitHeight + 28
+                            implicitHeight: Math.max(heroRow.implicitHeight + 80, 442)
                             Layout.fillWidth: true
 
-                            Column {
-                                id: heroCol
-                                anchors.centerIn: parent
-                                spacing: 6
-
-                                Image {
-                                    width: 64
-                                    height: 64
-                                    sourceSize: Qt.size(128, 128)
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                    source: "image://tinexus/tinexus-logo"
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    Accessible.ignored: true
+                            RowLayout {
+                                id: heroRow
+                                anchors {
+                                    left: parent.left
+                                    right: parent.right
+                                    verticalCenter: parent.verticalCenter
+                                    leftMargin: 12
+                                    rightMargin: 8
                                 }
+                                spacing: 40
 
-                                Image {
-                                    width: 176
-                                    height: 38
-                                    sourceSize: Qt.size(352, 76)
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                    source: root.isDark
-                                            ? "image://tinexus/tinexus-wordmark-dark"
-                                            : "image://tinexus/tinexus-wordmark-light"
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    Accessible.name: qsTr("Tinexus OS")
-                                }
+                                // Left: Circular Tinexus Emblem Disc
+                                Item {
+                                    Layout.preferredWidth: 184
+                                    Layout.preferredHeight: 184
+                                    Layout.alignment: Qt.AlignVCenter
 
-                                Row {
-                                    spacing: 8
-                                    anchors.horizontalCenter: parent.horizontalCenter
-
-                                    Text {
-                                        text: (typeof bridge !== "undefined") ? bridge.releaseSummary : qsTr("Unknown")
-                                        textFormat: Text.PlainText
-                                        color: root.pal.textSecondary
-                                        font.pixelSize: Theme.sp(11)
-                                        anchors.verticalCenter: parent.verticalCenter
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: 180
+                                        height: 180
+                                        radius: 90
+                                        color: Qt.rgba(root.accentPrimary.r, root.accentPrimary.g, root.accentPrimary.b, root.isDark ? 0.11 : 0.08)
+                                        Accessible.ignored: true
                                     }
 
-                                    ActionButton {
-                                        objectName: "copyVersionBtn"
-                                        text: qsTr("Copy")
-                                        iconName: "edit-copy-symbolic"
-                                        compact: true
-                                        onClicked: if (typeof bridge !== "undefined") bridge.copyVersionString()
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: 160
+                                        height: 160
+                                        radius: 80
+                                        color: root.isDark ? "#282724" : "#FFFFFF"
+                                        border.color: Qt.rgba(root.accentPrimary.r, root.accentPrimary.g, root.accentPrimary.b, root.isDark ? 0.36 : 0.28)
+                                        border.width: 2
+
+                                        Image {
+                                            anchors.centerIn: parent
+                                            width: 96
+                                            height: 96
+                                            sourceSize: Qt.size(192, 192)
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                            source: "image://tinexus/tinexus-logo"
+                                            Accessible.ignored: true
+                                        }
+                                    }
+                                }
+
+                                // Right: Wordmark, Version, Key Summary & Actions
+                                ColumnLayout {
+                                    spacing: 6
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+
+                                    Image {
+                                        sourceSize: Qt.size(392, 80)
+                                        fillMode: Image.PreserveAspectFit
+                                        horizontalAlignment: Image.AlignLeft
+                                        smooth: true
+                                        source: root.isDark
+                                                ? "image://tinexus/tinexus-wordmark-dark"
+                                                : "image://tinexus/tinexus-wordmark-light"
+                                        Accessible.name: qsTr("Tinexus OS")
+                                        Layout.preferredWidth: 196
+                                        Layout.preferredHeight: 40
+                                    }
+
+                                    RowLayout {
+                                        spacing: 8
+                                        Layout.fillWidth: true
+                                        Layout.bottomMargin: 8
+
+                                        Text {
+                                            text: (typeof bridge !== "undefined") ? bridge.releaseSummary : qsTr("Unknown")
+                                            textFormat: Text.PlainText
+                                            color: root.pal.textSecondary
+                                            font.pixelSize: Theme.sp(11)
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: false
+                                            Layout.maximumWidth: 320
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+
+                                        ActionButton {
+                                            objectName: "copyVersionBtn"
+                                            text: qsTr("Copy")
+                                            iconName: "edit-copy-symbolic"
+                                            compact: true
+                                            Layout.alignment: Qt.AlignVCenter
+                                            onClicked: if (typeof bridge !== "undefined") bridge.copyVersionString()
+                                        }
+                                    }
+
+                                    Text {
+                                        text: (typeof bridge !== "undefined") ? bridge.hardwareModel : qsTr("Unknown")
+                                        textFormat: Text.PlainText
+                                        color: root.pal.textPrimary
+                                        font.pixelSize: Theme.sp(13)
+                                        font.weight: Font.DemiBold
+                                        wrapMode: Text.Wrap
+                                        Layout.fillWidth: true
+                                        Layout.bottomMargin: 4
+                                    }
+
+                                    ColumnLayout {
+                                        spacing: 5
+                                        Layout.fillWidth: true
+
+                                        CompactSpecRow { label: qsTr("OS"); value: (typeof bridge !== "undefined") ? bridge.osTitle : "" }
+                                        CompactSpecRow { label: qsTr("Kernel"); value: (typeof bridge !== "undefined") ? bridge.kernelVersion : ""; mono: true }
+                                        CompactSpecRow { label: qsTr("Processor"); value: (typeof bridge !== "undefined") ? bridge.cpuDisplayName : "" }
+                                        CompactSpecRow { label: qsTr("Memory"); value: (typeof bridge !== "undefined") ? bridge.memInfo : "" }
+                                        CompactSpecRow { label: qsTr("Graphics"); value: (typeof bridge !== "undefined") ? bridge.graphicsInfo : "" }
+                                        CompactSpecRow { label: qsTr("Display"); value: (typeof bridge !== "undefined") ? bridge.displaySummary : "" }
+                                        CompactSpecRow { label: qsTr("Storage"); value: (typeof bridge !== "undefined") ? bridge.storageSummary : "" }
+                                        CompactSpecRow { label: qsTr("Windowing"); value: (typeof bridge !== "undefined") ? bridge.windowingSystem : "" }
+                                    }
+
+                                    RowLayout {
+                                        spacing: 8
+                                        Layout.fillWidth: true
+                                        Layout.topMargin: 14
+
+                                        ActionButton {
+                                            objectName: "systemReportBtn"
+                                            text: qsTr("System Monitor…")
+                                            primary: true
+                                            onClicked: if (typeof bridge !== "undefined") bridge.launchSystemReport()
+                                        }
+
+                                        ActionButton {
+                                            objectName: "softwareUpdateBtn"
+                                            text: qsTr("Software Update…")
+                                            onClicked: if (typeof bridge !== "undefined") bridge.launchSoftwareUpdate()
+                                        }
+
+                                        ActionButton {
+                                            objectName: "copyReportBtn"
+                                            text: qsTr("Copy Report")
+                                            iconName: "edit-copy-symbolic"
+                                            onClicked: if (typeof bridge !== "undefined") bridge.copySystemReport()
+                                        }
                                     }
                                 }
                             }
+                        }
+
+                        // Subtle divider leading to full hardware/software specification cards
+                        Rectangle {
+                            height: 1
+                            color: root.pal.borderHairline
+                            Layout.fillWidth: true
+                            Layout.topMargin: 2
+                            Layout.bottomMargin: 4
                         }
 
                         SectionHeader { title: qsTr("This Computer") }
@@ -582,34 +720,6 @@ Window {
                             }
                         }
 
-                        RowLayout {
-                            spacing: 10
-                            Layout.fillWidth: true
-                            Layout.topMargin: 4
-
-                            ActionButton {
-                                objectName: "copyReportBtn"
-                                text: qsTr("Copy Full Report")
-                                iconName: "edit-copy-symbolic"
-                                onClicked: if (typeof bridge !== "undefined") bridge.copySystemReport()
-                            }
-
-                            Item { Layout.fillWidth: true }
-
-                            ActionButton {
-                                objectName: "softwareUpdateBtn"
-                                text: qsTr("Software Update…")
-                                onClicked: if (typeof bridge !== "undefined") bridge.launchSoftwareUpdate()
-                            }
-
-                            ActionButton {
-                                objectName: "systemReportBtn"
-                                text: qsTr("System Monitor…")
-                                primary: true
-                                onClicked: if (typeof bridge !== "undefined") bridge.launchSystemReport()
-                            }
-                        }
-
                         Item { Layout.preferredHeight: 16 }
                     }
                 }
@@ -647,7 +757,7 @@ Window {
                                 Rectangle {
                                     radius: 10
                                     color: root.acc.selected_tint
-                                    border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.35)
+                                    border.color: Qt.rgba(root.accentPrimary.r, root.accentPrimary.g, root.accentPrimary.b, 0.35)
                                     border.width: 1
                                     Layout.preferredWidth: 46
                                     Layout.preferredHeight: 46
