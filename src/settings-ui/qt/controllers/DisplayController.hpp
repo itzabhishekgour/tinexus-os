@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <QByteArray>
 #include <QObject>
+#include <QSocketNotifier>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <QVariant>
 #include <QVariantList>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace tinexus::settings_ui {
@@ -147,6 +150,13 @@ private:
     };
 
     bool sendIpcPacket(const void* data, size_t len);
+    void closeIpcSocket();
+    void readIpcResponses();
+    void handleDisplayConfigResult(bool ok,
+                                   bool pendingConfirm,
+                                   int revertSecs,
+                                   bool reverted,
+                                   const QString& message);
     void sendDisplayIpc(uint8_t flags);
     void parseOutputsTelemetry();
     void applySelectedOutput(bool emitSideSignals);
@@ -195,6 +205,10 @@ private:
     int m_requestedHeight{0};
     int m_requestedRefreshMhz{0};
     mutable int m_ipcFd{-1};
+    std::unique_ptr<QSocketNotifier> m_ipcNotifier;
+    QByteArray m_ipcRxBuffer;
+    bool m_keepAwaitingResult{false};
+    QTimer* m_keepTimeoutTimer{nullptr};
     bool m_nightLightDragging{false};
     qint64 m_nightLightSuppressUntilMs{0};
     QTimer* m_nightLightPreviewTimer{nullptr};
