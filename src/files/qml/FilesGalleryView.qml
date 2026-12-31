@@ -161,6 +161,19 @@ ColumnLayout {
                 reuseItems: true
                 model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
+                WheelHandler {
+                    target: null
+                    blocking: true
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: function(event) {
+                        if (galleryRoot.viewportArea.handleRubberWheel(galleryStripList, event.x, event.y, event)) {
+                            event.accepted = true;
+                            return;
+                        }
+                        event.accepted = galleryRoot.viewportArea.scrollFlickableByWheel(galleryStripList, event, "horizontal");
+                    }
+                }
+
                 MouseArea {
                     id: galleryBgMouse
                     x: 0

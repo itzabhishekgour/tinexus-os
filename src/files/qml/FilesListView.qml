@@ -231,6 +231,19 @@ Item {
             reuseItems: true
             model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
+            WheelHandler {
+                target: null
+                blocking: true
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: function(event) {
+                    if (listRoot.viewportArea.handleRubberWheel(listView, event.x, event.y, event)) {
+                        event.accepted = true;
+                        return;
+                    }
+                    event.accepted = listRoot.viewportArea.scrollFlickableByWheel(listView, event, "vertical");
+                }
+            }
+
             MouseArea {
                 id: listBgMouse
                 x: 0

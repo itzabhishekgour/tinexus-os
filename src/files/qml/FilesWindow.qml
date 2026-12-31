@@ -1180,6 +1180,41 @@ Window {
                         }
                     }
 
+                    function scrollFlickableByWheel(flick, wheel, mode) {
+                        if (!flick) return false;
+                        var dy = (wheel.pixelDelta && wheel.pixelDelta.y !== 0)
+                                 ? wheel.pixelDelta.y
+                                 : (wheel.angleDelta ? wheel.angleDelta.y * 0.5 : 0);
+                        var dx = (wheel.pixelDelta && wheel.pixelDelta.x !== 0)
+                                 ? wheel.pixelDelta.x
+                                 : (wheel.angleDelta ? wheel.angleDelta.x * 0.5 : 0);
+                        var originX = (flick.originX !== undefined) ? flick.originX : 0;
+                        var originY = (flick.originY !== undefined) ? flick.originY : 0;
+
+                        if (mode === "horizontal" || mode === "horizontal-only") {
+                            var d = (mode === "horizontal-only")
+                                    ? dx
+                                    : (Math.abs(dx) >= Math.abs(dy) ? dx : dy);
+                            if (d === 0) return false;
+                            var maxX = originX + Math.max(0, flick.contentWidth - flick.width);
+                            if (maxX <= originX) return false;
+                            var nextX = Math.max(originX, Math.min(maxX, flick.contentX - d));
+                            if (nextX !== flick.contentX) {
+                                flick.contentX = nextX;
+                            }
+                            return true;
+                        }
+
+                        if (dy === 0) return false;
+                        var maxY = originY + Math.max(0, flick.contentHeight - flick.height);
+                        if (maxY <= originY) return false;
+                        var nextY = Math.max(originY, Math.min(maxY, flick.contentY - dy));
+                        if (nextY !== flick.contentY) {
+                            flick.contentY = nextY;
+                        }
+                        return true;
+                    }
+
                     function handleRubberWheel(srcItem, localX, localY, wheel) {
                         if (!rubberBand.visible) return false;
                         var flick = currentRubberFlick();

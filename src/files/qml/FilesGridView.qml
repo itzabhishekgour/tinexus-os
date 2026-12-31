@@ -35,6 +35,19 @@ ScrollView {
         reuseItems: true
         model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
+        WheelHandler {
+            target: null
+            blocking: true
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: function(event) {
+                if (gridScrollRoot.viewportArea.handleRubberWheel(grid, event.x, event.y, event)) {
+                    event.accepted = true;
+                    return;
+                }
+                event.accepted = gridScrollRoot.viewportArea.scrollFlickableByWheel(grid, event, "vertical");
+            }
+        }
+
         MouseArea {
             id: gridBgMouse
             x: 0

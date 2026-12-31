@@ -26,6 +26,7 @@
 #include <QTimeZone>
 #include <QTimer>
 #include <QUrl>
+#include <QWheelEvent>
 #include <QtTest/QtTest>
 
 #include <atomic>
@@ -437,6 +438,110 @@ private slots:
         const QStringList fileTexts = collectTexts(win->contentItem());
         QVERIFY(fileTexts.contains(QStringLiteral("Size")));
         QVERIFY(!fileTexts.contains(QStringLiteral("Target")));
+    }
+
+    void testWheelScrollingAllViews() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        // Create enough files to exceed viewport height/width in all 4 views.
+        for (int i = 0; i < 80; ++i) {
+            writeBytes(root / ("item_" + std::to_string(100 + i) + ".txt"), "x");
+        }
+
+        FilesBridge bridge(tmp.path());
+        if (bridge.previewVisible()) bridge.togglePreview();
+
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(win != nullptr);
+        win->resize(1000, 620);
+        win->show();
+        QTest::qWait(150);
+
+        auto sendWheel = [&](QQuickItem* target, QPoint pixelDelta, QPoint angleDelta) {
+            const QPointF local(target->width() * 0.5, target->height() * 0.5);
+            const QPointF scenePos = target->mapToScene(local);
+            const QPointF globalPos = win->mapToGlobal(scenePos);
+            QWheelEvent ev(scenePos, globalPos, pixelDelta, angleDelta,
+                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(win, &ev);
+            QTest::qWait(60);
+        };
+
+        auto findFlickable = [&](const QString& classSubstr, bool horizontalOnly) -> QQuickItem* {
+            std::vector<QQuickItem*> stack{win->contentItem()};
+            QQuickItem* best = nullptr;
+            qreal bestOverflow = 0;
+            while (!stack.empty()) {
+                QQuickItem* it = stack.back();
+                stack.pop_back();
+                if (!it || !it->isVisible() || it->opacity() <= 0.1) continue;
+                const QString cls = QString::fromLatin1(it->metaObject()->className());
+                if (cls.contains(classSubstr)) {
+                    const qreal ch = it->property("contentHeight").toReal();
+                    const qreal cw = it->property("contentWidth").toReal();
+                    const qreal overflow = horizontalOnly ? (cw - it->width()) : (ch - it->height());
+                    if (overflow > bestOverflow) {
+                        bestOverflow = overflow;
+                        best = it;
+                    }
+                }
+                for (QQuickItem* ch : it->childItems()) stack.push_back(ch);
+            }
+            return best;
+        };
+
+        // 1. Grid View: vertical wheel (mouse angleDelta AND touchpad pixelDelta).
+        bridge.setViewMode(0);
+        QTest::qWait(150);
+        QQuickItem* grid = findFlickable(QStringLiteral("QQuickGridView"), false);
+        QVERIFY2(grid != nullptr, "Visible overflowing GridView not found");
+        const qreal g0 = grid->property("contentY").toReal();
+        sendWheel(grid, QPoint(0, 0), QPoint(0, -120));
+        const qreal g1 = grid->property("contentY").toReal();
+        QVERIFY2(g1 > g0, qPrintable(QStringLiteral("Grid mouse wheel did not scroll: %1 -> %2").arg(g0).arg(g1)));
+        sendWheel(grid, QPoint(0, -80), QPoint(0, -80));
+        const qreal g2 = grid->property("contentY").toReal();
+        QVERIFY2(g2 > g1, qPrintable(QStringLiteral("Grid touchpad pixelDelta did not scroll: %1 -> %2").arg(g1).arg(g2)));
+
+        // 2. List View: vertical wheel over list row.
+        bridge.setViewMode(1);
+        QTest::qWait(150);
+        QQuickItem* list = findFlickable(QStringLiteral("QQuickListView"), false);
+        QVERIFY2(list != nullptr, "Visible overflowing ListView not found");
+        const qreal l0 = list->property("contentY").toReal();
+        sendWheel(list, QPoint(0, 0), QPoint(0, -120));
+        const qreal l1 = list->property("contentY").toReal();
+        QVERIFY2(l1 > l0, qPrintable(QStringLiteral("List mouse wheel did not scroll: %1 -> %2").arg(l0).arg(l1)));
+
+        // 3. Column View: vertical wheel inside first column.
+        bridge.setViewMode(2);
+        QTest::qWait(150);
+        QQuickItem* colList = findFlickable(QStringLiteral("QQuickListView"), false);
+        QVERIFY2(colList != nullptr, "Visible overflowing Column ListView not found");
+        const qreal c0 = colList->property("contentY").toReal();
+        sendWheel(colList, QPoint(0, 0), QPoint(0, -120));
+        const qreal c1 = colList->property("contentY").toReal();
+        QVERIFY2(c1 > c0, qPrintable(QStringLiteral("Column mouse wheel did not scroll: %1 -> %2").arg(c0).arg(c1)));
+
+        // 4. Gallery View: vertical wheel scrolls horizontal thumbnail strip.
+        bridge.setViewMode(3);
+        QTest::qWait(150);
+        QQuickItem* gal = findFlickable(QStringLiteral("QQuickListView"), true);
+        QVERIFY2(gal != nullptr, "Visible overflowing Gallery ListView not found");
+        const qreal x0 = gal->property("contentX").toReal();
+        sendWheel(gal, QPoint(0, 0), QPoint(0, -120));
+        const qreal x1 = gal->property("contentX").toReal();
+        QVERIFY2(x1 > x0, qPrintable(QStringLiteral("Gallery wheel did not scroll horizontally: %1 -> %2").arg(x0).arg(x1)));
     }
 
     void testH16H17_GalleryAndFileUrlEncoding() {
