@@ -86,6 +86,8 @@ public:
     [[nodiscard]] bool cursor_visible() const noexcept { return m_cursor_visible; }
     [[nodiscard]] bool cursor_blink() const noexcept { return m_cursor_blink; }
     [[nodiscard]] int cursor_shape() const noexcept { return m_cursor_shape; }
+    void set_cursor_blink(bool blink) noexcept { m_cursor_blink = blink; }
+    void set_cursor_shape(int shape) noexcept { m_cursor_shape = shape; }
     [[nodiscard]] int mouse_mode() const noexcept { return m_mouse_mode; }
     [[nodiscard]] bool alt_screen() const noexcept { return m_alt_screen; }
     [[nodiscard]] bool reverse_screen() const noexcept { return m_reverse_screen; }

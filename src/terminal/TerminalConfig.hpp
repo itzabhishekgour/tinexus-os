@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <common/AtomicFile.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -20,6 +23,7 @@ struct TerminalConfig {
     std::string cursor_shape{"block"}; // "block", "underline", "bar"
     bool cursor_blink{true};
     double opacity{1.0};
+    bool visual_bell{false};
 };
 
 namespace detail {
@@ -127,11 +131,50 @@ inline TerminalConfig parse_terminal_config(std::string_view content) {
         } else if (key == "cursor_blink") {
             if (val == "true") cfg.cursor_blink = true;
             else if (val == "false") cfg.cursor_blink = false;
+        } else if (key == "visual_bell") {
+            if (val == "true") cfg.visual_bell = true;
+            else if (val == "false") cfg.visual_bell = false;
         } else if (key == "opacity") {
             cfg.opacity = detail::parse_clamped_double(val, cfg.opacity, 0.60, 1.0);
         }
     }
     return cfg;
+}
+
+inline std::string serialize_terminal_config(const TerminalConfig& cfg) {
+    std::string safeFamily = cfg.font_family;
+    safeFamily.erase(std::remove_if(safeFamily.begin(), safeFamily.end(), [](char c) {
+        return c == '"' || c == '\\' || c == '\n' || c == '\r';
+    }), safeFamily.end());
+    if (safeFamily.empty()) safeFamily = "JetBrains Mono";
+
+    std::string safeShape = cfg.cursor_shape;
+    if (safeShape != "block" && safeShape != "underline" && safeShape != "bar") {
+        safeShape = "block";
+    }
+
+    std::ostringstream oss;
+    oss << "# Tinexus Terminal configuration\n";
+    oss << "font_family = \"" << safeFamily << "\"\n";
+    oss << "font_size = " << std::clamp(cfg.font_size, 7, 32) << "\n";
+    oss << "scrollback = " << std::clamp(cfg.scrollback, 1000, 100000) << "\n";
+    oss << "padding_x = " << std::clamp(cfg.padding_x, 0, 48) << "\n";
+    oss << "padding_y = " << std::clamp(cfg.padding_y, 0, 48) << "\n";
+    oss << "cursor_shape = \"" << safeShape << "\"\n";
+    oss << "cursor_blink = " << (cfg.cursor_blink ? "true" : "false") << "\n";
+    oss << "visual_bell = " << (cfg.visual_bell ? "true" : "false") << "\n";
+    oss << std::fixed << std::setprecision(2);
+    oss << "opacity = " << std::clamp(cfg.opacity, 0.60, 1.0) << "\n";
+    return oss.str();
+}
+
+inline bool save_terminal_config(const TerminalConfig& cfg, std::string* error_out = nullptr) {
+    const auto path = terminal_config_path();
+    if (path.empty()) {
+        if (error_out) *error_out = "Unable to resolve XDG config path";
+        return false;
+    }
+    return tinexus::common::write_file_atomic_locked(path, serialize_terminal_config(cfg), error_out, 0644);
 }
 
 inline TerminalConfig load_terminal_config() {

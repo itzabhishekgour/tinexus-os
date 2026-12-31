@@ -39,6 +39,7 @@ signals:
     void closeTabRequested();
     void nextTabRequested();
     void prevTabRequested();
+    void settingsRequested();
 
 protected:
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;

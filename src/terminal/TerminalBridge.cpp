@@ -122,7 +122,9 @@ TerminalBridge::TerminalBridge(QObject* parent)
     };
 
     m_emulator->on_bell = [this]() {
-        emit bellRang();
+        if (m_visualBell) {
+            emit bellRang();
+        }
     };
 
     m_emulator->on_cwd_change = [this](const std::string& cwd) {
@@ -311,23 +313,53 @@ void TerminalBridge::restartShell() {
     emit screenDamaged();
 }
 
+QString TerminalBridge::appVersion() const {
+#ifdef TINEXUS_PLATFORM_VERSION
+    return QStringLiteral(TINEXUS_PLATFORM_VERSION);
+#else
+    return QStringLiteral("0.1.0");
+#endif
+}
+
+QString TerminalBridge::configPath() const {
+    return QString::fromStdString(terminal_config_path().string());
+}
+
 void TerminalBridge::reloadTerminalConfig() {
     const auto cfg = load_terminal_config();
     const QString nextFamily = QString::fromStdString(cfg.font_family);
+    const QString nextShape = QString::fromStdString(cfg.cursor_shape);
     const bool fontSizeUpdated = (m_defaultFontSize != cfg.font_size);
     const bool changed = (m_fontFamily != nextFamily ||
                           m_paddingX != cfg.padding_x ||
                           m_paddingY != cfg.padding_y ||
                           std::abs(m_windowOpacity - cfg.opacity) > 0.001 ||
+                          m_visualBell != cfg.visual_bell ||
+                          m_configCursorShape != nextShape ||
+                          m_configCursorBlink != cfg.cursor_blink ||
+                          m_scrollbackLimit != cfg.scrollback ||
                           fontSizeUpdated);
     m_fontFamily = nextFamily;
     m_paddingX = cfg.padding_x;
     m_paddingY = cfg.padding_y;
     m_windowOpacity = cfg.opacity;
     m_defaultFontSize = cfg.font_size;
+    m_visualBell = cfg.visual_bell;
+    m_configCursorShape = nextShape;
+    m_configCursorBlink = cfg.cursor_blink;
+    m_scrollbackLimit = cfg.scrollback;
+
     if (m_emulator) {
         m_emulator->set_max_scrollback(cfg.scrollback);
+        m_emulator->set_cursor_blink(cfg.cursor_blink);
+        int shapeEnum = VTERM_PROP_CURSORSHAPE_BLOCK;
+        if (nextShape == QStringLiteral("underline")) shapeEnum = VTERM_PROP_CURSORSHAPE_UNDERLINE;
+        else if (nextShape == QStringLiteral("bar")) shapeEnum = VTERM_PROP_CURSORSHAPE_BAR_LEFT;
+        m_emulator->set_cursor_shape(shapeEnum);
     }
+    updateBlinkTimer();
+    emit cursorStateChanged();
+
     if (fontSizeUpdated) {
         m_fontSize = cfg.font_size;
         emit fontSizeChanged(m_fontSize);
@@ -335,6 +367,71 @@ void TerminalBridge::reloadTerminalConfig() {
     if (changed) {
         emit configChanged();
     }
+}
+
+bool TerminalBridge::saveTerminalSettings(const QVariantMap& values) {
+    TerminalConfig cfg = load_terminal_config();
+    if (values.contains(QStringLiteral("fontFamily"))) {
+        const std::string fam = values.value(QStringLiteral("fontFamily")).toString().trimmed().toStdString();
+        if (!fam.empty() && fam.size() <= 128) cfg.font_family = fam;
+    }
+    if (values.contains(QStringLiteral("fontSize"))) {
+        cfg.font_size = std::clamp(values.value(QStringLiteral("fontSize")).toInt(), 7, 32);
+    }
+    if (values.contains(QStringLiteral("scrollback"))) {
+        cfg.scrollback = std::clamp(values.value(QStringLiteral("scrollback")).toInt(), 1000, 100000);
+    }
+    if (values.contains(QStringLiteral("paddingX"))) {
+        cfg.padding_x = std::clamp(values.value(QStringLiteral("paddingX")).toInt(), 0, 48);
+    }
+    if (values.contains(QStringLiteral("paddingY"))) {
+        cfg.padding_y = std::clamp(values.value(QStringLiteral("paddingY")).toInt(), 0, 48);
+    }
+    if (values.contains(QStringLiteral("cursorShape"))) {
+        const QString s = values.value(QStringLiteral("cursorShape")).toString().toLower();
+        if (s == QStringLiteral("block") || s == QStringLiteral("underline") || s == QStringLiteral("bar")) {
+            cfg.cursor_shape = s.toStdString();
+        }
+    }
+    if (values.contains(QStringLiteral("cursorBlink"))) {
+        cfg.cursor_blink = values.value(QStringLiteral("cursorBlink")).toBool();
+    }
+    if (values.contains(QStringLiteral("visualBell"))) {
+        cfg.visual_bell = values.value(QStringLiteral("visualBell")).toBool();
+    }
+    if (values.contains(QStringLiteral("opacity"))) {
+        cfg.opacity = std::clamp(values.value(QStringLiteral("opacity")).toDouble(), 0.60, 1.0);
+    }
+
+    std::string err;
+    if (!save_terminal_config(cfg, &err)) {
+        tinexus::log::warn("[terminal] Failed to save terminal.toml: {}", err);
+        return false;
+    }
+    reloadTerminalConfig();
+    const QString termCfgFile = QString::fromStdString(terminal_config_path().string());
+    if (QFile::exists(termCfgFile) && !m_settingsWatcher.files().contains(termCfgFile)) {
+        m_settingsWatcher.addPath(termCfgFile);
+    }
+    return true;
+}
+
+void TerminalBridge::resetTerminalSettings() {
+    TerminalConfig defaults;
+    std::string err;
+    if (!save_terminal_config(defaults, &err)) {
+        tinexus::log::warn("[terminal] Failed to reset terminal.toml: {}", err);
+        return;
+    }
+    reloadTerminalConfig();
+}
+
+void TerminalBridge::openConfigFolder() {
+    const auto p = terminal_config_path();
+    if (p.empty()) return;
+    const QString dir = QString::fromStdString(p.parent_path().string());
+    QDir().mkpath(dir);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
 }
 
 void TerminalBridge::openNewWindow() {

@@ -34,6 +34,12 @@ class TerminalBridge : public QObject {
     Q_PROPERTY(int paddingX READ paddingX NOTIFY configChanged)
     Q_PROPERTY(int paddingY READ paddingY NOTIFY configChanged)
     Q_PROPERTY(double windowOpacity READ windowOpacity NOTIFY configChanged)
+    Q_PROPERTY(bool visualBell READ visualBell NOTIFY configChanged)
+    Q_PROPERTY(QString configCursorShape READ configCursorShape NOTIFY configChanged)
+    Q_PROPERTY(bool configCursorBlink READ configCursorBlink NOTIFY configChanged)
+    Q_PROPERTY(int scrollbackLimit READ scrollbackLimit NOTIFY configChanged)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+    Q_PROPERTY(QString configPath READ configPath CONSTANT)
     Q_PROPERTY(QString currentDir READ currentDir NOTIFY currentDirChanged)
     Q_PROPERTY(QString windowTitle READ windowTitle NOTIFY windowTitleChanged)
     Q_PROPERTY(int searchMatchCount READ searchMatchCount NOTIFY searchChanged)
@@ -66,6 +72,12 @@ public:
     int paddingX() const noexcept { return m_paddingX; }
     int paddingY() const noexcept { return m_paddingY; }
     double windowOpacity() const noexcept { return m_windowOpacity; }
+    bool visualBell() const noexcept { return m_visualBell; }
+    QString configCursorShape() const { return m_configCursorShape; }
+    bool configCursorBlink() const noexcept { return m_configCursorBlink; }
+    int scrollbackLimit() const noexcept { return m_scrollbackLimit; }
+    QString appVersion() const;
+    QString configPath() const;
     QString currentDir() const { return m_currentDir; }
     int searchMatchCount() const noexcept { return static_cast<int>(m_searchMatches.size()); }
     int searchCurrentIndex() const noexcept { return m_searchIndex; }
@@ -96,6 +108,9 @@ public:
     Q_INVOKABLE void openNewWindow();
     Q_INVOKABLE void setWorkingDirectory(const QString& dir);
     Q_INVOKABLE void prepareNextTabDir(const QString& dir);
+    Q_INVOKABLE bool saveTerminalSettings(const QVariantMap& values);
+    Q_INVOKABLE void resetTerminalSettings();
+    Q_INVOKABLE void openConfigFolder();
     Q_INVOKABLE void search(const QString& query, bool caseSensitive);
     Q_INVOKABLE void nextSearchMatch();
     Q_INVOKABLE void prevSearchMatch();
@@ -175,6 +190,10 @@ private:
     int  m_paddingX{10};
     int  m_paddingY{8};
     double m_windowOpacity{1.0};
+    bool m_visualBell{false};
+    QString m_configCursorShape{QStringLiteral("block")};
+    bool m_configCursorBlink{true};
+    int  m_scrollbackLimit{10000};
     QString m_currentDir;
     std::vector<SearchMatch> m_searchMatches;
     int  m_searchIndex{-1};

@@ -296,6 +296,17 @@ static void test_terminal_config_parser() {
     assert(cfg.cursor_shape == "bar");
     assert(!cfg.cursor_blink);
     assert(cfg.opacity >= 0.59 && cfg.opacity <= 0.61); // clamped min 0.60
+    assert(!cfg.visual_bell); // default OFF
+
+    // Round-trip serialization preserves visual_bell & sanitizes quotes.
+    tinexus::terminal::TerminalConfig edited = cfg;
+    edited.visual_bell = true;
+    edited.font_family = "JetBrains \"Mono\"";
+    const auto roundTrip = tinexus::terminal::parse_terminal_config(
+        tinexus::terminal::serialize_terminal_config(edited));
+    assert(roundTrip.visual_bell);
+    assert(roundTrip.font_family.find('"') == std::string::npos);
+    assert(roundTrip.cursor_shape == "bar");
     std::cout << "[PASS] test_terminal_config_parser\n";
 }
 

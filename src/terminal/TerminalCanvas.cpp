@@ -523,6 +523,13 @@ void TerminalCanvas::keyPressEvent(QKeyEvent* event) {
         return;
     }
 
+    // Ctrl+, -> Settings
+    if (ctrl && !shift && key == Qt::Key_Comma) {
+        emit settingsRequested();
+        event->accept();
+        return;
+    }
+
     // Tab shortcuts: Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+Tab, Ctrl+Shift+Tab
     if (ctrl && shift && key == Qt::Key_T) {
         emit newTabRequested();

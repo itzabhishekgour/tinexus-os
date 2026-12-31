@@ -142,6 +142,10 @@ Window {
         }
     }
 
+    function openSettings(tabIdx) {
+        settingsModal.openToTab(tabIdx || 0);
+    }
+
     function openContextMenu(x, y) {
         const maxX = Math.max(8, canvasHost.width - ctxMenu.width - 8);
         const maxY = Math.max(8, canvasHost.height - ctxMenu.height - 8);
@@ -202,6 +206,9 @@ Window {
         ListElement { isSep: true; label: ""; shortcut: ""; actionId: "" }
         ListElement { isSep: false; label: "New Tab"; shortcut: "Ctrl+Shift+T"; actionId: "newTab" }
         ListElement { isSep: false; label: "New Window"; shortcut: "Ctrl+Shift+N"; actionId: "newWin" }
+        ListElement { isSep: true; label: ""; shortcut: ""; actionId: "" }
+        ListElement { isSep: false; label: "Settings"; shortcut: "Ctrl+,"; actionId: "settings" }
+        ListElement { isSep: false; label: "About Terminal"; shortcut: ""; actionId: "about" }
     }
 
     Component {
@@ -276,6 +283,9 @@ Window {
                     if (root.tabs.length > 1) {
                         root.selectTab((root.activeTabIndex - 1 + root.tabs.length) % root.tabs.length);
                     }
+                }
+                function onSettingsRequested() {
+                    root.openSettings(0);
                 }
             }
         }
@@ -710,6 +720,64 @@ Window {
                     }
                 }
 
+                // Settings Gear Button (Ctrl+,)
+                Rectangle {
+                    width: 26
+                    height: 26
+                    radius: 7
+                    color: (settingsModal.open || settingsBtnHover.containsMouse) ? root.pal.hoverFill : "transparent"
+                    anchors.verticalCenter: parent.verticalCenter
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Terminal settings"
+
+                    Item {
+                        width: 14
+                        height: 14
+                        anchors.centerIn: parent
+                        readonly property color gearCol: settingsModal.open ? root.acc.primary : root.pal.textSecondary
+
+                        Repeater {
+                            model: 4
+                            delegate: Rectangle {
+                                required property int index
+                                width: 2.2
+                                height: 13
+                                radius: 1.1
+                                color: parent.gearCol
+                                anchors.centerIn: parent
+                                rotation: index * 45
+                            }
+                        }
+
+                        Rectangle {
+                            width: 9.5
+                            height: 9.5
+                            radius: 4.75
+                            color: parent.gearCol
+                            anchors.centerIn: parent
+                        }
+
+                        Rectangle {
+                            width: 4.6
+                            height: 4.6
+                            radius: 2.3
+                            color: root.pal.ssdTitleBg
+                            anchors.centerIn: parent
+                        }
+                    }
+
+                    MouseArea {
+                        id: settingsBtnHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (settingsModal.open) settingsModal.dismiss();
+                            else root.openSettings(0);
+                        }
+                    }
+                }
+
                 Item {
                     width: 4
                     height: 1
@@ -1141,6 +1209,8 @@ Window {
                                         else if (menuRow.actionId === "zoomReset" && root.activeBridge) root.activeBridge.zoomReset();
                                         else if (menuRow.actionId === "newTab") root.createTab(root.activeBridge ? root.activeBridge.currentDir : "");
                                         else if (menuRow.actionId === "newWin" && root.activeBridge) root.activeBridge.openNewWindow();
+                                        else if (menuRow.actionId === "settings") root.openSettings(0);
+                                        else if (menuRow.actionId === "about") root.openSettings(1);
                                     }
                                 }
                             }
@@ -1243,6 +1313,18 @@ Window {
                         }
                     }
                 }
+            }
+        }
+
+        // Settings & About Modal Overlay
+        TerminalSettingsModal {
+            id: settingsModal
+            pal: root.pal
+            acc: root.acc
+            isDark: root.isDark
+            bridge: root.activeBridge
+            onClosed: {
+                if (root.activeCanvas) root.activeCanvas.forceActiveFocus();
             }
         }
     }
