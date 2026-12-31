@@ -89,11 +89,31 @@ void test_render_and_sources() {
     const std::string prof = render_profile_sh(v.config);
     check(prof.rfind(kManagedMarker, 0) == 0, "profile starts with marker");
     check(prof.find("export http_proxy=\"http://proxy.example.org:3128\"") != std::string::npos, "profile http_proxy");
-    check(prof.find("export NO_PROXY=\"localhost,10.0.0.5,::1\"") != std::string::npos, "profile NO_PROXY");
+    check(prof.find("export NO_PROXY=\"localhost,127.0.0.1,::1,10.0.0.5\"") != std::string::npos, "profile NO_PROXY includes mandatory defaults without duplicates");
 
     const std::string env = render_environment_conf(v.config);
     check(env.rfind(kManagedMarker, 0) == 0, "environment starts with marker");
     check(env.find("https_proxy=http://[::1]:8443") != std::string::npos, "environment https_proxy");
+    check(env.find("no_proxy=localhost,127.0.0.1,::1,10.0.0.5") != std::string::npos, "environment no_proxy includes mandatory defaults without duplicates");
+
+    // Empty bypass list must still always bypass localhost, 127.0.0.1, and ::1 in apt, profile, and environment
+    auto ve = validate_manual_inputs("proxy.example.org", "3128", "proxy.example.org", "3128", "");
+    check(ve.ok && ve.config.bypass.empty(), "empty bypass config valid");
+    const std::string apt_empty = render_apt_conf(ve.config);
+    check(apt_empty.find("Acquire::http::Proxy::localhost \"DIRECT\";") != std::string::npos, "empty bypass apt http localhost DIRECT");
+    check(apt_empty.find("Acquire::https::Proxy::localhost \"DIRECT\";") != std::string::npos, "empty bypass apt https localhost DIRECT");
+    check(apt_empty.find("Acquire::http::Proxy::127.0.0.1 \"DIRECT\";") != std::string::npos, "empty bypass apt http 127.0.0.1 DIRECT");
+    check(apt_empty.find("Acquire::https::Proxy::127.0.0.1 \"DIRECT\";") != std::string::npos, "empty bypass apt https 127.0.0.1 DIRECT");
+    check(apt_empty.find("Acquire::http::Proxy::\"::1\" \"DIRECT\";") != std::string::npos, "empty bypass apt http ::1 DIRECT");
+    check(apt_empty.find("Acquire::https::Proxy::\"::1\" \"DIRECT\";") != std::string::npos, "empty bypass apt https ::1 DIRECT");
+    const std::string prof_empty = render_profile_sh(ve.config);
+    check(prof_empty.find("export no_proxy=\"localhost,127.0.0.1,::1\"") != std::string::npos, "empty bypass profile no_proxy");
+    check(prof_empty.find("export NO_PROXY=\"localhost,127.0.0.1,::1\"") != std::string::npos, "empty bypass profile NO_PROXY");
+    const std::string env_empty = render_environment_conf(ve.config);
+    check(env_empty.find("no_proxy=localhost,127.0.0.1,::1") != std::string::npos, "empty bypass env no_proxy");
+    check(env_empty.find("NO_PROXY=localhost,127.0.0.1,::1") != std::string::npos, "empty bypass env NO_PROXY");
+    const std::string state_empty = render_state_conf(ve.config);
+    check(state_empty.find("NO_PROXY=\n") != std::string::npos, "state conf preserves empty user bypass list");
 
     // Sources URI parsing
     fs::path tmp = fs::temp_directory_path() / ("tinexus-proxy-src-" + std::to_string(::getpid()));

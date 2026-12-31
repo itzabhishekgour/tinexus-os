@@ -1655,7 +1655,7 @@ Item {
                                         Text {
                                             anchors.fill: parent
                                             verticalAlignment: Text.AlignVCenter
-                                            text: qsTr("localhost,127.0.0.1,::1")
+                                            text: qsTr("intranet.example.edu,10.0.0.5")
                                             color: root.pal.textSecondary
                                             font.pixelSize: Theme.sp(12)
                                             visible: !bypassInput.text && !bypassInput.activeFocus
@@ -1665,7 +1665,7 @@ Item {
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: qsTr("Comma-separated exact hostnames and IP addresses only. Domain suffixes (.domain), wildcards (*), and CIDR ranges (/24) are not accepted because APT applies DIRECT only to exact hosts.")
+                                    text: qsTr("localhost, 127.0.0.1, and ::1 are always bypassed in addition to entries here. Comma-separated exact hostnames and IP addresses only (no .domain, *, or /24 because APT applies DIRECT only to exact hosts).")
                                     color: root.pal.textSecondary
                                     font.pixelSize: Theme.sp(11)
                                     wrapMode: Text.WordWrap

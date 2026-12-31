@@ -361,6 +361,36 @@ inline std::string format_proxy_url(const std::string& host, int port) {
     return "http://" + host + ":" + std::to_string(port);
 }
 
+inline constexpr const char* kAlwaysBypassHosts[] = {"localhost", "127.0.0.1", "::1"};
+
+inline std::vector<std::string> effective_bypass_list(const ProxyConfig& cfg) {
+    std::vector<std::string> out;
+    out.reserve(3 + cfg.bypass.size());
+    for (const char* req : kAlwaysBypassHosts) {
+        out.emplace_back(req);
+    }
+    for (const auto& entry : cfg.bypass) {
+        bool dup = false;
+        for (const auto& existing : out) {
+            if (existing == entry) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) out.push_back(entry);
+    }
+    return out;
+}
+
+inline std::string join_bypass_csv(const std::vector<std::string>& list) {
+    std::string out;
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (i > 0) out += ',';
+        out += list[i];
+    }
+    return out;
+}
+
 inline std::string render_apt_conf(const ProxyConfig& cfg) {
     std::ostringstream out;
     out << kManagedMarker << "\n";
@@ -370,7 +400,7 @@ inline std::string render_apt_conf(const ProxyConfig& cfg) {
     if (cfg.has_https()) {
         out << "Acquire::https::Proxy \"" << format_proxy_url(cfg.https_host, cfg.https_port) << "\";\n";
     }
-    for (const auto& entry : cfg.bypass) {
+    for (const auto& entry : effective_bypass_list(cfg)) {
         if (entry.find(':') != std::string::npos) {
             // APT requires unbracketed, quoted IPv6 literals for per-host DIRECT rules.
             out << "Acquire::http::Proxy::\"" << entry << "\" \"DIRECT\";\n";
@@ -396,11 +426,9 @@ inline std::string render_profile_sh(const ProxyConfig& cfg) {
         out << "export https_proxy=\"" << u << "\"\n";
         out << "export HTTPS_PROXY=\"" << u << "\"\n";
     }
-    if (!cfg.bypass.empty()) {
-        const std::string csv = cfg.bypass_csv();
-        out << "export no_proxy=\"" << csv << "\"\n";
-        out << "export NO_PROXY=\"" << csv << "\"\n";
-    }
+    const std::string csv = join_bypass_csv(effective_bypass_list(cfg));
+    out << "export no_proxy=\"" << csv << "\"\n";
+    out << "export NO_PROXY=\"" << csv << "\"\n";
     return out.str();
 }
 
@@ -417,11 +445,9 @@ inline std::string render_environment_conf(const ProxyConfig& cfg) {
         out << "https_proxy=" << u << "\n";
         out << "HTTPS_PROXY=" << u << "\n";
     }
-    if (!cfg.bypass.empty()) {
-        const std::string csv = cfg.bypass_csv();
-        out << "no_proxy=" << csv << "\n";
-        out << "NO_PROXY=" << csv << "\n";
-    }
+    const std::string csv = join_bypass_csv(effective_bypass_list(cfg));
+    out << "no_proxy=" << csv << "\n";
+    out << "NO_PROXY=" << csv << "\n";
     return out.str();
 }
 
