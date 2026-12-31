@@ -278,6 +278,7 @@ RowLayout {
                             }
 
                             RowLayout {
+                                visible: !colItemRect.pooled
                                 anchors.fill: parent
                                 anchors.leftMargin: 8
                                 anchors.rightMargin: 6

@@ -35,24 +35,6 @@ ScrollView {
         reuseItems: true
         model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
-        add: appWin.motion.animateItems ? gridAddTrans : null
-        remove: appWin.motion.animateItems ? gridRemoveTrans : null
-        displaced: appWin.motion.animateItems ? gridDisplacedTrans : null
-
-        Transition {
-            id: gridAddTrans
-            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
-            NumberAnimation { property: "scale"; from: 0.94; to: 1.0; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
-        }
-        Transition {
-            id: gridRemoveTrans
-            NumberAnimation { property: "opacity"; to: 0.0; duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
-        }
-        Transition {
-            id: gridDisplacedTrans
-            NumberAnimation { properties: "x,y"; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
-        }
-
         MouseArea {
             id: gridBgMouse
             x: 0
@@ -147,6 +129,7 @@ ScrollView {
             }
 
             Column {
+                visible: !gridDelegate.pooled
                 anchors.centerIn: parent
                 spacing: 6
                 width: 92

@@ -255,6 +255,7 @@ ColumnLayout {
                     }
 
                     Column {
+                        visible: !galDelegate.pooled
                         anchors.centerIn: parent
                         spacing: 4
 

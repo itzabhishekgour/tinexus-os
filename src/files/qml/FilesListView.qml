@@ -231,23 +231,6 @@ Item {
             reuseItems: true
             model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
-            add: appWin.motion.animateItems ? listAddTrans : null
-            remove: appWin.motion.animateItems ? listRemoveTrans : null
-            displaced: appWin.motion.animateItems ? listDisplacedTrans : null
-
-            Transition {
-                id: listAddTrans
-                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
-            }
-            Transition {
-                id: listRemoveTrans
-                NumberAnimation { property: "opacity"; to: 0.0; duration: appWin.motion.hoverMs; easing.type: appWin.motion.ease }
-            }
-            Transition {
-                id: listDisplacedTrans
-                NumberAnimation { property: "y"; duration: appWin.motion.itemMs; easing.type: appWin.motion.ease }
-            }
-
             MouseArea {
                 id: listBgMouse
                 x: 0
@@ -354,10 +337,11 @@ Item {
                     height: 1
                     color: appWin.borderSubtle
                     opacity: 0.45
-                    visible: !isSelected
+                    visible: !listDelegate.pooled && !isSelected
                 }
 
                 RowLayout {
+                    visible: !listDelegate.pooled
                     anchors.fill: parent
                     anchors.leftMargin: 14
                     anchors.rightMargin: 14
