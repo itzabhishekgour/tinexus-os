@@ -6686,6 +6686,7 @@ private:
             }
             wrapper->state_machine.request_minimize();
             if (wrapper->foreign_handle) {
+                wlr_foreign_toplevel_handle_v1_set_activated(wrapper->foreign_handle, false);
                 wlr_foreign_toplevel_handle_v1_set_minimized(wrapper->foreign_handle, true);
             }
             wlr_xwayland_surface_set_minimized(wrapper->xsurface, true);
@@ -7106,89 +7107,81 @@ private:
         }
     }
 
-    void focus_app(const std::string& app_id) noexcept override {
-        std::string canonical = get_canonical_app_id(app_id);
-        for (const auto& w : m_toplevels) {
-            if (w->toplevel && w->toplevel->app_id &&
-                (std::string(w->toplevel->app_id) == app_id ||
-                 get_canonical_app_id(w->toplevel->app_id) == canonical)) {
-                if (w->workspace_id > 0 && w->workspace_id != WorkspaceManager::instance().active_workspace_id()) {
-                    WorkspaceManager::instance().switch_workspace(w->workspace_id);
-                }
-                if (w->state_machine.state() == WindowState::Minimized) {
-                    toplevel_set_minimized(w.get(), false);
-                } else {
-                    focus_toplevel(w.get());
-                }
-                return;
+    bool wrapper_matches_app_id(const WindowWrapperBase* base,
+                                const std::string& app_id,
+                                const std::string& canonical) const noexcept {
+        if (!base) return false;
+        if (base->wrapper_type == WrapperType::NativeToplevel) {
+            const auto* w = static_cast<const ToplevelWrapper*>(base);
+            if (!w->toplevel || !w->toplevel->app_id || w->is_closing) return false;
+            return std::string(w->toplevel->app_id) == app_id ||
+                   get_canonical_app_id(w->toplevel->app_id) == canonical;
+        }
+        const auto* xw = static_cast<const XwaylandWrapper*>(base);
+        if (!xw->xsurface || !xw->xsurface->c_class || xw->is_closing) return false;
+        return std::string(xw->xsurface->c_class) == app_id ||
+               get_canonical_app_id(xw->xsurface->c_class) == canonical;
+    }
+
+    WindowWrapperBase* find_best_window_by_app_id(const std::string& app_id) const noexcept {
+        if (app_id.empty()) return nullptr;
+        const std::string canonical = get_canonical_app_id(app_id);
+        const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
+
+        // 1. Most recently used matching window on the active workspace
+        for (WindowWrapperBase* w : m_focus_mru) {
+            if (wrapper_matches_app_id(w, app_id, canonical) &&
+                resolve_wrapper_workspace_id(w) == active_ws) {
+                return w;
             }
         }
-        for (const auto& w : m_xwayland_surfaces) {
-            if (w->xsurface && w->xsurface->c_class &&
-                (std::string(w->xsurface->c_class) == app_id ||
-                 get_canonical_app_id(w->xsurface->c_class) == canonical)) {
-                if (w->workspace_id > 0 && w->workspace_id != WorkspaceManager::instance().active_workspace_id()) {
-                    WorkspaceManager::instance().switch_workspace(w->workspace_id);
-                }
-                if (w->state_machine.state() == WindowState::Minimized) {
-                    xwayland_set_minimized(w.get(), false);
-                } else {
-                    focus_xwayland(w.get());
-                }
-                return;
+        // 2. Most recently used matching window on any workspace
+        for (WindowWrapperBase* w : m_focus_mru) {
+            if (wrapper_matches_app_id(w, app_id, canonical)) {
+                return w;
             }
+        }
+        // 3. Fallback scan if a mapped window has not entered MRU yet
+        for (const auto& w : m_toplevels) {
+            if (wrapper_matches_app_id(w.get(), app_id, canonical) &&
+                resolve_wrapper_workspace_id(w.get()) == active_ws) {
+                return w.get();
+            }
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (wrapper_matches_app_id(xw.get(), app_id, canonical) &&
+                resolve_wrapper_workspace_id(xw.get()) == active_ws) {
+                return xw.get();
+            }
+        }
+        for (const auto& w : m_toplevels) {
+            if (wrapper_matches_app_id(w.get(), app_id, canonical)) {
+                return w.get();
+            }
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (wrapper_matches_app_id(xw.get(), app_id, canonical)) {
+                return xw.get();
+            }
+        }
+        return nullptr;
+    }
+
+    void focus_app(const std::string& app_id) noexcept override {
+        if (WindowWrapperBase* target = find_best_window_by_app_id(app_id)) {
+            activate_wrapper_common(target);
         }
     }
 
     bool has_app(const std::string& app_id) const noexcept override {
-        std::string canonical = get_canonical_app_id(app_id);
-        for (const auto& w : m_toplevels) {
-            if (w->toplevel && w->toplevel->app_id &&
-                (std::string(w->toplevel->app_id) == app_id ||
-                 get_canonical_app_id(w->toplevel->app_id) == canonical)) {
-                return true;
-            }
-        }
-        for (const auto& w : m_xwayland_surfaces) {
-            if (w->xsurface && w->xsurface->c_class &&
-                (std::string(w->xsurface->c_class) == app_id ||
-                 get_canonical_app_id(w->xsurface->c_class) == canonical)) {
-                return true;
-            }
-        }
-        return false;
+        return find_best_window_by_app_id(app_id) != nullptr;
     }
 
     bool restore_window_by_app_id(const std::string& app_id) noexcept override {
-        std::string canonical = get_canonical_app_id(app_id);
-        for (const auto& w : m_toplevels) {
-            if (w->toplevel && w->toplevel->app_id &&
-                (std::string(w->toplevel->app_id) == app_id ||
-                 get_canonical_app_id(w->toplevel->app_id) == canonical)) {
-                if (w->workspace_id > 0 && w->workspace_id != WorkspaceManager::instance().active_workspace_id()) {
-                    WorkspaceManager::instance().switch_workspace(w->workspace_id);
-                }
-                if (w->state_machine.state() == WindowState::Minimized) {
-                    toplevel_set_minimized(w.get(), false);
-                } else {
-                    focus_toplevel(w.get());
-                }
-                return true;
-            }
-        }
-        for (const auto& w : m_xwayland_surfaces) {
-            if (w->xsurface && w->xsurface->c_class &&
-                (std::string(w->xsurface->c_class) == app_id ||
-                 get_canonical_app_id(w->xsurface->c_class) == canonical)) {
-                if (w->state_machine.state() == WindowState::Minimized) {
-                    xwayland_set_minimized(w.get(), false);
-                } else {
-                    focus_xwayland(w.get());
-                }
-                return true;
-            }
-        }
-        return false;
+        WindowWrapperBase* target = find_best_window_by_app_id(app_id);
+        if (!target) return false;
+        activate_wrapper_common(target);
+        return true;
     }
 
     bool minimize_window_by_app_id(const std::string& app_id) noexcept override {
@@ -11312,6 +11305,7 @@ private:
 
             wrapper->state_machine.request_minimize();
             if (wrapper->foreign_handle) {
+                wlr_foreign_toplevel_handle_v1_set_activated(wrapper->foreign_handle, false);
                 wlr_foreign_toplevel_handle_v1_set_minimized(wrapper->foreign_handle, true);
             }
             if (TinexusServer::instance()) TinexusServer::instance()->notify_window_minimized(app_id_str);
