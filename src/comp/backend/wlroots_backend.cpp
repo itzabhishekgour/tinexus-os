@@ -136,6 +136,7 @@ extern "C" {
 #include <cmath>
 #include <csignal>
 #include <thread>
+#include <utility>
 #include <unordered_map>
 
 namespace tinexus::comp {
@@ -16145,7 +16146,7 @@ private:
         if (auto git = m_active_diffusions.find(anim_id);
             git != m_active_diffusions.end() && git->second && !git->second->is_close && git->second->snapshot_buf) {
             auto& gs = *git->second;
-            struct wlr_buffer* locked_snap = wlr_buffer_lock(gs.snapshot_buf);
+            struct wlr_buffer* transferred_snap = std::exchange(gs.snapshot_buf, nullptr);
             struct wlr_scene_tree* parent_tree = gs.diffusion_tree ? gs.diffusion_tree->node.parent : wrapper->scene_tree->node.parent;
             const DiffusionRect wr = gs.win_rect;
             const DiffusionPadding pad = gs.pad;
@@ -16156,7 +16157,7 @@ private:
             AnimationManager::instance().cancel_animation(anim_id);
             discard_pending_close_snapshot(anim_id);
             (void)start_diffusion_close_from_snapshot(
-                locked_snap, parent_tree, wr, pad, lx, ly, ow, ss, pw, ph, false, st);
+                transferred_snap, parent_tree, wr, pad, lx, ly, ow, ss, pw, ph, false, st);
             return;
         }
 
@@ -16211,7 +16212,7 @@ private:
         if (auto git = m_active_diffusions.find(anim_id);
             git != m_active_diffusions.end() && git->second && !git->second->is_close && git->second->snapshot_buf) {
             auto& gs = *git->second;
-            struct wlr_buffer* locked_snap = wlr_buffer_lock(gs.snapshot_buf);
+            struct wlr_buffer* transferred_snap = std::exchange(gs.snapshot_buf, nullptr);
             struct wlr_scene_tree* parent_tree = gs.diffusion_tree ? gs.diffusion_tree->node.parent : wrapper->scene_tree->node.parent;
             const DiffusionRect wr = gs.win_rect;
             const DiffusionPadding pad = gs.pad;
@@ -16222,7 +16223,7 @@ private:
             AnimationManager::instance().cancel_animation(anim_id);
             discard_pending_close_snapshot(anim_id);
             (void)start_diffusion_close_from_snapshot(
-                locked_snap, parent_tree, wr, pad, lx, ly, ow, ss, pw, ph, true, st);
+                transferred_snap, parent_tree, wr, pad, lx, ly, ow, ss, pw, ph, true, st);
             return;
         }
 
@@ -16509,7 +16510,7 @@ private:
         if (auto git = m_active_diffusions.find(anim_id);
             git != m_active_diffusions.end() && git->second && git->second->snapshot_buf) {
             auto& gs = *git->second;
-            struct wlr_buffer* locked_snap = wlr_buffer_lock(gs.snapshot_buf);
+            struct wlr_buffer* transferred_snap = std::exchange(gs.snapshot_buf, nullptr);
             struct wlr_scene_tree* real_tree = gs.real_scene_tree ? gs.real_scene_tree : wrapper->scene_tree;
             const DiffusionRect wr = gs.win_rect;
             const DiffusionPadding p = gs.pad;
@@ -16522,7 +16523,7 @@ private:
                 wlr_scene_node_set_position(&wrapper->scene_tree->node, target_x, target_y);
             }
             return start_diffusion_tray_from_snapshot(
-                anim_id, locked_snap, real_tree, wr, p, anchor_x, anchor_y, neck_hw,
+                anim_id, transferred_snap, real_tree, wr, p, anchor_x, anchor_y, neck_hw,
                 static_cast<double>(out_geom.width), ss, pw, ph, false, is_minimize, st);
         }
 
@@ -16570,7 +16571,7 @@ private:
         if (auto git = m_active_diffusions.find(anim_id);
             git != m_active_diffusions.end() && git->second && git->second->snapshot_buf) {
             auto& gs = *git->second;
-            struct wlr_buffer* locked_snap = wlr_buffer_lock(gs.snapshot_buf);
+            struct wlr_buffer* transferred_snap = std::exchange(gs.snapshot_buf, nullptr);
             struct wlr_scene_tree* real_tree = gs.real_scene_tree ? gs.real_scene_tree : wrapper->scene_tree;
             const DiffusionRect wr = gs.win_rect;
             const DiffusionPadding p = gs.pad;
@@ -16583,7 +16584,7 @@ private:
                 wlr_scene_node_set_position(&wrapper->scene_tree->node, target_x, target_y);
             }
             return start_diffusion_tray_from_snapshot(
-                anim_id, locked_snap, real_tree, wr, p, anchor_x, anchor_y, neck_hw,
+                anim_id, transferred_snap, real_tree, wr, p, anchor_x, anchor_y, neck_hw,
                 static_cast<double>(out_geom.width), ss, pw, ph, true, is_minimize, st);
         }
 
