@@ -177,12 +177,12 @@ def main() -> int:
     comp_bin = Path(os.environ.get("TINEXUS_COMP_BIN", ""))
     if not comp_bin.is_file():
         print(f"SKIP: TINEXUS_COMP_BIN not found: {comp_bin}")
-        return 0
+        return 77
     cc = shutil.which("gcc")
     proto_dir = Path(os.environ.get("TINEXUS_PROTO_DIR") or (comp_bin.parent.parent / "protocols"))
     if not cc or not (proto_dir / "wlr-foreign-toplevel-management-unstable-v1-protocol.c").exists():
         print("SKIP: gcc or protocol files missing")
-        return 0
+        return 77
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -214,7 +214,8 @@ def main() -> int:
             "WLR_BACKENDS": "headless",
             "WLR_RENDERER": "pixman",
             "WLR_LIBINPUT_NO_DEVICES": "1",
-            "TINEXUS_NO_DBUS": "1",
+            "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp / 'no-such-system-bus'}",
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tmp / 'no-such-session-bus'}",
         }
         log = tmp / "comp.log"
         with log.open("w", encoding="utf-8") as lf:

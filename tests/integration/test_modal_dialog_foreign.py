@@ -315,19 +315,19 @@ def main():
     comp_bin = Path(os.environ.get("TINEXUS_COMP_BIN", str(REPO_ROOT / "build/debug/bin/tinexus-comp")))
     if not comp_bin.exists():
         print(f"SKIP: {comp_bin} not found")
-        return 0
+        return 77
     scanner = shutil.which("wayland-scanner")
     cc = shutil.which("gcc")
     if not scanner or not cc:
         print("SKIP: wayland-scanner or gcc missing")
-        return 0
+        return 77
 
     dialog_xml = Path("/usr/share/wayland-protocols/staging/xdg-dialog/xdg-dialog-v1.xml")
     foreign_xml = Path("/usr/share/wayland-protocols/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml")
     proto_dir = comp_bin.parent.parent / "protocols"
     if not dialog_xml.exists() or not foreign_xml.exists() or not (proto_dir / "xdg-shell-client-protocol.h").exists():
         print("SKIP: required protocol XMLs or generated headers missing")
-        return 0
+        return 77
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -368,6 +368,8 @@ def main():
             "WLR_BACKENDS": "headless",
             "WLR_RENDERER": "pixman",
             "WLR_LIBINPUT_NO_DEVICES": "1",
+            "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp / 'no-such-system-bus'}",
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tmp / 'no-such-session-bus'}",
         }
         comp_log = tmp / "comp.log"
         with comp_log.open("w", encoding="utf-8") as lf:

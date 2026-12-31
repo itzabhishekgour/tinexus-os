@@ -598,16 +598,16 @@ def main():
     monitor_bin = Path(os.environ.get("TINEXUS_MONITOR_BIN", str(REPO_ROOT / "build/debug/bin/tinexus-monitor")))
     if not comp_bin.exists():
         print(f"SKIP: {comp_bin} not found")
-        return 0
+        return 77
     cc = shutil.which("gcc")
     cxx = shutil.which("g++")
     if not cc or not cxx:
         print("SKIP: gcc/g++ missing")
-        return 0
+        return 77
     proto_dir = comp_bin.parent.parent / "protocols"
     if not (proto_dir / "xdg-shell-client-protocol.h").exists():
         print("SKIP: generated protocol headers missing")
-        return 0
+        return 77
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -696,6 +696,8 @@ def main():
             "WLR_BACKENDS": "headless",
             "WLR_RENDERER": "pixman",
             "WLR_LIBINPUT_NO_DEVICES": "1",
+            "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp / 'no-such-system-bus'}",
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tmp / 'no-such-session-bus'}",
         }
         comp_log = tmp / "comp.log"
         fifo_path = tmp / "tinexus/comp-cmd.fifo"

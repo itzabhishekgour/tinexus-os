@@ -189,14 +189,14 @@ def main() -> int:
     comp_bin = Path(os.environ.get("TINEXUS_COMP_ASAN_BIN") or os.environ.get("TINEXUS_COMP_BIN", ""))
     if not comp_bin.is_file():
         print(f"SKIP: compositor binary not found: {comp_bin}")
-        return 0
+        return 77
     scanner = shutil.which("wayland-scanner")
     cc = shutil.which("gcc")
     dlg_xml = Path("/usr/share/wayland-protocols/staging/xdg-dialog/xdg-dialog-v1.xml")
     proto_dir = Path(os.environ.get("TINEXUS_PROTO_DIR") or (comp_bin.parent.parent / "protocols"))
     if not scanner or not cc or not dlg_xml.exists() or not (proto_dir / "wlr-layer-shell-unstable-v1-protocol.c").exists():
         print("SKIP: required protocol files missing")
-        return 0
+        return 77
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -232,7 +232,8 @@ def main() -> int:
             "WLR_BACKENDS": "headless",
             "WLR_RENDERER": "pixman",
             "WLR_LIBINPUT_NO_DEVICES": "1",
-            "TINEXUS_NO_DBUS": "1",
+            "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp / 'no-such-system-bus'}",
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tmp / 'no-such-session-bus'}",
             "ASAN_OPTIONS": os.environ.get("ASAN_OPTIONS", "detect_leaks=0:halt_on_error=1:abort_on_error=1"),
             "UBSAN_OPTIONS": os.environ.get("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1"),
         }

@@ -1627,11 +1627,13 @@ if(Python3_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_modal_dialog_foreign.py)
     set_tests_properties(integration_test_modal_dialog_foreign PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+        SKIP_RETURN_CODE 77
     )
     add_test(NAME integration_test_gestures_and_restore
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_gestures_and_restore.py)
     set_tests_properties(integration_test_gestures_and_restore PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp;TINEXUS_SETTINGS_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-settings-ui;TINEXUS_ABOUT_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-about;TINEXUS_MONITOR_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-monitor"
+        SKIP_RETURN_CODE 77
     )
     add_test(NAME integration_test_wayland_unique_globals
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_wayland_unique_globals.py)
@@ -1642,25 +1644,36 @@ if(Python3_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_session_lock.py)
     set_tests_properties(integration_test_comp_session_lock PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+        SKIP_RETURN_CODE 77
+    )
+    add_test(NAME integration_test_comp_session_lock_missing_bin
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_session_lock.py --missing-lock-bin)
+    set_tests_properties(integration_test_comp_session_lock_missing_bin PROPERTIES
+        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+        SKIP_RETURN_CODE 77
     )
     add_test(NAME integration_test_comp_shutdown_asan
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_shutdown_asan.py)
     set_tests_properties(integration_test_comp_shutdown_asan PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+        SKIP_RETURN_CODE 77
     )
-    add_test(NAME integration_test_comp_output_hotplug
-             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_output_hotplug.py)
-    set_tests_properties(integration_test_comp_output_hotplug PROPERTIES
+    add_test(NAME integration_test_comp_multi_output
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_multi_output.py)
+    set_tests_properties(integration_test_comp_multi_output PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+        SKIP_RETURN_CODE 77
     )
     add_test(NAME integration_test_comp_window_state
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_window_state.py)
     set_tests_properties(integration_test_comp_window_state PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+        SKIP_RETURN_CODE 77
     )
     add_test(NAME integration_test_comp_focus_popups
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_focus_popups.py)
     set_tests_properties(integration_test_comp_focus_popups PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+        SKIP_RETURN_CODE 77
     )
 endif()

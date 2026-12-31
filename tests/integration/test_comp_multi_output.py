@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Isolated headless tinexus-comp safety-net test for multi-output & hotplug wiring:
+"""Isolated headless tinexus-comp safety-net test for multi-output wiring:
   1. Launches headless tinexus-comp with WLR_HEADLESS_OUTPUTS=2.
   2. Verifies client receives 2 distinct wl_output globals with valid geometry,
      mode (width/height > 0), and done events.
@@ -8,9 +8,8 @@
   4. Anchors a zwlr_layer_surface_v1 on EACH output and verifies both configure.
   5. Maps an xdg_toplevel, toggles fullscreen via comp-cmd.fifo, confirms output_enter
      and clean SIGTERM shutdown (exit code 0).
-  Note: runtime wl_output removal via wlr-headless requires either a backend hook
-  or wlr-output-management XML not shipped in /usr/share; this covers multi-output
-  bring-up, layout, layer pinning, and teardown.
+  Note: runtime output disable/enable and hot-unplug require wlr-output-management
+  XML (not available locally) or real DRM hardware; tracked in manual checklist.
 """
 
 import os
@@ -211,12 +210,12 @@ def main() -> int:
     comp_bin = Path(os.environ.get("TINEXUS_COMP_BIN", ""))
     if not comp_bin.is_file():
         print(f"SKIP: TINEXUS_COMP_BIN not found: {comp_bin}")
-        return 0
+        return 77
     cc = shutil.which("gcc")
     proto_dir = Path(os.environ.get("TINEXUS_PROTO_DIR") or (comp_bin.parent.parent / "protocols"))
     if not cc or not (proto_dir / "wlr-layer-shell-unstable-v1-protocol.c").exists():
         print("SKIP: gcc or protocol files missing")
-        return 0
+        return 77
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -250,7 +249,8 @@ def main() -> int:
             "WLR_HEADLESS_OUTPUTS": "2",
             "WLR_RENDERER": "pixman",
             "WLR_LIBINPUT_NO_DEVICES": "1",
-            "TINEXUS_NO_DBUS": "1",
+            "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp / 'no-such-system-bus'}",
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tmp / 'no-such-session-bus'}",
         }
         log = tmp / "comp.log"
         client = None

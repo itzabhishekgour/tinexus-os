@@ -87,7 +87,8 @@ def main():
         "WLR_RENDERER": "gles2",
         "WLR_HEADLESS_OUTPUTS": "1",
         "WLR_LIBINPUT_NO_DEVICES": "1",
-        "TINEXUS_NO_DBUS": "1",
+        "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={os.path.join(rt, 'no-such-system-bus')}",
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={os.path.join(rt, 'no-such-session-bus')}",
     }
 
     comp = subprocess.Popen([comp_bin], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

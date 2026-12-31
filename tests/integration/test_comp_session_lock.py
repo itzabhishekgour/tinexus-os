@@ -9,10 +9,18 @@
      steal keyboard focus.
   4. A competing second ext_session_lock_manager_v1.lock() request is rejected
      with the 'finished' event.
-  5. Killing the lock client (SIGKILL) without unlock_and_destroy keeps the
+  5. ext_session_lock_v1.unlock_and_destroy() returns keyboard focus directly
+     to the normal client (without foreign_toplevel activate).
+  6. Killing the lock client (SIGKILL) without unlock_and_destroy keeps the
      session fail-closed: normal client does NOT regain keyboard focus.
-  6. A separate compositor instance receiving 'lock' via comp-cmd.fifo with no
-     lock binary available still revokes focus and blocks re-activation.
+  7. After SIGKILL, starting a new ext-session-lock-v1 client acquires the lock,
+     keeps the normal client blocked, and unlock_and_destroy() recovers and
+     returns keyboard focus to the normal client.
+  8. With --missing-lock-bin: copies tinexus-comp into an empty temp dir with
+     no tinexus-lock beside it, sends 'lock' via comp-cmd.fifo, asserts
+     fail-closed focus blocking and checks the resolved-path log message.
+     Skipped (exit 77) when /usr/bin/tinexus-lock exists on the host because
+     resolve_lock_binary_path() always falls back to it.
 """
 
 import os
@@ -32,6 +40,7 @@ CLIENT_SRC = r"""
 #include <stdbool.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <wayland-client.h>
@@ -238,7 +247,7 @@ static void activate_app(struct client_state *st, const char *app_id) {
     pump_ms(st, 120);
 }
 
-static int run_lock_holder(void) {
+static int run_lock_holder(bool allow_unlock) {
     struct client_state st;
     if (!connect_all(&st)) return 2;
     struct ext_session_lock_v1 *lock = ext_session_lock_manager_v1_lock(st.lock_mgr);
@@ -258,8 +267,38 @@ static int run_lock_holder(void) {
     if (!st.kbd_focused) { fprintf(stderr, "lock surface never received keyboard focus\n"); return 5; }
     puts("LOCK_ACTIVE");
     fflush(stdout);
-    /* Wait until SIGKILLed by parent */
-    for (;;) { wl_display_roundtrip(st.dpy); usleep(25000); }
+    if (!allow_unlock) {
+        /* Wait until SIGKILLed by parent */
+        for (;;) { wl_display_roundtrip(st.dpy); usleep(25000); }
+    }
+    int wl_fd = wl_display_get_fd(st.dpy);
+    char line[64];
+    for (;;) {
+        wl_display_flush(st.dpy);
+        struct pollfd fds[2] = {
+            { .fd = STDIN_FILENO, .events = POLLIN },
+            { .fd = wl_fd, .events = POLLIN },
+        };
+        int pr = poll(fds, 2, 100);
+        if (pr < 0) break;
+        if (fds[1].revents & POLLIN) {
+            if (wl_display_dispatch(st.dpy) < 0) break;
+        }
+        if (fds[0].revents & (POLLIN | POLLHUP)) {
+            if (!fgets(line, sizeof(line), stdin)) break;
+            if (strncmp(line, "UNLOCK", 6) == 0) {
+                ext_session_lock_v1_unlock_and_destroy(lock);
+                wl_display_roundtrip(st.dpy);
+                ext_session_lock_surface_v1_destroy(st.lock_surf);
+                wl_surface_destroy(ls);
+                wl_display_roundtrip(st.dpy);
+                puts("LOCK_UNLOCKED");
+                fflush(stdout);
+                return 0;
+            }
+        }
+    }
+    return 7;
 }
 
 static int run_competing_lock(void) {
@@ -319,7 +358,8 @@ static int run_normal_daemon(void) {
 int main(int argc, char **argv) {
     if (argc < 2) return 1;
     if (!strcmp(argv[1], "normal")) return run_normal_daemon();
-    if (!strcmp(argv[1], "lock")) return run_lock_holder();
+    if (!strcmp(argv[1], "lock")) return run_lock_holder(false);
+    if (!strcmp(argv[1], "lock_unlock")) return run_lock_holder(true);
     if (!strcmp(argv[1], "compete")) return run_competing_lock();
     if (!strcmp(argv[1], "rogue") && argc >= 3) return run_rogue_layer(argv[2]);
     return 1;
@@ -340,7 +380,8 @@ def start_comp(comp_bin: Path, tmp: Path, extra_env: dict[str, str] | None = Non
         "WLR_BACKENDS": "headless",
         "WLR_RENDERER": "pixman",
         "WLR_LIBINPUT_NO_DEVICES": "1",
-        "TINEXUS_NO_DBUS": "1",
+        "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tmp / 'no-such-system-bus'}",
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tmp / 'no-such-session-bus'}",
     }
     if extra_env:
         env.update(extra_env)
@@ -367,21 +408,73 @@ def stop_comp(comp, lf):
     return rc
 
 
+def run_missing_lock_bin(comp_bin: Path, client_bin: Path, root: Path) -> int:
+    d2 = root / "run_missing_bin"
+    d2.mkdir(mode=0o700)
+    isolated_bin_dir = d2 / "isolated_bin"
+    isolated_bin_dir.mkdir(mode=0o700)
+    copied_comp = isolated_bin_dir / "tinexus-comp"
+    shutil.copy2(comp_bin, copied_comp)
+    copied_comp.chmod(0o755)
+    assert not (isolated_bin_dir / "tinexus-lock").exists()
+    extra_env: dict[str, str] = {}
+    lib_dir = comp_bin.parent.parent / "lib"
+    if lib_dir.is_dir():
+        extra_env["LD_LIBRARY_PATH"] = str(lib_dir)
+    comp2, lf2, log2, cenv2 = start_comp(copied_comp, d2, extra_env)
+    normal2 = None
+    try:
+        normal2 = subprocess.Popen(
+            [str(client_bin), "normal"], env=cenv2,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        line = normal2.stdout.readline().strip()
+        assert line == "NORMAL_FOCUSED", f"missing-bin expected NORMAL_FOCUSED, got {line!r}"
+        fifo = d2 / "tinexus" / "comp-cmd.fifo"
+        assert fifo.exists(), "comp-cmd.fifo missing"
+        with fifo.open("w", encoding="utf-8") as ff:
+            ff.write("lock\n")
+        time.sleep(0.25)
+        normal2.stdin.write("TRY_ACTIVATE\n")
+        normal2.stdin.flush()
+        f = normal2.stdout.readline().strip()
+        assert f == "FOCUS=0", f"FIFO lock without lock binary did not fail closed: {f}"
+        normal2.stdin.write("QUIT\n")
+        normal2.stdin.flush()
+        normal2.wait(timeout=3)
+        normal2 = None
+    finally:
+        if normal2:
+            normal2.kill()
+            normal2.wait(timeout=2)
+        rc2 = stop_comp(comp2, lf2)
+        assert rc2 == 0, f"missing-bin compositor exited {rc2}:\n{log2.read_text(errors='replace')[-2000:]}"
+    comp2_log = log2.read_text(encoding="utf-8", errors="replace")
+    expected_msg = "[LockCtl] Defaulting lock client binary path to '/usr/bin/tinexus-lock'"
+    assert expected_msg in comp2_log, f"missing resolved-path warning in log:\n{comp2_log[-2000:]}"
+    print("PASS: missing lock binary fails closed and logs default path")
+    return 0
+
+
 def main() -> int:
+    missing_bin_only = "--missing-lock-bin" in sys.argv[1:]
     comp_bin = Path(os.environ.get("TINEXUS_COMP_BIN", ""))
     if not comp_bin.is_file():
         print(f"SKIP: TINEXUS_COMP_BIN not found: {comp_bin}")
-        return 0
+        return 77
+    if missing_bin_only and Path("/usr/bin/tinexus-lock").exists():
+        print("SKIP: /usr/bin/tinexus-lock exists on host; resolve_lock_binary_path() falls back to it")
+        return 77
     scanner = shutil.which("wayland-scanner")
     cc = shutil.which("gcc")
     if not scanner or not cc:
         print("SKIP: wayland-scanner or gcc missing")
-        return 0
+        return 77
     lock_xml = Path("/usr/share/wayland-protocols/staging/ext-session-lock/ext-session-lock-v1.xml")
     proto_dir = Path(os.environ.get("TINEXUS_PROTO_DIR") or (comp_bin.parent.parent / "protocols"))
     if not lock_xml.exists() or not (proto_dir / "wlr-layer-shell-unstable-v1-protocol.c").exists():
         print("SKIP: required protocol files missing")
-        return 0
+        return 77
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -407,7 +500,10 @@ def main() -> int:
             check=True,
         )
 
-        # Scenario A: ext-session-lock-v1 + rogue layer-shell + competing lock + SIGKILL fail-closed
+        if missing_bin_only:
+            return run_missing_lock_bin(comp_bin, client_bin, root)
+
+        # Scenario A: ext-session-lock-v1 + rogue layer-shell + competing lock + unlock + SIGKILL fail-closed + recovery
         d1 = root / "run1"
         d1.mkdir(mode=0o700)
         comp, lf, log, cenv = start_comp(comp_bin, d1)
@@ -431,8 +527,8 @@ def main() -> int:
 
             # 2. Real ext-session-lock-v1 takes exclusive focus
             lock_proc = subprocess.Popen(
-                [str(client_bin), "lock"], env=cenv,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                [str(client_bin), "lock_unlock"], env=cenv,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             lmsg = lock_proc.stdout.readline().strip()
             assert lmsg == "LOCK_ACTIVE", f"expected LOCK_ACTIVE, got {lmsg!r} err={lock_proc.stderr.read()}"
@@ -447,7 +543,25 @@ def main() -> int:
             cr = subprocess.run([str(client_bin), "compete"], env=cenv, capture_output=True, text=True, timeout=10)
             assert cr.returncode == 0, f"competing lock was not rejected: {cr.stderr}"
 
-            # 4. SIGKILL lock client without unlocking -> fail-closed: normal client still blocked!
+            # 4. unlock_and_destroy returns focus directly to the normal client
+            lock_proc.stdin.write("UNLOCK\n")
+            lock_proc.stdin.flush()
+            umsg = lock_proc.stdout.readline().strip()
+            assert umsg == "LOCK_UNLOCKED", f"expected LOCK_UNLOCKED, got {umsg!r} err={lock_proc.stderr.read()}"
+            assert lock_proc.wait(timeout=3) == 0, "lock_unlock client did not exit 0"
+            lock_proc = None
+            normal.stdin.write("CHECK_FOCUS\n")
+            normal.stdin.flush()
+            f = normal.stdout.readline().strip()
+            assert f == "FOCUS=1", f"unlock_and_destroy did not return focus to normal client: {f}"
+
+            # 5. SIGKILL lock client without unlocking -> fail-closed: normal client still blocked!
+            lock_proc = subprocess.Popen(
+                [str(client_bin), "lock"], env=cenv,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            lmsg = lock_proc.stdout.readline().strip()
+            assert lmsg == "LOCK_ACTIVE", f"expected second LOCK_ACTIVE, got {lmsg!r} err={lock_proc.stderr.read()}"
             os.kill(lock_proc.pid, signal.SIGKILL)
             lock_proc.wait(timeout=3)
             lock_proc = None
@@ -456,6 +570,28 @@ def main() -> int:
             normal.stdin.flush()
             f = normal.stdout.readline().strip()
             assert f == "FOCUS=0", f"fail-closed violated after lock client SIGKILL: {f}"
+
+            # 6. Recovery after SIGKILL: new lock client acquires lock and unlock_and_destroy restores focus
+            lock_proc = subprocess.Popen(
+                [str(client_bin), "lock_unlock"], env=cenv,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            lmsg = lock_proc.stdout.readline().strip()
+            assert lmsg == "LOCK_ACTIVE", f"recovery lock client failed to lock after SIGKILL: {lmsg!r} err={lock_proc.stderr.read()}"
+            normal.stdin.write("TRY_ACTIVATE\n")
+            normal.stdin.flush()
+            f = normal.stdout.readline().strip()
+            assert f == "FOCUS=0", f"normal client stole focus during recovery lock: {f}"
+            lock_proc.stdin.write("UNLOCK\n")
+            lock_proc.stdin.flush()
+            umsg = lock_proc.stdout.readline().strip()
+            assert umsg == "LOCK_UNLOCKED", f"recovery unlock failed: {umsg!r} err={lock_proc.stderr.read()}"
+            assert lock_proc.wait(timeout=3) == 0, "recovery lock_unlock client did not exit 0"
+            lock_proc = None
+            normal.stdin.write("CHECK_FOCUS\n")
+            normal.stdin.flush()
+            f = normal.stdout.readline().strip()
+            assert f == "FOCUS=1", f"recovery unlock_and_destroy did not return focus to normal client: {f}"
 
             normal.stdin.write("QUIT\n")
             normal.stdin.flush()
@@ -471,39 +607,7 @@ def main() -> int:
             rc = stop_comp(comp, lf)
             assert rc == 0, f"run1 compositor exited {rc}:\n{log.read_text(errors='replace')[-2000:]}"
 
-        # Scenario B: FIFO 'lock' with missing lock binary still fails closed
-        d2 = root / "run2"
-        d2.mkdir(mode=0o700)
-        comp2, lf2, log2, cenv2 = start_comp(comp_bin, d2, {"TINEXUS_LOCK_BIN": str(d2 / "no-such-lock")})
-        normal2 = None
-        try:
-            normal2 = subprocess.Popen(
-                [str(client_bin), "normal"], env=cenv2,
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            )
-            line = normal2.stdout.readline().strip()
-            assert line == "NORMAL_FOCUSED", f"run2 expected NORMAL_FOCUSED, got {line!r}"
-            fifo = d2 / "tinexus" / "comp-cmd.fifo"
-            assert fifo.exists(), "comp-cmd.fifo missing"
-            with fifo.open("w", encoding="utf-8") as ff:
-                ff.write("lock\n")
-            time.sleep(0.25)
-            normal2.stdin.write("TRY_ACTIVATE\n")
-            normal2.stdin.flush()
-            f = normal2.stdout.readline().strip()
-            assert f == "FOCUS=0", f"FIFO lock without lock binary did not fail closed: {f}"
-            normal2.stdin.write("QUIT\n")
-            normal2.stdin.flush()
-            normal2.wait(timeout=3)
-            normal2 = None
-        finally:
-            if normal2:
-                normal2.kill()
-                normal2.wait(timeout=2)
-            rc2 = stop_comp(comp2, lf2)
-            assert rc2 == 0, f"run2 compositor exited {rc2}:\n{log2.read_text(errors='replace')[-2000:]}"
-
-    print("PASS: session lock fail-closed safety-net checks passed")
+    print("PASS: session lock fail-closed, unlock, and SIGKILL recovery checks passed")
     return 0
 
 
