@@ -1163,6 +1163,15 @@ Item {
             property bool _syncingDraft: false
 
             readonly property bool isManual: draftMode === "manual"
+            readonly property bool hasUnsavedChanges: {
+                if (draftMode !== root.curProxyMode) return true
+                if (!isManual) return false
+                return draftHttpHost.trim() !== root.curProxyHttpHost.trim()
+                       || draftHttpPort.trim() !== root.curProxyHttpPort.trim()
+                       || draftHttpsHost.trim() !== root.curProxyHttpsHost.trim()
+                       || draftHttpsPort.trim() !== root.curProxyHttpsPort.trim()
+                       || draftBypass.trim() !== root.curProxyBypass.trim()
+            }
 
             function clearTestFeedback() {
                 if (_syncingDraft) return
@@ -1726,7 +1735,7 @@ Item {
                         objectName: "proxyApplyBtn"
                         text: root.curProxyApplying ? qsTr("Applying…") : qsTr("Apply")
                         primary: true
-                        enabled: !root.curProxyApplying && !root.curProxyTesting
+                        enabled: proxyScroll.hasUnsavedChanges && !root.curProxyApplying && !root.curProxyTesting
                         onClicked: {
                             if (typeof bridge !== "undefined") {
                                 bridge.applyProxyConfig(
