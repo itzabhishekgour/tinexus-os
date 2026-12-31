@@ -13576,206 +13576,33 @@ private:
         }
     }
 
-    struct wlr_xcursor_manager* active_cursor_mgr() const noexcept {
-        if (m_cursor_size_idx < m_cursor_size_mgrs.size() && m_cursor_size_mgrs[m_cursor_size_idx]) {
-            return m_cursor_size_mgrs[m_cursor_size_idx];
-        }
-        return m_cursor_mgr;
-    }
+    struct wlr_xcursor_manager* active_cursor_mgr() const noexcept;
 
-    static int64_t monotonic_ms() noexcept {
-        struct timespec ts{};
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        return static_cast<int64_t>(ts.tv_sec) * 1000 + (ts.tv_nsec / 1000000);
-    }
+    static int64_t monotonic_ms() noexcept;
 
-    void set_cursor_shape_xcursor(const char* name) noexcept {
-        if (!m_cursor) return;
-        const char* resolved = (name && *name) ? name : "default";
-        m_current_cursor_name = resolved;
-        if (!m_applied_busy_cursor && m_applied_client_cursor == nullptr &&
-            m_applied_cursor_size_idx == m_cursor_size_idx &&
-            m_applied_cursor_name == m_current_cursor_name) {
-            return;
-        }
-        if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
-            if (!wlr_xcursor_manager_get_xcursor(mgr, resolved, m_cursor_scale)) {
-                resolved = wlr_xcursor_manager_get_xcursor(mgr, "left_ptr", m_cursor_scale)
-                    ? "left_ptr" : "default";
-            }
-            wlr_cursor_set_xcursor(m_cursor, mgr, resolved);
-            m_applied_cursor_name = m_current_cursor_name;
-            m_applied_cursor_size_idx = m_cursor_size_idx;
-            m_applied_client_cursor = nullptr;
-            m_applied_busy_cursor = false;
-        }
-    }
+    void set_cursor_shape_xcursor(const char* name) noexcept;
 
-    const char* resolve_busy_cursor_name() const noexcept {
-        static constexpr const char* kCandidates[] = {
-            "progress", "left_ptr_watch", "watch", "wait"
-        };
-        if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
-            for (const char* cand : kCandidates) {
-                if (wlr_xcursor_manager_get_xcursor(mgr, cand, m_cursor_scale)) {
-                    return cand;
-                }
-            }
-        }
-        return "default";
-    }
+    const char* resolve_busy_cursor_name() const noexcept;
 
-    void invalidate_client_cursor() noexcept {
-        if (m_client_cursor_destroy_listener.link.next) {
-            wl_list_remove(&m_client_cursor_destroy_listener.link);
-            m_client_cursor_destroy_listener.link.next = nullptr;
-        }
-        m_client_cursor_surface = nullptr;
-        m_applied_client_cursor = nullptr;
-    }
+    void invalidate_client_cursor() noexcept;
 
-    bool is_surface_layer_shell(struct wlr_surface* surface) const noexcept {
-        if (!surface) return false;
-        for (const auto* ls : m_layer_surfaces) {
-            if (ls && ls->layer_surface && ls->layer_surface->surface == surface) {
-                return true;
-            }
-        }
-        return false;
-    }
+    bool is_surface_layer_shell(struct wlr_surface* surface) const noexcept;
 
-    static std::string extract_canonical_launch_id_impl(const std::string& raw) {
-        return extract_canonical_launch_id(raw);
-    }
+    static std::string extract_canonical_launch_id_impl(const std::string& raw);
 
-    void prune_expired_launches_locked(int64_t now_ms) noexcept {
-        std::erase_if(m_pending_launches, [now_ms](const PendingLaunch& p) {
-            return now_ms >= p.deadline_ms;
-        });
-    }
+    void prune_expired_launches_locked(int64_t now_ms) noexcept;
 
-    static int handle_paste_timer(void* data) {
-        auto* self = static_cast<WlrootsBackend*>(data);
-        if (!self || self->m_shutting_down || !self->m_paste_pending || self->m_is_locked) {
-            if (self) self->m_paste_pending = false;
-            return 0;
-        }
-        struct wlr_surface* kf = FocusManager::instance().keyboard_focus();
-        if (kf && wlr_layer_surface_v1_try_from_wlr_surface(kf) != nullptr) {
-            if (++self->m_paste_attempts < 20 && self->m_paste_timer) {
-                wl_event_source_timer_update(self->m_paste_timer, 15);
-                return 0;
-            }
-            self->m_paste_pending = false;
-            log::warn("[Clipboard] Aborting Ctrl+V paste synthesis: layer surface still holds keyboard focus.");
-            return 0;
-        }
-        if (!kf) {
-            self->restore_top_window_focus();
-            kf = FocusManager::instance().keyboard_focus();
-            if (!kf) {
-                self->m_paste_pending = false;
-                log::debug("[Clipboard] No focused target window for Ctrl+V paste synthesis.");
-                return 0;
-            }
-        }
-        self->m_paste_pending = false;
-        struct wlr_keyboard* kb = wlr_seat_get_keyboard(self->m_seat);
-        if (!kb) kb = self->m_baseline_keyboard;
-        if (!self->m_seat || !kb) return 0;
+    static int handle_paste_timer(void* data);
 
-        wlr_seat_set_keyboard(self->m_seat, kb);
-        FocusManager::instance().reassert_keyboard_focus();
+    void synthesize_paste() noexcept override;
 
-        struct wlr_keyboard_modifiers orig_mods = kb->modifiers;
-        struct wlr_keyboard_modifiers paste_mods = orig_mods;
-        xkb_mod_index_t ctrl_idx = kb->keymap ? xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_CTRL) : XKB_MOD_INVALID;
-        const uint32_t ctrl_mask = (ctrl_idx != XKB_MOD_INVALID && ctrl_idx < 32) ? (1u << ctrl_idx) : WLR_MODIFIER_CTRL;
-        paste_mods.depressed |= ctrl_mask;
+    static int handle_launch_cursor_timer(void* data);
 
-        const uint32_t t_ms = static_cast<uint32_t>(monotonic_ms());
-        wlr_seat_keyboard_notify_key(self->m_seat, t_ms, 29 /* KEY_LEFTCTRL */, WL_KEYBOARD_KEY_STATE_PRESSED);
-        wlr_seat_keyboard_notify_modifiers(self->m_seat, &paste_mods);
-        wlr_seat_keyboard_notify_key(self->m_seat, t_ms + 1, 47 /* KEY_V */, WL_KEYBOARD_KEY_STATE_PRESSED);
-        wlr_seat_keyboard_notify_key(self->m_seat, t_ms + 2, 47 /* KEY_V */, WL_KEYBOARD_KEY_STATE_RELEASED);
-        wlr_seat_keyboard_notify_key(self->m_seat, t_ms + 3, 29 /* KEY_LEFTCTRL */, WL_KEYBOARD_KEY_STATE_RELEASED);
-        wlr_seat_keyboard_notify_modifiers(self->m_seat, &orig_mods);
-        log::info("[Clipboard] Synthesized Ctrl+V paste to focused surface={}", static_cast<void*>(kf));
-        return 0;
-    }
+    void notify_app_launching_impl(const std::string& app_id, uint32_t target_workspace_id) noexcept;
 
-    void synthesize_paste() noexcept override {
-        if (m_shutting_down || m_is_locked || !m_paste_timer) return;
-        m_paste_pending = true;
-        m_paste_attempts = 0;
-        wl_event_source_timer_update(m_paste_timer, 20);
-    }
+    void notify_app_launching(const std::string& app_id) noexcept override;
 
-    static int handle_launch_cursor_timer(void* data) {
-        auto* self = static_cast<WlrootsBackend*>(data);
-        if (!self || self->m_shutting_down) return 0;
-        const int64_t now_ms = monotonic_ms();
-        self->prune_expired_launches_locked(now_ms);
-        if (self->m_pending_launches.empty()) {
-            self->m_current_cursor_name = "default";
-            self->apply_active_cursor_visual();
-        } else if (self->m_launch_cursor_timer) {
-            int64_t min_rem = 8000;
-            for (const auto& p : self->m_pending_launches) {
-                min_rem = std::min(min_rem, std::max<int64_t>(50, p.deadline_ms - now_ms));
-            }
-            wl_event_source_timer_update(self->m_launch_cursor_timer, static_cast<int>(min_rem));
-        }
-        return 0;
-    }
-
-    void notify_app_launching_impl(const std::string& app_id, uint32_t target_workspace_id) noexcept {
-        if (m_shutting_down) return;
-        const int64_t now_ms = monotonic_ms();
-        prune_expired_launches_locked(now_ms);
-        const std::string canon = extract_canonical_launch_id_impl(app_id);
-        if (canon.empty()) return;
-        uint32_t valid_ws = 0;
-        if (target_workspace_id > 0) {
-            const Workspace* ws = WorkspaceManager::instance().get_workspace(target_workspace_id);
-            if (ws && ws->kind == WorkspaceKind::Desktop) {
-                valid_ws = target_workspace_id;
-            } else {
-                log::warn("[Workspace] Ignoring invalid target_workspace_id={} for launching app '{}'",
-                          target_workspace_id, canon);
-            }
-        }
-        const int64_t ttl_ms = (valid_ws > 0) ? 12000 : 8000;
-        const std::vector<std::string> aliases = resolve_desktop_startup_wm_classes(
-            canon, default_desktop_application_dirs());
-        bool found = false;
-        for (auto& p : m_pending_launches) {
-            if (p.canonical_app_id == canon) {
-                p.aliases = aliases;
-                p.deadline_ms = now_ms + ttl_ms;
-                p.target_workspace_id = valid_ws;
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            m_pending_launches.push_back({canon, aliases, now_ms + ttl_ms, valid_ws});
-        }
-        if (m_launch_cursor_timer) {
-            wl_event_source_timer_update(m_launch_cursor_timer, static_cast<int>(ttl_ms));
-        }
-        apply_active_cursor_visual();
-    }
-
-    void notify_app_launching(const std::string& app_id) noexcept override {
-        notify_app_launching_impl(app_id, 0);
-    }
-
-    void notify_app_launching_on_workspace(const std::string& app_id, uint32_t target_workspace_id) noexcept override {
-        log::info("[Workspace] Registering pending launch for app='{}' -> target_workspace={}",
-                  app_id, target_workspace_id);
-        notify_app_launching_impl(app_id, target_workspace_id);
-    }
+    void notify_app_launching_on_workspace(const std::string& app_id, uint32_t target_workspace_id) noexcept override;
 
     [[nodiscard]] bool has_active_diffusion(uint64_t window_id) const noexcept {
         return m_active_diffusions.find(window_id) != m_active_diffusions.end();
@@ -13921,49 +13748,9 @@ private:
         }
     }
 
-    [[nodiscard]] uint32_t take_pending_launch_workspace(const std::string& mapped_app_id) noexcept {
-        if (m_pending_launches.empty()) return 0;
-        const int64_t now_ms = monotonic_ms();
-        prune_expired_launches_locked(now_ms);
-        if (m_pending_launches.empty()) return 0;
-        const std::string canon = get_canonical_app_id(mapped_app_id);
-        if (!canon.empty()) {
-            for (const auto& p : m_pending_launches) {
-                if (now_ms >= p.deadline_ms || p.target_workspace_id == 0) continue;
-                if (pending_launch_matches_exact(p.canonical_app_id, p.aliases, canon)) {
-                    return p.target_workspace_id;
-                }
-            }
-        }
-        // Fallback when only one workspace-targeted launch is pending (same rule as clear_pending_launch_for_app).
-        if (m_pending_launches.size() == 1 && m_pending_launches[0].target_workspace_id > 0 &&
-            now_ms < m_pending_launches[0].deadline_ms) {
-            return m_pending_launches[0].target_workspace_id;
-        }
-        return 0;
-    }
+    [[nodiscard]] uint32_t take_pending_launch_workspace(const std::string& mapped_app_id) noexcept;
 
-    [[nodiscard]] bool matches_pending_launch(const std::string& mapped_app_id) noexcept {
-        if (m_pending_launches.empty()) return false;
-        const int64_t now_ms = monotonic_ms();
-        prune_expired_launches_locked(now_ms);
-        if (m_pending_launches.empty()) return false;
-        const std::string canon = get_canonical_app_id(mapped_app_id);
-        if (canon.empty()) {
-            log::info("[Diffusion] Unmatched pending launch (empty canonical app_id, pending={})",
-                      m_pending_launches.size());
-            return false;
-        }
-        for (const auto& p : m_pending_launches) {
-            if (now_ms >= p.deadline_ms) continue;
-            if (pending_launch_matches_exact(p.canonical_app_id, p.aliases, canon)) {
-                return true;
-            }
-        }
-        log::info("[Diffusion] No exact pending launch match for app_id='{}' (pending={})",
-                  canon, m_pending_launches.size());
-        return false;
-    }
+    [[nodiscard]] bool matches_pending_launch(const std::string& mapped_app_id) noexcept;
 
     [[nodiscard]] std::pair<double, double> compute_output_logo_anchor(struct wlr_output* out) const noexcept {
         if (!out) return {0.0, 16.0};
@@ -15587,451 +15374,33 @@ private:
         return true;
     }
 
-    void clear_pending_launch_for_app(const std::string& mapped_app_id) noexcept {
-        if (m_pending_launches.empty()) return;
-        const int64_t now_ms = monotonic_ms();
-        prune_expired_launches_locked(now_ms);
-        const std::string canon = get_canonical_app_id(mapped_app_id);
-        const size_t before = m_pending_launches.size();
-        if (!canon.empty()) {
-            std::erase_if(m_pending_launches, [&canon](const PendingLaunch& p) {
-                return pending_launch_matches_exact(p.canonical_app_id, p.aliases, canon);
-            });
-        }
-        if (m_pending_launches.size() == before && m_pending_launches.size() == 1) {
-            m_pending_launches.clear();
-        }
-        if (m_pending_launches.size() != before) {
-            if (m_pending_launches.empty() && m_launch_cursor_timer) {
-                wl_event_source_timer_update(m_launch_cursor_timer, 0);
-            }
-            m_current_cursor_name = "default";
-            apply_active_cursor_visual();
-        }
-    }
+    void clear_pending_launch_for_app(const std::string& mapped_app_id) noexcept;
 
-    const char* resize_cursor_name_for_edges(uint32_t edges) const noexcept {
-        const bool top = (edges & WLR_EDGE_TOP) != 0;
-        const bool bot = (edges & WLR_EDGE_BOTTOM) != 0;
-        const bool left = (edges & WLR_EDGE_LEFT) != 0;
-        const bool right = (edges & WLR_EDGE_RIGHT) != 0;
-        if ((top && left) || (bot && right)) {
-            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
-                if (wlr_xcursor_manager_get_xcursor(mgr, "nwse-resize", m_cursor_scale)) {
-                    return "nwse-resize";
-                }
-            }
-            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
-        }
-        if ((top && right) || (bot && left)) {
-            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
-                if (wlr_xcursor_manager_get_xcursor(mgr, "nesw-resize", m_cursor_scale)) {
-                    return "nesw-resize";
-                }
-            }
-            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
-        }
-        if (left || right) {
-            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
-                if (wlr_xcursor_manager_get_xcursor(mgr, "ew-resize", m_cursor_scale)) {
-                    return "ew-resize";
-                }
-            }
-            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
-        }
-        if (top || bot) {
-            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
-                if (wlr_xcursor_manager_get_xcursor(mgr, "ns-resize", m_cursor_scale)) {
-                    return "ns-resize";
-                }
-            }
-            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
-        }
-        return "default";
-    }
+    const char* resize_cursor_name_for_edges(uint32_t edges) const noexcept;
 
-    void set_cursor_for_resize_edges(uint32_t edges) noexcept {
-        set_cursor_shape_xcursor(resize_cursor_name_for_edges(edges));
-    }
+    void set_cursor_for_resize_edges(uint32_t edges) noexcept;
 
-    void apply_active_cursor_visual() noexcept {
-        if (!m_cursor) return;
-        const int64_t now_ms = monotonic_ms();
-        prune_expired_launches_locked(now_ms);
-        if (!m_pending_launches.empty() && m_cursor_mode == CursorMode::Passthrough &&
-            m_current_cursor_name == "default" && !m_is_locked) {
-            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
-                if (!m_applied_busy_cursor || m_applied_cursor_size_idx != m_cursor_size_idx) {
-                    wlr_cursor_set_xcursor(m_cursor, mgr, resolve_busy_cursor_name());
-                    m_applied_busy_cursor = true;
-                    m_applied_cursor_size_idx = m_cursor_size_idx;
-                    m_applied_client_cursor = nullptr;
-                    m_applied_cursor_name.clear();
-                }
-                return;
-            }
-        }
-        if (m_cursor_size_idx == 0 && m_cursor_mode == CursorMode::Passthrough &&
-            m_current_cursor_name == "default" && m_client_cursor_surface) {
-            if (m_applied_client_cursor != m_client_cursor_surface ||
-                m_applied_cursor_size_idx != 0 || m_applied_busy_cursor) {
-                wlr_cursor_set_surface(m_cursor, m_client_cursor_surface, m_client_cursor_hx, m_client_cursor_hy);
-                m_applied_client_cursor = m_client_cursor_surface;
-                m_applied_cursor_size_idx = 0;
-                m_applied_busy_cursor = false;
-                m_applied_cursor_name.clear();
-            }
-            return;
-        }
-        set_cursor_shape_xcursor(m_current_cursor_name.c_str());
-    }
+    void apply_active_cursor_visual() noexcept;
 
-    const char* resolve_dnd_cursor_name() const noexcept {
-        if (!m_seat || !m_seat->drag) return "default";
-        struct wlr_xcursor_manager* mgr = active_cursor_mgr();
-        auto pick_first = [this, mgr](std::initializer_list<const char*> cands, const char* fallback) -> const char* {
-            if (!mgr) return fallback;
-            for (const char* c : cands) {
-                if (wlr_xcursor_manager_get_xcursor(mgr, c, m_cursor_scale)) {
-                    return c;
-                }
-            }
-            return fallback;
-        };
-        if (!m_seat->drag->focus ||
-            (m_seat->drag->source && !m_seat->drag->source->accepted)) {
-            return pick_first({"not-allowed", "no-drop", "crossed_circle"}, "default");
-        }
-        if (m_seat->drag->source) {
-            if (m_seat->drag->source->current_dnd_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) {
-                return pick_first({"copy", "dnd-copy"}, "default");
-            }
-            if (m_seat->drag->source->current_dnd_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE) {
-                return pick_first({"dnd-move", "move"}, "default");
-            }
-        }
-        return "default";
-    }
+    const char* resolve_dnd_cursor_name() const noexcept;
 
-    static void handle_seat_request_cursor(struct wl_listener* listener, void* data) {
-        WlrootsBackend* self = wl_container_of(listener, self, m_request_cursor_listener);
-        auto* event = static_cast<struct wlr_seat_pointer_request_set_cursor_event*>(data);
-        if (!self || !self->m_seat || !event) return;
-        struct wlr_seat_client* focused = self->m_seat->pointer_state.focused_client;
-        const bool is_drag_source_client =
-            (self->m_seat->drag != nullptr && self->m_seat->drag->seat_client == event->seat_client);
-        if (focused != event->seat_client && !is_drag_source_client) {
-            return;
-        }
-        if (is_drag_source_client && event->surface != nullptr) {
-            self->m_drag_source_set_cursor = true;
-        }
-        if (self->m_client_cursor_destroy_listener.link.next) {
-            wl_list_remove(&self->m_client_cursor_destroy_listener.link);
-            self->m_client_cursor_destroy_listener.link.next = nullptr;
-        }
-        self->m_client_cursor_surface = event->surface;
-        self->m_client_cursor_hx = event->hotspot_x;
-        self->m_client_cursor_hy = event->hotspot_y;
-        self->m_applied_client_cursor = nullptr;
-        if (self->m_client_cursor_surface) {
-            self->m_client_cursor_destroy_listener.notify = [](struct wl_listener* l, void*) {
-                WlrootsBackend* b = wl_container_of(l, b, m_client_cursor_destroy_listener);
-                if (b->m_client_cursor_destroy_listener.link.next) {
-                    wl_list_remove(&b->m_client_cursor_destroy_listener.link);
-                    b->m_client_cursor_destroy_listener.link.next = nullptr;
-                }
-                b->m_client_cursor_surface = nullptr;
-                b->m_applied_client_cursor = nullptr;
-            };
-            wl_signal_add(&self->m_client_cursor_surface->events.destroy, &self->m_client_cursor_destroy_listener);
-        }
-        if (self->m_cursor_size_idx > 0 || self->m_shake_magnify_target) {
-            self->apply_active_cursor_visual();
-        } else if (self->m_cursor_mode == CursorMode::Passthrough &&
-                   self->m_current_cursor_name == "default" &&
-                   self->m_pending_launches.empty()) {
-            if (self->m_client_cursor_surface) {
-                wlr_cursor_set_surface(self->m_cursor, self->m_client_cursor_surface,
-                                       self->m_client_cursor_hx, self->m_client_cursor_hy);
-                self->m_applied_client_cursor = self->m_client_cursor_surface;
-                self->m_applied_cursor_size_idx = 0;
-                self->m_applied_busy_cursor = false;
-                self->m_applied_cursor_name.clear();
-            } else {
-                self->set_cursor_shape_xcursor("default");
-            }
-        }
-    }
+    static void handle_seat_request_cursor(struct wl_listener* listener, void* data);
 
-    static int handle_cursor_shake_timer(void* data) {
-        auto* self = static_cast<WlrootsBackend*>(data);
-        if (!self || self->m_shutting_down) return 0;
-        const int64_t now_ms = monotonic_ms();
-        if (self->m_shake_magnify_target && (now_ms - self->m_last_shake_ms) >= 950) {
-            self->m_shake_magnify_target = false;
-        }
-        const size_t prev_idx = self->m_cursor_size_idx;
-        if (self->m_shake_magnify_target) {
-            if (self->m_cursor_size_idx + 1 < kCursorSizeSteps.size()) {
-                ++self->m_cursor_size_idx;
-            }
-        } else {
-            if (self->m_cursor_size_idx > 0) {
-                --self->m_cursor_size_idx;
-            }
-        }
-        if (self->m_cursor_size_idx != prev_idx) {
-            if (prev_idx == 0 && self->m_cursor_size_idx > 0) {
-                log::info("[Cursor] Shake-to-magnify triggered (size {}px -> {}px)",
-                          kCursorSizeSteps[0], kCursorSizeSteps[self->m_cursor_size_idx]);
-            } else if (prev_idx > 0 && self->m_cursor_size_idx == 0) {
-                log::info("[Cursor] Shake-to-magnify restored to {}px", kCursorSizeSteps[0]);
-            }
-            self->apply_active_cursor_visual();
-        }
-        if (self->m_shake_magnify_target || self->m_cursor_size_idx > 0) {
-            if (self->m_cursor_shake_timer) {
-                wl_event_source_timer_update(self->m_cursor_shake_timer, 24);
-            }
-        }
-        return 0;
-    }
+    static int handle_cursor_shake_timer(void* data);
 
-    void update_cursor_shake_detector(double new_x, double new_y) noexcept {
-        if (m_cursor_mode != CursorMode::Passthrough) {
-            m_shake_dir = 0;
-            m_shake_seg_dist = 0.0;
-            m_shake_seg_dy = 0.0;
-            m_shake_opp_accum = 0.0;
-            m_shake_reversals.clear();
-            m_shake_last_x = new_x;
-            m_shake_last_y = new_y;
-            return;
-        }
-        const int64_t now_ms = monotonic_ms();
-        if (!m_shake_has_prev) {
-            m_shake_has_prev = true;
-            m_shake_last_x = new_x;
-            m_shake_last_y = new_y;
-            m_shake_seg_start_ms = now_ms;
-            m_shake_last_motion_ms = now_ms;
-            return;
-        }
-        const double dx = new_x - m_shake_last_x;
-        const double dy = new_y - m_shake_last_y;
-        m_shake_last_x = new_x;
-        m_shake_last_y = new_y;
+    void update_cursor_shake_detector(double new_x, double new_y) noexcept;
 
-        if ((now_ms - m_shake_last_motion_ms) > 320) {
-            m_shake_reversals.clear();
-            m_shake_dir = 0;
-            m_shake_seg_dist = 0.0;
-            m_shake_seg_dy = 0.0;
-            m_shake_opp_accum = 0.0;
-            m_shake_seg_start_ms = now_ms;
-        }
-        if (dx == 0.0 && dy == 0.0) {
-            return;
-        }
-        m_shake_last_motion_ms = now_ms;
+    bool is_fullscreen_space_active_on_cursor(double cx, double cy) noexcept;
 
-        const int step_dir = (dx > 0.0) ? 1 : ((dx < 0.0) ? -1 : 0);
-        if (step_dir == 0) {
-            m_shake_seg_dy += std::abs(dy);
-            return;
-        }
-        if (m_shake_dir == 0) {
-            m_shake_dir = step_dir;
-            m_shake_seg_dist = std::abs(dx);
-            m_shake_seg_dy = std::abs(dy);
-            m_shake_opp_accum = 0.0;
-            m_shake_seg_start_ms = now_ms;
-            return;
-        }
-        if (step_dir == m_shake_dir) {
-            m_shake_seg_dist += std::abs(dx);
-            m_shake_seg_dy += std::abs(dy);
-            m_shake_opp_accum = 0.0;
-            // Sustained unidirectional travel is deliberate panning, not a shake: clear stale reversals.
-            if (m_shake_seg_dist > 360.0 || (now_ms - m_shake_seg_start_ms) > 360) {
-                m_shake_reversals.clear();
-            }
-            return;
-        }
+    bool is_point_blocked_by_overlay(double cx, double cy, bool skip_top_tree) const noexcept;
 
-        // Accumulate opposite-direction sub-pixel reports before committing a reversal so
-        // 1000Hz high-polling mice and trackpads integrate smoothly without polluting vertical drift.
-        m_shake_opp_accum += std::abs(dx);
-        if (m_shake_opp_accum < 3.0) {
-            return;
-        }
+    bool is_node_occluding_non_window(struct wlr_scene_node* node) const noexcept;
 
-        const double seg_ms = static_cast<double>(std::max<int64_t>(1, now_ms - m_shake_seg_start_ms));
-        const double speed = m_shake_seg_dist / seg_ms;
-        if (m_shake_seg_dist >= 22.0 && speed >= 0.35 && m_shake_seg_dist > (m_shake_seg_dy * 1.10)) {
-            m_shake_reversals.push_back(now_ms);
-            while (!m_shake_reversals.empty() && (now_ms - m_shake_reversals.front()) > 450) {
-                m_shake_reversals.pop_front();
-            }
-            if (m_shake_reversals.size() >= 4) {
-                const bool already_magnifying = m_shake_magnify_target;
-                m_last_shake_ms = now_ms;
-                m_shake_magnify_target = true;
-                if (!already_magnifying && m_cursor_shake_timer) {
-                    wl_event_source_timer_update(m_cursor_shake_timer, 16);
-                }
-            }
-        } else if ((now_ms - m_shake_seg_start_ms) > 300) {
-            m_shake_reversals.clear();
-        }
-        m_shake_dir = step_dir;
-        m_shake_seg_dist = m_shake_opp_accum;
-        m_shake_seg_dy = std::abs(dy);
-        m_shake_opp_accum = 0.0;
-        m_shake_seg_start_ms = now_ms;
-    }
-
-    bool is_fullscreen_space_active_on_cursor(double cx, double cy) noexcept {
-        struct wlr_output* out = wlr_output_layout_output_at(m_output_layout, cx, cy);
-        if (!out) out = get_primary_output();
-        if (!out) return false;
-        OutputCompositeInfo info{};
-        query_output_composite_info(out, info);
-        return info.fullscreen_active;
-    }
-
-    bool is_point_blocked_by_overlay(double cx, double cy, bool skip_top_tree) const noexcept {
-        if (!m_overlay_scene) return false;
-        double hx = 0.0, hy = 0.0;
-        struct wlr_scene_node* child = nullptr;
-        wl_list_for_each_reverse(child, &m_overlay_scene->tree.children, link) {
-            if (!child->enabled) continue;
-            if (m_drag_icons_tree && child == &m_drag_icons_tree->node) continue;
-            if (skip_top_tree && m_scene_tree_top && child == &m_scene_tree_top->node) continue;
-            if (wlr_scene_node_at(child, cx - child->x, cy - child->y, &hx, &hy)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    bool is_node_occluding_non_window(struct wlr_scene_node* node) const noexcept {
-        for (struct wlr_scene_node* cur = node; cur != nullptr;
-             cur = (cur->parent ? &cur->parent->node : nullptr)) {
-            if ((m_scene_tree_popup && cur == &m_scene_tree_popup->node) ||
-                (m_scene_tree_top && cur == &m_scene_tree_top->node) ||
-                (m_scene_tree_overlay && cur == &m_scene_tree_overlay->node)) {
-                return true;
-            }
-            if ((m_scene_tree_background && cur == &m_scene_tree_background->node) ||
-                (m_scene_tree_bottom && cur == &m_scene_tree_bottom->node)) {
-                return false;
-            }
-        }
-        return false;
-    }
-
-    WindowWrapperBase* find_window_wrapper_from_node(struct wlr_scene_node* node) const noexcept {
-        if (!node) return nullptr;
-        for (struct wlr_scene_node* cur = node; cur != nullptr;
-             cur = (cur->parent ? &cur->parent->node : nullptr)) {
-            for (const auto& t : m_toplevels) {
-                if (t && t->scene_tree && &t->scene_tree->node == cur) {
-                    return t.get();
-                }
-            }
-            for (const auto& xw : m_xwayland_surfaces) {
-                if (xw && xw->scene_tree && &xw->scene_tree->node == cur) {
-                    return xw.get();
-                }
-            }
-        }
-        return nullptr;
-    }
+    WindowWrapperBase* find_window_wrapper_from_node(struct wlr_scene_node* node) const noexcept;
 
     uint32_t detect_resize_edges(double cx, double cy, uint32_t active_ws,
                                  struct wlr_scene_node* topmost_node,
-                                 WindowWrapperBase*& out_wrapper) const noexcept {
-        static_assert(WLR_EDGE_NONE == tinexus::comp::resize_edge::None);
-        static_assert(WLR_EDGE_TOP == tinexus::comp::resize_edge::Top);
-        static_assert(WLR_EDGE_BOTTOM == tinexus::comp::resize_edge::Bottom);
-        static_assert(WLR_EDGE_LEFT == tinexus::comp::resize_edge::Left);
-        static_assert(WLR_EDGE_RIGHT == tinexus::comp::resize_edge::Right);
-
-        out_wrapper = nullptr;
-
-        WindowWrapperBase* topmost_owner = find_window_wrapper_from_node(topmost_node);
-        const bool topmost_non_window_occluder =
-            (topmost_owner == nullptr) && is_node_occluding_non_window(topmost_node);
-
-        // Build front-to-back window list directly from the wlroots scene graph so stacking
-        // order (native + XWayland mixed) and maximized/fullscreen occluders are always exact.
-        std::vector<tinexus::comp::ResizeHitCandidate> front_to_back;
-        front_to_back.reserve(m_toplevels.size() + m_xwayland_surfaces.size());
-
-        auto try_append_node = [&](struct wlr_scene_node* node) {
-            if (!node || !node->enabled) return;
-            for (const auto& t : m_toplevels) {
-                if (!t || !t->toplevel || !t->toplevel->base || !t->scene_tree) continue;
-                if (&t->scene_tree->node != node) continue;
-                if (t->is_closing || t->workspace_id != active_ws ||
-                    t->state_machine.state() == WindowState::Minimized) {
-                    return;
-                }
-                const int32_t gw = t->toplevel->base->current.geometry.width;
-                const int32_t gh = t->toplevel->base->current.geometry.height;
-                if (gw <= 0 || gh <= 0) return;
-                const int32_t total_w = t->frame ? (gw + 2) : gw;
-                const int32_t total_h = t->frame ? (gh + 30) : gh;
-                front_to_back.push_back({
-                    t.get(), t->scene_tree->node.x, t->scene_tree->node.y,
-                    total_w, total_h, t->frame != nullptr,
-                    !(t->is_fullscreen || t->is_maximized)
-                });
-                return;
-            }
-            for (const auto& xw : m_xwayland_surfaces) {
-                if (!xw || !xw->xsurface || !xw->scene_tree) continue;
-                if (&xw->scene_tree->node != node) continue;
-                if (xw->is_closing || xw->workspace_id != active_ws ||
-                    xw->state_machine.state() == WindowState::Minimized) {
-                    return;
-                }
-                const int32_t gw = xw->xsurface->width;
-                const int32_t gh = xw->xsurface->height;
-                if (gw <= 0 || gh <= 0) return;
-                const int32_t total_w = xw->frame ? (gw + 2) : gw;
-                const int32_t total_h = xw->frame ? (gh + 30) : gh;
-                front_to_back.push_back({
-                    xw.get(), xw->scene_tree->node.x, xw->scene_tree->node.y,
-                    total_w, total_h, xw->frame != nullptr,
-                    !(xw->is_fullscreen || xw->is_maximized)
-                });
-                return;
-            }
-        };
-
-        auto append_tree_front_to_back = [&](struct wlr_scene_tree* tree) {
-            if (!tree || !tree->node.enabled) return;
-            struct wlr_scene_node* child = nullptr;
-            wl_list_for_each_reverse(child, &tree->children, link) {
-                try_append_node(child);
-            }
-        };
-
-        append_tree_front_to_back(m_scene_tree_fullscreen);
-        if (struct wlr_scene_tree* ws_tree = WorkspaceManager::instance().get_workspace_scene_tree(active_ws)) {
-            append_tree_front_to_back(ws_tree);
-        }
-        append_tree_front_to_back(m_scene_tree_normal);
-
-        void* hit_ptr = nullptr;
-        const uint32_t edges = tinexus::comp::detect_resize_edges_front_to_back(
-            front_to_back, cx, cy, topmost_owner, topmost_non_window_occluder, hit_ptr);
-        out_wrapper = static_cast<WindowWrapperBase*>(hit_ptr);
-        return edges;
-    }
+                                 WindowWrapperBase*& out_wrapper) const noexcept;
 
     static void handle_cursor_motion(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_cursor_motion_listener);
@@ -16647,156 +16016,11 @@ private:
         SeatManager::instance().notify_frame();
     }
 
-    static void handle_cursor_swipe_begin(struct wl_listener* listener, void* data) {
-        WlrootsBackend* self = wl_container_of(listener, self, m_cursor_swipe_begin_listener);
-        auto* event = static_cast<struct wlr_pointer_swipe_begin_event*>(data);
-        self->note_user_activity();
+    static void handle_cursor_swipe_begin(struct wl_listener* listener, void* data);
 
-        log::info("[Gesture] Swipe begin: fingers={}", event->fingers);
+    static void handle_cursor_swipe_update(struct wl_listener* listener, void* data);
 
-        // Intercept 3- or 4-finger swipes unless locked or Alt+Tab is active.
-        if ((event->fingers == 3 || event->fingers == 4) &&
-            !self->m_is_locked && self->m_alttab_snapshot.empty()) {
-            self->m_active_swipe_gesture = true;
-            self->m_swipe_fingers = event->fingers;
-            self->m_swipe_axis = SwipeAxis::Undecided;
-            self->m_swipe_started_in_appgrid = self->m_shell_appgrid_blur_active;
-            self->m_swipe_vertical_triggered = false;
-            self->m_swipe_ws_engaged = false;
-            self->m_swipe_accum_dx = 0.0;
-            self->m_swipe_accum_dy = 0.0;
-        } else {
-            self->m_active_swipe_gesture = false;
-            self->m_swipe_fingers = 0;
-            if (self->m_pointer_gestures && self->m_seat) {
-                wlr_pointer_gestures_v1_send_swipe_begin(self->m_pointer_gestures, self->m_seat,
-                                                         event->time_msec, event->fingers);
-            }
-        }
-    }
-
-    static void handle_cursor_swipe_update(struct wl_listener* listener, void* data) {
-        WlrootsBackend* self = wl_container_of(listener, self, m_cursor_swipe_update_listener);
-        auto* event = static_cast<struct wlr_pointer_swipe_update_event*>(data);
-
-        if (self->m_active_swipe_gesture) {
-            self->m_swipe_accum_dx += event->dx;
-            self->m_swipe_accum_dy += event->dy;
-
-            if (self->m_swipe_axis == SwipeAxis::Undecided) {
-                const double abs_x = std::abs(self->m_swipe_accum_dx);
-                const double abs_y = std::abs(self->m_swipe_accum_dy);
-                if (std::max(abs_x, abs_y) >= 10.0) {
-                    if (abs_y > abs_x * 1.1) {
-                        self->m_swipe_axis = SwipeAxis::Vertical;
-                    } else {
-                        self->m_swipe_axis = SwipeAxis::Horizontal;
-                        if (!self->m_swipe_started_in_appgrid && !self->m_shell_appgrid_blur_active) {
-                            self->dismiss_transient_layer_menus();
-                            self->m_swipe_ws_engaged = true;
-                            WorkspaceManager::instance().begin_gesture_swipe();
-                            WorkspaceManager::instance().update_gesture_swipe(self->m_swipe_accum_dx, event->time_msec);
-                        }
-                    }
-                }
-                return;
-            }
-
-            if (self->m_swipe_axis == SwipeAxis::Vertical) {
-                if (!self->m_swipe_vertical_triggered) {
-                    const auto act = tinexus::comp::decide_vertical_swipe(
-                        self->m_swipe_fingers,
-                        self->m_swipe_accum_dy,
-                        false,
-                        self->m_shell_appgrid_blur_active,
-                        !self->m_alttab_snapshot.empty(),
-                        self->m_is_locked);
-                    if (act == tinexus::comp::VerticalSwipeAction::OpenAppGrid && TinexusServer::instance()) {
-                        self->dismiss_transient_layer_menus();
-                        TinexusServer::instance()->notify_app_grid_gesture(
-                            static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
-                        self->m_swipe_vertical_triggered = true;
-                    } else if (act == tinexus::comp::VerticalSwipeAction::CloseAppGrid && TinexusServer::instance()) {
-                        TinexusServer::instance()->notify_app_grid_gesture(
-                            static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Close));
-                        self->m_swipe_vertical_triggered = true;
-                    } else if (act == tinexus::comp::VerticalSwipeAction::ShowDesktop) {
-                        self->dismiss_transient_layer_menus();
-                        self->show_desktop_minimize();
-                        self->m_swipe_vertical_triggered = true;
-                    } else if (act == tinexus::comp::VerticalSwipeAction::RestoreDesktop) {
-                        self->show_desktop_restore();
-                        self->m_swipe_vertical_triggered = true;
-                    }
-                }
-                return;
-            }
-
-            if (self->m_swipe_axis == SwipeAxis::Horizontal && self->m_swipe_ws_engaged) {
-                WorkspaceManager::instance().update_gesture_swipe(event->dx, event->time_msec);
-            }
-        } else {
-            if (self->m_pointer_gestures && self->m_seat) {
-                wlr_pointer_gestures_v1_send_swipe_update(self->m_pointer_gestures, self->m_seat,
-                                                          event->time_msec, event->dx, event->dy);
-            }
-        }
-    }
-
-    static void handle_cursor_swipe_end(struct wl_listener* listener, void* data) {
-        WlrootsBackend* self = wl_container_of(listener, self, m_cursor_swipe_end_listener);
-        auto* event = static_cast<struct wlr_pointer_swipe_end_event*>(data);
-
-        log::info("[Gesture] Swipe end: cancelled={}", event->cancelled);
-
-        if (self->m_active_swipe_gesture) {
-            if (self->m_swipe_axis == SwipeAxis::Horizontal) {
-                if (self->m_swipe_ws_engaged) {
-                    WorkspaceManager::instance().end_gesture_swipe(event->cancelled);
-                } else if (!event->cancelled && (self->m_swipe_started_in_appgrid || self->m_shell_appgrid_blur_active) &&
-                           std::abs(self->m_swipe_accum_dx) >= 24.0 && TinexusServer::instance()) {
-                    const auto act = (self->m_swipe_accum_dx < 0.0)
-                        ? tinexus::ipcd::protocol::AppGridGestureAction::NextCard
-                        : tinexus::ipcd::protocol::AppGridGestureAction::PrevCard;
-                    TinexusServer::instance()->notify_app_grid_gesture(static_cast<uint8_t>(act));
-                }
-            } else if (self->m_swipe_axis == SwipeAxis::Vertical && !event->cancelled && !self->m_swipe_vertical_triggered) {
-                const auto act = tinexus::comp::decide_vertical_swipe(
-                    self->m_swipe_fingers,
-                    self->m_swipe_accum_dy,
-                    true,
-                    self->m_shell_appgrid_blur_active,
-                    !self->m_alttab_snapshot.empty(),
-                    self->m_is_locked);
-                if (act == tinexus::comp::VerticalSwipeAction::OpenAppGrid && TinexusServer::instance()) {
-                    self->dismiss_transient_layer_menus();
-                    TinexusServer::instance()->notify_app_grid_gesture(
-                        static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
-                } else if (act == tinexus::comp::VerticalSwipeAction::CloseAppGrid && TinexusServer::instance()) {
-                    TinexusServer::instance()->notify_app_grid_gesture(
-                        static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Close));
-                } else if (act == tinexus::comp::VerticalSwipeAction::ShowDesktop) {
-                    self->dismiss_transient_layer_menus();
-                    self->show_desktop_minimize();
-                } else if (act == tinexus::comp::VerticalSwipeAction::RestoreDesktop) {
-                    self->show_desktop_restore();
-                }
-            }
-            self->m_active_swipe_gesture = false;
-            self->m_swipe_fingers = 0;
-            self->m_swipe_axis = SwipeAxis::Undecided;
-            self->m_swipe_started_in_appgrid = false;
-            self->m_swipe_vertical_triggered = false;
-            self->m_swipe_ws_engaged = false;
-            self->m_swipe_accum_dx = 0.0;
-            self->m_swipe_accum_dy = 0.0;
-        } else {
-            if (self->m_pointer_gestures && self->m_seat) {
-                wlr_pointer_gestures_v1_send_swipe_end(self->m_pointer_gestures, self->m_seat,
-                                                       event->time_msec, event->cancelled);
-            }
-        }
-    }
+    static void handle_cursor_swipe_end(struct wl_listener* listener, void* data);
 
     static void handle_request_set_selection(struct wl_listener* listener, void* data);
 
@@ -18151,6 +17375,849 @@ void WlrootsBackend::handle_start_drag(struct wl_listener* listener, void* data)
             }
             log::info("[DnD] Mounted drag icon at ({:.1f}, {:.1f})",
                       self->m_cursor->x, self->m_cursor->y);
+        }
+    }
+
+
+struct wlr_xcursor_manager* WlrootsBackend::active_cursor_mgr() const noexcept {
+        if (m_cursor_size_idx < m_cursor_size_mgrs.size() && m_cursor_size_mgrs[m_cursor_size_idx]) {
+            return m_cursor_size_mgrs[m_cursor_size_idx];
+        }
+        return m_cursor_mgr;
+    }
+
+int64_t WlrootsBackend::monotonic_ms() noexcept {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return static_cast<int64_t>(ts.tv_sec) * 1000 + (ts.tv_nsec / 1000000);
+    }
+
+void WlrootsBackend::set_cursor_shape_xcursor(const char* name) noexcept {
+        if (!m_cursor) return;
+        const char* resolved = (name && *name) ? name : "default";
+        m_current_cursor_name = resolved;
+        if (!m_applied_busy_cursor && m_applied_client_cursor == nullptr &&
+            m_applied_cursor_size_idx == m_cursor_size_idx &&
+            m_applied_cursor_name == m_current_cursor_name) {
+            return;
+        }
+        if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+            if (!wlr_xcursor_manager_get_xcursor(mgr, resolved, m_cursor_scale)) {
+                resolved = wlr_xcursor_manager_get_xcursor(mgr, "left_ptr", m_cursor_scale)
+                    ? "left_ptr" : "default";
+            }
+            wlr_cursor_set_xcursor(m_cursor, mgr, resolved);
+            m_applied_cursor_name = m_current_cursor_name;
+            m_applied_cursor_size_idx = m_cursor_size_idx;
+            m_applied_client_cursor = nullptr;
+            m_applied_busy_cursor = false;
+        }
+    }
+
+const char* WlrootsBackend::resolve_busy_cursor_name() const noexcept {
+        static constexpr const char* kCandidates[] = {
+            "progress", "left_ptr_watch", "watch", "wait"
+        };
+        if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+            for (const char* cand : kCandidates) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, cand, m_cursor_scale)) {
+                    return cand;
+                }
+            }
+        }
+        return "default";
+    }
+
+void WlrootsBackend::invalidate_client_cursor() noexcept {
+        if (m_client_cursor_destroy_listener.link.next) {
+            wl_list_remove(&m_client_cursor_destroy_listener.link);
+            m_client_cursor_destroy_listener.link.next = nullptr;
+        }
+        m_client_cursor_surface = nullptr;
+        m_applied_client_cursor = nullptr;
+    }
+
+bool WlrootsBackend::is_surface_layer_shell(struct wlr_surface* surface) const noexcept {
+        if (!surface) return false;
+        for (const auto* ls : m_layer_surfaces) {
+            if (ls && ls->layer_surface && ls->layer_surface->surface == surface) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+std::string WlrootsBackend::extract_canonical_launch_id_impl(const std::string& raw) {
+        return extract_canonical_launch_id(raw);
+    }
+
+void WlrootsBackend::prune_expired_launches_locked(int64_t now_ms) noexcept {
+        std::erase_if(m_pending_launches, [now_ms](const PendingLaunch& p) {
+            return now_ms >= p.deadline_ms;
+        });
+    }
+
+int WlrootsBackend::handle_paste_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down || !self->m_paste_pending || self->m_is_locked) {
+            if (self) self->m_paste_pending = false;
+            return 0;
+        }
+        struct wlr_surface* kf = FocusManager::instance().keyboard_focus();
+        if (kf && wlr_layer_surface_v1_try_from_wlr_surface(kf) != nullptr) {
+            if (++self->m_paste_attempts < 20 && self->m_paste_timer) {
+                wl_event_source_timer_update(self->m_paste_timer, 15);
+                return 0;
+            }
+            self->m_paste_pending = false;
+            log::warn("[Clipboard] Aborting Ctrl+V paste synthesis: layer surface still holds keyboard focus.");
+            return 0;
+        }
+        if (!kf) {
+            self->restore_top_window_focus();
+            kf = FocusManager::instance().keyboard_focus();
+            if (!kf) {
+                self->m_paste_pending = false;
+                log::debug("[Clipboard] No focused target window for Ctrl+V paste synthesis.");
+                return 0;
+            }
+        }
+        self->m_paste_pending = false;
+        struct wlr_keyboard* kb = wlr_seat_get_keyboard(self->m_seat);
+        if (!kb) kb = self->m_baseline_keyboard;
+        if (!self->m_seat || !kb) return 0;
+
+        wlr_seat_set_keyboard(self->m_seat, kb);
+        FocusManager::instance().reassert_keyboard_focus();
+
+        struct wlr_keyboard_modifiers orig_mods = kb->modifiers;
+        struct wlr_keyboard_modifiers paste_mods = orig_mods;
+        xkb_mod_index_t ctrl_idx = kb->keymap ? xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_CTRL) : XKB_MOD_INVALID;
+        const uint32_t ctrl_mask = (ctrl_idx != XKB_MOD_INVALID && ctrl_idx < 32) ? (1u << ctrl_idx) : WLR_MODIFIER_CTRL;
+        paste_mods.depressed |= ctrl_mask;
+
+        const uint32_t t_ms = static_cast<uint32_t>(monotonic_ms());
+        wlr_seat_keyboard_notify_key(self->m_seat, t_ms, 29 /* KEY_LEFTCTRL */, WL_KEYBOARD_KEY_STATE_PRESSED);
+        wlr_seat_keyboard_notify_modifiers(self->m_seat, &paste_mods);
+        wlr_seat_keyboard_notify_key(self->m_seat, t_ms + 1, 47 /* KEY_V */, WL_KEYBOARD_KEY_STATE_PRESSED);
+        wlr_seat_keyboard_notify_key(self->m_seat, t_ms + 2, 47 /* KEY_V */, WL_KEYBOARD_KEY_STATE_RELEASED);
+        wlr_seat_keyboard_notify_key(self->m_seat, t_ms + 3, 29 /* KEY_LEFTCTRL */, WL_KEYBOARD_KEY_STATE_RELEASED);
+        wlr_seat_keyboard_notify_modifiers(self->m_seat, &orig_mods);
+        log::info("[Clipboard] Synthesized Ctrl+V paste to focused surface={}", static_cast<void*>(kf));
+        return 0;
+    }
+
+void WlrootsBackend::synthesize_paste() noexcept {
+        if (m_shutting_down || m_is_locked || !m_paste_timer) return;
+        m_paste_pending = true;
+        m_paste_attempts = 0;
+        wl_event_source_timer_update(m_paste_timer, 20);
+    }
+
+int WlrootsBackend::handle_launch_cursor_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        const int64_t now_ms = monotonic_ms();
+        self->prune_expired_launches_locked(now_ms);
+        if (self->m_pending_launches.empty()) {
+            self->m_current_cursor_name = "default";
+            self->apply_active_cursor_visual();
+        } else if (self->m_launch_cursor_timer) {
+            int64_t min_rem = 8000;
+            for (const auto& p : self->m_pending_launches) {
+                min_rem = std::min(min_rem, std::max<int64_t>(50, p.deadline_ms - now_ms));
+            }
+            wl_event_source_timer_update(self->m_launch_cursor_timer, static_cast<int>(min_rem));
+        }
+        return 0;
+    }
+
+void WlrootsBackend::notify_app_launching_impl(const std::string& app_id, uint32_t target_workspace_id) noexcept {
+        if (m_shutting_down) return;
+        const int64_t now_ms = monotonic_ms();
+        prune_expired_launches_locked(now_ms);
+        const std::string canon = extract_canonical_launch_id_impl(app_id);
+        if (canon.empty()) return;
+        uint32_t valid_ws = 0;
+        if (target_workspace_id > 0) {
+            const Workspace* ws = WorkspaceManager::instance().get_workspace(target_workspace_id);
+            if (ws && ws->kind == WorkspaceKind::Desktop) {
+                valid_ws = target_workspace_id;
+            } else {
+                log::warn("[Workspace] Ignoring invalid target_workspace_id={} for launching app '{}'",
+                          target_workspace_id, canon);
+            }
+        }
+        const int64_t ttl_ms = (valid_ws > 0) ? 12000 : 8000;
+        const std::vector<std::string> aliases = resolve_desktop_startup_wm_classes(
+            canon, default_desktop_application_dirs());
+        bool found = false;
+        for (auto& p : m_pending_launches) {
+            if (p.canonical_app_id == canon) {
+                p.aliases = aliases;
+                p.deadline_ms = now_ms + ttl_ms;
+                p.target_workspace_id = valid_ws;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            m_pending_launches.push_back({canon, aliases, now_ms + ttl_ms, valid_ws});
+        }
+        if (m_launch_cursor_timer) {
+            wl_event_source_timer_update(m_launch_cursor_timer, static_cast<int>(ttl_ms));
+        }
+        apply_active_cursor_visual();
+    }
+
+void WlrootsBackend::notify_app_launching(const std::string& app_id) noexcept {
+        notify_app_launching_impl(app_id, 0);
+    }
+
+void WlrootsBackend::notify_app_launching_on_workspace(const std::string& app_id, uint32_t target_workspace_id) noexcept {
+        log::info("[Workspace] Registering pending launch for app='{}' -> target_workspace={}",
+                  app_id, target_workspace_id);
+        notify_app_launching_impl(app_id, target_workspace_id);
+    }
+
+[[nodiscard]] uint32_t WlrootsBackend::take_pending_launch_workspace(const std::string& mapped_app_id) noexcept {
+        if (m_pending_launches.empty()) return 0;
+        const int64_t now_ms = monotonic_ms();
+        prune_expired_launches_locked(now_ms);
+        if (m_pending_launches.empty()) return 0;
+        const std::string canon = get_canonical_app_id(mapped_app_id);
+        if (!canon.empty()) {
+            for (const auto& p : m_pending_launches) {
+                if (now_ms >= p.deadline_ms || p.target_workspace_id == 0) continue;
+                if (pending_launch_matches_exact(p.canonical_app_id, p.aliases, canon)) {
+                    return p.target_workspace_id;
+                }
+            }
+        }
+        // Fallback when only one workspace-targeted launch is pending (same rule as clear_pending_launch_for_app).
+        if (m_pending_launches.size() == 1 && m_pending_launches[0].target_workspace_id > 0 &&
+            now_ms < m_pending_launches[0].deadline_ms) {
+            return m_pending_launches[0].target_workspace_id;
+        }
+        return 0;
+    }
+
+[[nodiscard]] bool WlrootsBackend::matches_pending_launch(const std::string& mapped_app_id) noexcept {
+        if (m_pending_launches.empty()) return false;
+        const int64_t now_ms = monotonic_ms();
+        prune_expired_launches_locked(now_ms);
+        if (m_pending_launches.empty()) return false;
+        const std::string canon = get_canonical_app_id(mapped_app_id);
+        if (canon.empty()) {
+            log::info("[Diffusion] Unmatched pending launch (empty canonical app_id, pending={})",
+                      m_pending_launches.size());
+            return false;
+        }
+        for (const auto& p : m_pending_launches) {
+            if (now_ms >= p.deadline_ms) continue;
+            if (pending_launch_matches_exact(p.canonical_app_id, p.aliases, canon)) {
+                return true;
+            }
+        }
+        log::info("[Diffusion] No exact pending launch match for app_id='{}' (pending={})",
+                  canon, m_pending_launches.size());
+        return false;
+    }
+
+void WlrootsBackend::clear_pending_launch_for_app(const std::string& mapped_app_id) noexcept {
+        if (m_pending_launches.empty()) return;
+        const int64_t now_ms = monotonic_ms();
+        prune_expired_launches_locked(now_ms);
+        const std::string canon = get_canonical_app_id(mapped_app_id);
+        const size_t before = m_pending_launches.size();
+        if (!canon.empty()) {
+            std::erase_if(m_pending_launches, [&canon](const PendingLaunch& p) {
+                return pending_launch_matches_exact(p.canonical_app_id, p.aliases, canon);
+            });
+        }
+        if (m_pending_launches.size() == before && m_pending_launches.size() == 1) {
+            m_pending_launches.clear();
+        }
+        if (m_pending_launches.size() != before) {
+            if (m_pending_launches.empty() && m_launch_cursor_timer) {
+                wl_event_source_timer_update(m_launch_cursor_timer, 0);
+            }
+            m_current_cursor_name = "default";
+            apply_active_cursor_visual();
+        }
+    }
+
+const char* WlrootsBackend::resize_cursor_name_for_edges(uint32_t edges) const noexcept {
+        const bool top = (edges & WLR_EDGE_TOP) != 0;
+        const bool bot = (edges & WLR_EDGE_BOTTOM) != 0;
+        const bool left = (edges & WLR_EDGE_LEFT) != 0;
+        const bool right = (edges & WLR_EDGE_RIGHT) != 0;
+        if ((top && left) || (bot && right)) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, "nwse-resize", m_cursor_scale)) {
+                    return "nwse-resize";
+                }
+            }
+            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
+        }
+        if ((top && right) || (bot && left)) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, "nesw-resize", m_cursor_scale)) {
+                    return "nesw-resize";
+                }
+            }
+            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
+        }
+        if (left || right) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, "ew-resize", m_cursor_scale)) {
+                    return "ew-resize";
+                }
+            }
+            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
+        }
+        if (top || bot) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, "ns-resize", m_cursor_scale)) {
+                    return "ns-resize";
+                }
+            }
+            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
+        }
+        return "default";
+    }
+
+void WlrootsBackend::set_cursor_for_resize_edges(uint32_t edges) noexcept {
+        set_cursor_shape_xcursor(resize_cursor_name_for_edges(edges));
+    }
+
+void WlrootsBackend::apply_active_cursor_visual() noexcept {
+        if (!m_cursor) return;
+        const int64_t now_ms = monotonic_ms();
+        prune_expired_launches_locked(now_ms);
+        if (!m_pending_launches.empty() && m_cursor_mode == CursorMode::Passthrough &&
+            m_current_cursor_name == "default" && !m_is_locked) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                if (!m_applied_busy_cursor || m_applied_cursor_size_idx != m_cursor_size_idx) {
+                    wlr_cursor_set_xcursor(m_cursor, mgr, resolve_busy_cursor_name());
+                    m_applied_busy_cursor = true;
+                    m_applied_cursor_size_idx = m_cursor_size_idx;
+                    m_applied_client_cursor = nullptr;
+                    m_applied_cursor_name.clear();
+                }
+                return;
+            }
+        }
+        if (m_cursor_size_idx == 0 && m_cursor_mode == CursorMode::Passthrough &&
+            m_current_cursor_name == "default" && m_client_cursor_surface) {
+            if (m_applied_client_cursor != m_client_cursor_surface ||
+                m_applied_cursor_size_idx != 0 || m_applied_busy_cursor) {
+                wlr_cursor_set_surface(m_cursor, m_client_cursor_surface, m_client_cursor_hx, m_client_cursor_hy);
+                m_applied_client_cursor = m_client_cursor_surface;
+                m_applied_cursor_size_idx = 0;
+                m_applied_busy_cursor = false;
+                m_applied_cursor_name.clear();
+            }
+            return;
+        }
+        set_cursor_shape_xcursor(m_current_cursor_name.c_str());
+    }
+
+const char* WlrootsBackend::resolve_dnd_cursor_name() const noexcept {
+        if (!m_seat || !m_seat->drag) return "default";
+        struct wlr_xcursor_manager* mgr = active_cursor_mgr();
+        auto pick_first = [this, mgr](std::initializer_list<const char*> cands, const char* fallback) -> const char* {
+            if (!mgr) return fallback;
+            for (const char* c : cands) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, c, m_cursor_scale)) {
+                    return c;
+                }
+            }
+            return fallback;
+        };
+        if (!m_seat->drag->focus ||
+            (m_seat->drag->source && !m_seat->drag->source->accepted)) {
+            return pick_first({"not-allowed", "no-drop", "crossed_circle"}, "default");
+        }
+        if (m_seat->drag->source) {
+            if (m_seat->drag->source->current_dnd_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) {
+                return pick_first({"copy", "dnd-copy"}, "default");
+            }
+            if (m_seat->drag->source->current_dnd_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE) {
+                return pick_first({"dnd-move", "move"}, "default");
+            }
+        }
+        return "default";
+    }
+
+void WlrootsBackend::handle_seat_request_cursor(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_request_cursor_listener);
+        auto* event = static_cast<struct wlr_seat_pointer_request_set_cursor_event*>(data);
+        if (!self || !self->m_seat || !event) return;
+        struct wlr_seat_client* focused = self->m_seat->pointer_state.focused_client;
+        const bool is_drag_source_client =
+            (self->m_seat->drag != nullptr && self->m_seat->drag->seat_client == event->seat_client);
+        if (focused != event->seat_client && !is_drag_source_client) {
+            return;
+        }
+        if (is_drag_source_client && event->surface != nullptr) {
+            self->m_drag_source_set_cursor = true;
+        }
+        if (self->m_client_cursor_destroy_listener.link.next) {
+            wl_list_remove(&self->m_client_cursor_destroy_listener.link);
+            self->m_client_cursor_destroy_listener.link.next = nullptr;
+        }
+        self->m_client_cursor_surface = event->surface;
+        self->m_client_cursor_hx = event->hotspot_x;
+        self->m_client_cursor_hy = event->hotspot_y;
+        self->m_applied_client_cursor = nullptr;
+        if (self->m_client_cursor_surface) {
+            self->m_client_cursor_destroy_listener.notify = [](struct wl_listener* l, void*) {
+                WlrootsBackend* b = wl_container_of(l, b, m_client_cursor_destroy_listener);
+                if (b->m_client_cursor_destroy_listener.link.next) {
+                    wl_list_remove(&b->m_client_cursor_destroy_listener.link);
+                    b->m_client_cursor_destroy_listener.link.next = nullptr;
+                }
+                b->m_client_cursor_surface = nullptr;
+                b->m_applied_client_cursor = nullptr;
+            };
+            wl_signal_add(&self->m_client_cursor_surface->events.destroy, &self->m_client_cursor_destroy_listener);
+        }
+        if (self->m_cursor_size_idx > 0 || self->m_shake_magnify_target) {
+            self->apply_active_cursor_visual();
+        } else if (self->m_cursor_mode == CursorMode::Passthrough &&
+                   self->m_current_cursor_name == "default" &&
+                   self->m_pending_launches.empty()) {
+            if (self->m_client_cursor_surface) {
+                wlr_cursor_set_surface(self->m_cursor, self->m_client_cursor_surface,
+                                       self->m_client_cursor_hx, self->m_client_cursor_hy);
+                self->m_applied_client_cursor = self->m_client_cursor_surface;
+                self->m_applied_cursor_size_idx = 0;
+                self->m_applied_busy_cursor = false;
+                self->m_applied_cursor_name.clear();
+            } else {
+                self->set_cursor_shape_xcursor("default");
+            }
+        }
+    }
+
+int WlrootsBackend::handle_cursor_shake_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        const int64_t now_ms = monotonic_ms();
+        if (self->m_shake_magnify_target && (now_ms - self->m_last_shake_ms) >= 950) {
+            self->m_shake_magnify_target = false;
+        }
+        const size_t prev_idx = self->m_cursor_size_idx;
+        if (self->m_shake_magnify_target) {
+            if (self->m_cursor_size_idx + 1 < kCursorSizeSteps.size()) {
+                ++self->m_cursor_size_idx;
+            }
+        } else {
+            if (self->m_cursor_size_idx > 0) {
+                --self->m_cursor_size_idx;
+            }
+        }
+        if (self->m_cursor_size_idx != prev_idx) {
+            if (prev_idx == 0 && self->m_cursor_size_idx > 0) {
+                log::info("[Cursor] Shake-to-magnify triggered (size {}px -> {}px)",
+                          kCursorSizeSteps[0], kCursorSizeSteps[self->m_cursor_size_idx]);
+            } else if (prev_idx > 0 && self->m_cursor_size_idx == 0) {
+                log::info("[Cursor] Shake-to-magnify restored to {}px", kCursorSizeSteps[0]);
+            }
+            self->apply_active_cursor_visual();
+        }
+        if (self->m_shake_magnify_target || self->m_cursor_size_idx > 0) {
+            if (self->m_cursor_shake_timer) {
+                wl_event_source_timer_update(self->m_cursor_shake_timer, 24);
+            }
+        }
+        return 0;
+    }
+
+void WlrootsBackend::update_cursor_shake_detector(double new_x, double new_y) noexcept {
+        if (m_cursor_mode != CursorMode::Passthrough) {
+            m_shake_dir = 0;
+            m_shake_seg_dist = 0.0;
+            m_shake_seg_dy = 0.0;
+            m_shake_opp_accum = 0.0;
+            m_shake_reversals.clear();
+            m_shake_last_x = new_x;
+            m_shake_last_y = new_y;
+            return;
+        }
+        const int64_t now_ms = monotonic_ms();
+        if (!m_shake_has_prev) {
+            m_shake_has_prev = true;
+            m_shake_last_x = new_x;
+            m_shake_last_y = new_y;
+            m_shake_seg_start_ms = now_ms;
+            m_shake_last_motion_ms = now_ms;
+            return;
+        }
+        const double dx = new_x - m_shake_last_x;
+        const double dy = new_y - m_shake_last_y;
+        m_shake_last_x = new_x;
+        m_shake_last_y = new_y;
+
+        if ((now_ms - m_shake_last_motion_ms) > 320) {
+            m_shake_reversals.clear();
+            m_shake_dir = 0;
+            m_shake_seg_dist = 0.0;
+            m_shake_seg_dy = 0.0;
+            m_shake_opp_accum = 0.0;
+            m_shake_seg_start_ms = now_ms;
+        }
+        if (dx == 0.0 && dy == 0.0) {
+            return;
+        }
+        m_shake_last_motion_ms = now_ms;
+
+        const int step_dir = (dx > 0.0) ? 1 : ((dx < 0.0) ? -1 : 0);
+        if (step_dir == 0) {
+            m_shake_seg_dy += std::abs(dy);
+            return;
+        }
+        if (m_shake_dir == 0) {
+            m_shake_dir = step_dir;
+            m_shake_seg_dist = std::abs(dx);
+            m_shake_seg_dy = std::abs(dy);
+            m_shake_opp_accum = 0.0;
+            m_shake_seg_start_ms = now_ms;
+            return;
+        }
+        if (step_dir == m_shake_dir) {
+            m_shake_seg_dist += std::abs(dx);
+            m_shake_seg_dy += std::abs(dy);
+            m_shake_opp_accum = 0.0;
+            // Sustained unidirectional travel is deliberate panning, not a shake: clear stale reversals.
+            if (m_shake_seg_dist > 360.0 || (now_ms - m_shake_seg_start_ms) > 360) {
+                m_shake_reversals.clear();
+            }
+            return;
+        }
+
+        // Accumulate opposite-direction sub-pixel reports before committing a reversal so
+        // 1000Hz high-polling mice and trackpads integrate smoothly without polluting vertical drift.
+        m_shake_opp_accum += std::abs(dx);
+        if (m_shake_opp_accum < 3.0) {
+            return;
+        }
+
+        const double seg_ms = static_cast<double>(std::max<int64_t>(1, now_ms - m_shake_seg_start_ms));
+        const double speed = m_shake_seg_dist / seg_ms;
+        if (m_shake_seg_dist >= 22.0 && speed >= 0.35 && m_shake_seg_dist > (m_shake_seg_dy * 1.10)) {
+            m_shake_reversals.push_back(now_ms);
+            while (!m_shake_reversals.empty() && (now_ms - m_shake_reversals.front()) > 450) {
+                m_shake_reversals.pop_front();
+            }
+            if (m_shake_reversals.size() >= 4) {
+                const bool already_magnifying = m_shake_magnify_target;
+                m_last_shake_ms = now_ms;
+                m_shake_magnify_target = true;
+                if (!already_magnifying && m_cursor_shake_timer) {
+                    wl_event_source_timer_update(m_cursor_shake_timer, 16);
+                }
+            }
+        } else if ((now_ms - m_shake_seg_start_ms) > 300) {
+            m_shake_reversals.clear();
+        }
+        m_shake_dir = step_dir;
+        m_shake_seg_dist = m_shake_opp_accum;
+        m_shake_seg_dy = std::abs(dy);
+        m_shake_opp_accum = 0.0;
+        m_shake_seg_start_ms = now_ms;
+    }
+
+bool WlrootsBackend::is_fullscreen_space_active_on_cursor(double cx, double cy) noexcept {
+        struct wlr_output* out = wlr_output_layout_output_at(m_output_layout, cx, cy);
+        if (!out) out = get_primary_output();
+        if (!out) return false;
+        OutputCompositeInfo info{};
+        query_output_composite_info(out, info);
+        return info.fullscreen_active;
+    }
+
+bool WlrootsBackend::is_point_blocked_by_overlay(double cx, double cy, bool skip_top_tree) const noexcept {
+        if (!m_overlay_scene) return false;
+        double hx = 0.0, hy = 0.0;
+        struct wlr_scene_node* child = nullptr;
+        wl_list_for_each_reverse(child, &m_overlay_scene->tree.children, link) {
+            if (!child->enabled) continue;
+            if (m_drag_icons_tree && child == &m_drag_icons_tree->node) continue;
+            if (skip_top_tree && m_scene_tree_top && child == &m_scene_tree_top->node) continue;
+            if (wlr_scene_node_at(child, cx - child->x, cy - child->y, &hx, &hy)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+bool WlrootsBackend::is_node_occluding_non_window(struct wlr_scene_node* node) const noexcept {
+        for (struct wlr_scene_node* cur = node; cur != nullptr;
+             cur = (cur->parent ? &cur->parent->node : nullptr)) {
+            if ((m_scene_tree_popup && cur == &m_scene_tree_popup->node) ||
+                (m_scene_tree_top && cur == &m_scene_tree_top->node) ||
+                (m_scene_tree_overlay && cur == &m_scene_tree_overlay->node)) {
+                return true;
+            }
+            if ((m_scene_tree_background && cur == &m_scene_tree_background->node) ||
+                (m_scene_tree_bottom && cur == &m_scene_tree_bottom->node)) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+WlrootsBackend::WindowWrapperBase* WlrootsBackend::find_window_wrapper_from_node(struct wlr_scene_node* node) const noexcept {
+        if (!node) return nullptr;
+        for (struct wlr_scene_node* cur = node; cur != nullptr;
+             cur = (cur->parent ? &cur->parent->node : nullptr)) {
+            for (const auto& t : m_toplevels) {
+                if (t && t->scene_tree && &t->scene_tree->node == cur) {
+                    return t.get();
+                }
+            }
+            for (const auto& xw : m_xwayland_surfaces) {
+                if (xw && xw->scene_tree && &xw->scene_tree->node == cur) {
+                    return xw.get();
+                }
+            }
+        }
+        return nullptr;
+    }
+
+uint32_t WlrootsBackend::detect_resize_edges(double cx, double cy, uint32_t active_ws,
+                                 struct wlr_scene_node* topmost_node,
+                                 WindowWrapperBase*& out_wrapper) const noexcept {
+        static_assert(WLR_EDGE_NONE == tinexus::comp::resize_edge::None);
+        static_assert(WLR_EDGE_TOP == tinexus::comp::resize_edge::Top);
+        static_assert(WLR_EDGE_BOTTOM == tinexus::comp::resize_edge::Bottom);
+        static_assert(WLR_EDGE_LEFT == tinexus::comp::resize_edge::Left);
+        static_assert(WLR_EDGE_RIGHT == tinexus::comp::resize_edge::Right);
+
+        out_wrapper = nullptr;
+
+        WindowWrapperBase* topmost_owner = find_window_wrapper_from_node(topmost_node);
+        const bool topmost_non_window_occluder =
+            (topmost_owner == nullptr) && is_node_occluding_non_window(topmost_node);
+
+        // Build front-to-back window list directly from the wlroots scene graph so stacking
+        // order (native + XWayland mixed) and maximized/fullscreen occluders are always exact.
+        std::vector<tinexus::comp::ResizeHitCandidate> front_to_back;
+        front_to_back.reserve(m_toplevels.size() + m_xwayland_surfaces.size());
+
+        auto try_append_node = [&](struct wlr_scene_node* node) {
+            if (!node || !node->enabled) return;
+            for (const auto& t : m_toplevels) {
+                if (!t || !t->toplevel || !t->toplevel->base || !t->scene_tree) continue;
+                if (&t->scene_tree->node != node) continue;
+                if (t->is_closing || t->workspace_id != active_ws ||
+                    t->state_machine.state() == WindowState::Minimized) {
+                    return;
+                }
+                const int32_t gw = t->toplevel->base->current.geometry.width;
+                const int32_t gh = t->toplevel->base->current.geometry.height;
+                if (gw <= 0 || gh <= 0) return;
+                const int32_t total_w = t->frame ? (gw + 2) : gw;
+                const int32_t total_h = t->frame ? (gh + 30) : gh;
+                front_to_back.push_back({
+                    t.get(), t->scene_tree->node.x, t->scene_tree->node.y,
+                    total_w, total_h, t->frame != nullptr,
+                    !(t->is_fullscreen || t->is_maximized)
+                });
+                return;
+            }
+            for (const auto& xw : m_xwayland_surfaces) {
+                if (!xw || !xw->xsurface || !xw->scene_tree) continue;
+                if (&xw->scene_tree->node != node) continue;
+                if (xw->is_closing || xw->workspace_id != active_ws ||
+                    xw->state_machine.state() == WindowState::Minimized) {
+                    return;
+                }
+                const int32_t gw = xw->xsurface->width;
+                const int32_t gh = xw->xsurface->height;
+                if (gw <= 0 || gh <= 0) return;
+                const int32_t total_w = xw->frame ? (gw + 2) : gw;
+                const int32_t total_h = xw->frame ? (gh + 30) : gh;
+                front_to_back.push_back({
+                    xw.get(), xw->scene_tree->node.x, xw->scene_tree->node.y,
+                    total_w, total_h, xw->frame != nullptr,
+                    !(xw->is_fullscreen || xw->is_maximized)
+                });
+                return;
+            }
+        };
+
+        auto append_tree_front_to_back = [&](struct wlr_scene_tree* tree) {
+            if (!tree || !tree->node.enabled) return;
+            struct wlr_scene_node* child = nullptr;
+            wl_list_for_each_reverse(child, &tree->children, link) {
+                try_append_node(child);
+            }
+        };
+
+        append_tree_front_to_back(m_scene_tree_fullscreen);
+        if (struct wlr_scene_tree* ws_tree = WorkspaceManager::instance().get_workspace_scene_tree(active_ws)) {
+            append_tree_front_to_back(ws_tree);
+        }
+        append_tree_front_to_back(m_scene_tree_normal);
+
+        void* hit_ptr = nullptr;
+        const uint32_t edges = tinexus::comp::detect_resize_edges_front_to_back(
+            front_to_back, cx, cy, topmost_owner, topmost_non_window_occluder, hit_ptr);
+        out_wrapper = static_cast<WindowWrapperBase*>(hit_ptr);
+        return edges;
+    }
+
+void WlrootsBackend::handle_cursor_swipe_begin(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_cursor_swipe_begin_listener);
+        auto* event = static_cast<struct wlr_pointer_swipe_begin_event*>(data);
+        self->note_user_activity();
+
+        log::info("[Gesture] Swipe begin: fingers={}", event->fingers);
+
+        // Intercept 3- or 4-finger swipes unless locked or Alt+Tab is active.
+        if ((event->fingers == 3 || event->fingers == 4) &&
+            !self->m_is_locked && self->m_alttab_snapshot.empty()) {
+            self->m_active_swipe_gesture = true;
+            self->m_swipe_fingers = event->fingers;
+            self->m_swipe_axis = SwipeAxis::Undecided;
+            self->m_swipe_started_in_appgrid = self->m_shell_appgrid_blur_active;
+            self->m_swipe_vertical_triggered = false;
+            self->m_swipe_ws_engaged = false;
+            self->m_swipe_accum_dx = 0.0;
+            self->m_swipe_accum_dy = 0.0;
+        } else {
+            self->m_active_swipe_gesture = false;
+            self->m_swipe_fingers = 0;
+            if (self->m_pointer_gestures && self->m_seat) {
+                wlr_pointer_gestures_v1_send_swipe_begin(self->m_pointer_gestures, self->m_seat,
+                                                         event->time_msec, event->fingers);
+            }
+        }
+    }
+
+void WlrootsBackend::handle_cursor_swipe_update(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_cursor_swipe_update_listener);
+        auto* event = static_cast<struct wlr_pointer_swipe_update_event*>(data);
+
+        if (self->m_active_swipe_gesture) {
+            self->m_swipe_accum_dx += event->dx;
+            self->m_swipe_accum_dy += event->dy;
+
+            if (self->m_swipe_axis == SwipeAxis::Undecided) {
+                const double abs_x = std::abs(self->m_swipe_accum_dx);
+                const double abs_y = std::abs(self->m_swipe_accum_dy);
+                if (std::max(abs_x, abs_y) >= 10.0) {
+                    if (abs_y > abs_x * 1.1) {
+                        self->m_swipe_axis = SwipeAxis::Vertical;
+                    } else {
+                        self->m_swipe_axis = SwipeAxis::Horizontal;
+                        if (!self->m_swipe_started_in_appgrid && !self->m_shell_appgrid_blur_active) {
+                            self->dismiss_transient_layer_menus();
+                            self->m_swipe_ws_engaged = true;
+                            WorkspaceManager::instance().begin_gesture_swipe();
+                            WorkspaceManager::instance().update_gesture_swipe(self->m_swipe_accum_dx, event->time_msec);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (self->m_swipe_axis == SwipeAxis::Vertical) {
+                if (!self->m_swipe_vertical_triggered) {
+                    const auto act = tinexus::comp::decide_vertical_swipe(
+                        self->m_swipe_fingers,
+                        self->m_swipe_accum_dy,
+                        false,
+                        self->m_shell_appgrid_blur_active,
+                        !self->m_alttab_snapshot.empty(),
+                        self->m_is_locked);
+                    if (act == tinexus::comp::VerticalSwipeAction::OpenAppGrid && TinexusServer::instance()) {
+                        self->dismiss_transient_layer_menus();
+                        TinexusServer::instance()->notify_app_grid_gesture(
+                            static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
+                        self->m_swipe_vertical_triggered = true;
+                    } else if (act == tinexus::comp::VerticalSwipeAction::CloseAppGrid && TinexusServer::instance()) {
+                        TinexusServer::instance()->notify_app_grid_gesture(
+                            static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Close));
+                        self->m_swipe_vertical_triggered = true;
+                    } else if (act == tinexus::comp::VerticalSwipeAction::ShowDesktop) {
+                        self->dismiss_transient_layer_menus();
+                        self->show_desktop_minimize();
+                        self->m_swipe_vertical_triggered = true;
+                    } else if (act == tinexus::comp::VerticalSwipeAction::RestoreDesktop) {
+                        self->show_desktop_restore();
+                        self->m_swipe_vertical_triggered = true;
+                    }
+                }
+                return;
+            }
+
+            if (self->m_swipe_axis == SwipeAxis::Horizontal && self->m_swipe_ws_engaged) {
+                WorkspaceManager::instance().update_gesture_swipe(event->dx, event->time_msec);
+            }
+        } else {
+            if (self->m_pointer_gestures && self->m_seat) {
+                wlr_pointer_gestures_v1_send_swipe_update(self->m_pointer_gestures, self->m_seat,
+                                                          event->time_msec, event->dx, event->dy);
+            }
+        }
+    }
+
+void WlrootsBackend::handle_cursor_swipe_end(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_cursor_swipe_end_listener);
+        auto* event = static_cast<struct wlr_pointer_swipe_end_event*>(data);
+
+        log::info("[Gesture] Swipe end: cancelled={}", event->cancelled);
+
+        if (self->m_active_swipe_gesture) {
+            if (self->m_swipe_axis == SwipeAxis::Horizontal) {
+                if (self->m_swipe_ws_engaged) {
+                    WorkspaceManager::instance().end_gesture_swipe(event->cancelled);
+                } else if (!event->cancelled && (self->m_swipe_started_in_appgrid || self->m_shell_appgrid_blur_active) &&
+                           std::abs(self->m_swipe_accum_dx) >= 24.0 && TinexusServer::instance()) {
+                    const auto act = (self->m_swipe_accum_dx < 0.0)
+                        ? tinexus::ipcd::protocol::AppGridGestureAction::NextCard
+                        : tinexus::ipcd::protocol::AppGridGestureAction::PrevCard;
+                    TinexusServer::instance()->notify_app_grid_gesture(static_cast<uint8_t>(act));
+                }
+            } else if (self->m_swipe_axis == SwipeAxis::Vertical && !event->cancelled && !self->m_swipe_vertical_triggered) {
+                const auto act = tinexus::comp::decide_vertical_swipe(
+                    self->m_swipe_fingers,
+                    self->m_swipe_accum_dy,
+                    true,
+                    self->m_shell_appgrid_blur_active,
+                    !self->m_alttab_snapshot.empty(),
+                    self->m_is_locked);
+                if (act == tinexus::comp::VerticalSwipeAction::OpenAppGrid && TinexusServer::instance()) {
+                    self->dismiss_transient_layer_menus();
+                    TinexusServer::instance()->notify_app_grid_gesture(
+                        static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
+                } else if (act == tinexus::comp::VerticalSwipeAction::CloseAppGrid && TinexusServer::instance()) {
+                    TinexusServer::instance()->notify_app_grid_gesture(
+                        static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Close));
+                } else if (act == tinexus::comp::VerticalSwipeAction::ShowDesktop) {
+                    self->dismiss_transient_layer_menus();
+                    self->show_desktop_minimize();
+                } else if (act == tinexus::comp::VerticalSwipeAction::RestoreDesktop) {
+                    self->show_desktop_restore();
+                }
+            }
+            self->m_active_swipe_gesture = false;
+            self->m_swipe_fingers = 0;
+            self->m_swipe_axis = SwipeAxis::Undecided;
+            self->m_swipe_started_in_appgrid = false;
+            self->m_swipe_vertical_triggered = false;
+            self->m_swipe_ws_engaged = false;
+            self->m_swipe_accum_dx = 0.0;
+            self->m_swipe_accum_dy = 0.0;
+        } else {
+            if (self->m_pointer_gestures && self->m_seat) {
+                wlr_pointer_gestures_v1_send_swipe_end(self->m_pointer_gestures, self->m_seat,
+                                                       event->time_msec, event->cancelled);
+            }
         }
     }
 
