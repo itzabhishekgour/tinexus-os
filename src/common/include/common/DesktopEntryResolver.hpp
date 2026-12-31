@@ -35,6 +35,7 @@ struct DesktopEntryInfo {
     std::vector<std::string> mime_types; // lowercase MimeType entries
     std::vector<desktop::DesktopActionInfo> actions;
     bool        terminal{false};
+    bool        single_main_window{false};
     bool        no_display{false};
 };
 
@@ -291,6 +292,7 @@ private:
         info.mime_types = std::move(parsed->mime_types);
         info.actions = std::move(parsed->actions);
         info.terminal = parsed->terminal;
+        info.single_main_window = parsed->single_main_window;
         info.no_display = parsed->no_display;
         return info;
     }

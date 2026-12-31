@@ -283,7 +283,8 @@ void LauncherBridge::scanDesktopApps() {
             QStringLiteral("App"),
             parsed->terminal,
             {},
-            desktopId
+            desktopId,
+            parsed->single_main_window
         });
     }
 
@@ -397,9 +398,8 @@ void LauncherBridge::launchIndex(int idx) {
         return;
     }
 
-    const bool allowRestore = (item.kind == QStringLiteral("App")) &&
-                              tinexus::common::is_plain_app_launch(item.exec.toStdString(), item.isTerminal);
-    spawnApp(item.exec, item.isTerminal, item.desktopId, allowRestore);
+    const bool allowRestore = (item.kind == QStringLiteral("App"));
+    spawnApp(item.exec, item.isTerminal, item.desktopId, allowRestore, item.singleMainWindow);
     closeLauncher();
 }
 
@@ -685,24 +685,12 @@ void LauncherBridge::sendAppLaunchingIpc(const QString& appId) {
     m_ipcSocket->flush();
 }
 
-void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal, const QString& desktopId, bool allowRestore) {
-    if (allowRestore && !inTerminal) {
-        QString candidate = desktopId.trimmed();
-        if (candidate.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
-            candidate.chop(8);
-        }
-        if (candidate.isEmpty()) {
-            const QStringList parts = QProcess::splitCommand(execCmd);
-            if (!parts.isEmpty()) {
-                candidate = QFileInfo(parts.first()).fileName();
-            }
-        }
-        if (!candidate.isEmpty() &&
-            candidate != QStringLiteral("tinexus-lock") &&
-            tinexus::common::try_restore_app_via_compositor(candidate.toStdString())) {
-            tinexus::log::info("[Launcher] Restored existing window for '{}'", candidate.toStdString());
-            return;
-        }
+void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal, const QString& desktopId, bool allowRestore, bool singleMainWindow) {
+    if (allowRestore &&
+        tinexus::common::try_restore_single_instance_on_launch(
+            desktopId.toStdString(), execCmd.toStdString(), inTerminal, singleMainWindow)) {
+        tinexus::log::info("[Launcher] Restored existing single-instance window for '{}'", desktopId.toStdString());
+        return;
     }
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();

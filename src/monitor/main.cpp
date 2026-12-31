@@ -6,6 +6,8 @@
 #include "MonitorIconProvider.hpp"
 #include "SparklineItem.hpp"
 #include <common/logger.hpp>
+#include <common/RestoreClient.hpp>
+#include <common/SingleInstance.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
@@ -18,6 +20,14 @@
 int main(int argc, char* argv[]) {
     tinexus::log::set_component_name("monitor");
     tinexus::log::info("Starting tinexus-monitor (Qt6)...");
+
+    tinexus::common::SingleInstance singleInstance("tinexus-monitor");
+    if (!singleInstance.is_primary()) {
+        if (!tinexus::common::try_restore_app_via_compositor("tinexus-monitor")) {
+            tinexus::common::SingleInstance::focus_app("tinexus-monitor");
+        }
+        return 0;
+    }
 
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")) {
         qputenv("QT_QPA_PLATFORM", "wayland");

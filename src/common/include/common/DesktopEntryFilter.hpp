@@ -313,6 +313,7 @@ struct ParsedDesktopEntry {
     bool        no_display{false};
     bool        hidden{false};
     bool        terminal{false};
+    bool        single_main_window{false};
 };
 
 struct DesktopFilterOptions {
@@ -437,6 +438,8 @@ inline std::optional<ParsedDesktopEntry> parse_desktop_entry(
             entry.hidden = is_true_value(val);
         } else if (key == "Terminal") {
             entry.terminal = is_true_value(val);
+        } else if (key == "SingleMainWindow") {
+            entry.single_main_window = is_true_value(val);
         }
     }
 

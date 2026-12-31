@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <common/AppId.hpp>
+#include <common/DesktopEntryFilter.hpp>
+#include <common/DesktopEntryResolver.hpp>
 #include <common/RuntimePaths.hpp>
 
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -31,6 +35,41 @@ inline bool is_valid_ctl_app_id(std::string_view app_id) noexcept {
         }
     }
     return true;
+}
+
+/**
+ * @brief Lowercases and strips optional leading path and trailing ".desktop" suffix.
+ */
+inline std::string normalize_restore_key(std::string_view raw) {
+    std::string s = desktop::trim(raw);
+    if (auto slash = s.find_last_of('/'); slash != std::string::npos) {
+        s = s.substr(slash + 1);
+    }
+    s = desktop::to_lower(s);
+    s = desktop::strip_desktop_suffix(s);
+    return s;
+}
+
+/**
+ * @brief Returns true ONLY for apps whose plain launch should restore an
+ *        existing window instead of spawning a new process:
+ *        - Tinexus Settings, About, and Monitor (exact IDs, never substrings)
+ *        - Third-party apps whose .desktop file declares SingleMainWindow=true
+ */
+inline bool should_restore_existing_window(std::string_view app_or_desktop_id,
+                                           bool desktop_single_main_window = false) noexcept {
+    if (desktop_single_main_window) {
+        return true;
+    }
+    const std::string id = normalize_restore_key(app_or_desktop_id);
+    if (id.empty()) {
+        return false;
+    }
+    return id == "tinexus-settings" ||
+           id == "tinexus-settings-ui" ||
+           id == "io.tinexus.shell.settings" ||
+           id == "tinexus-about" ||
+           id == "tinexus-monitor";
 }
 
 /**
@@ -160,6 +199,52 @@ inline bool try_restore_app_via_compositor(std::string_view app_id, int timeout_
     ::close(fd);
     resp[got] = '\0';
     return std::strncmp(resp, "OK\n", 3) == 0 || std::strcmp(resp, "OK") == 0;
+}
+
+/**
+ * @brief Single shared restore-or-spawn decision function for Launcher, App Grid,
+ *        Applications flyout, Logo Menu, and Files .desktop launching.
+ *
+ * Returns true ONLY if:
+ *   1. @p exec_cmd is a plain app launch (no user args/files/URLs/flags/terminal),
+ *   2. The app is Tinexus Settings, About, or Monitor, OR its .desktop entry
+ *      declares SingleMainWindow=true, AND
+ *   3. tinexus-comp confirms an existing window was restored via comp-ctl.sock.
+ *
+ * Otherwise returns false so the caller spawns normally.
+ */
+inline bool try_restore_single_instance_on_launch(std::string_view app_or_desktop_id,
+                                                  std::string_view exec_cmd,
+                                                  bool in_terminal = false,
+                                                  bool desktop_single_main_window = false,
+                                                  int timeout_ms = 150) noexcept {
+    if (in_terminal || !is_plain_app_launch(exec_cmd, in_terminal)) {
+        return false;
+    }
+    std::string key = normalize_restore_key(app_or_desktop_id);
+    if (key.empty()) {
+        key = desktop::extract_exec_binary(exec_cmd);
+    }
+    if (key.empty()) {
+        return false;
+    }
+    if (key == "tinexus-lock") {
+        return false;
+    }
+
+    bool single_main = desktop_single_main_window;
+    if (!single_main) {
+        if (auto entry = DesktopEntryResolver::instance().resolve_exact(key)) {
+            if (entry->terminal) {
+                return false;
+            }
+            single_main = entry->single_main_window;
+        }
+    }
+    if (!should_restore_existing_window(key, single_main)) {
+        return false;
+    }
+    return try_restore_app_via_compositor(key, timeout_ms);
 }
 
 } // namespace tinexus::common

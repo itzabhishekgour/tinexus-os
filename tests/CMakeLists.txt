@@ -1631,7 +1631,7 @@ if(Python3_FOUND)
     add_test(NAME integration_test_gestures_and_restore
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_gestures_and_restore.py)
     set_tests_properties(integration_test_gestures_and_restore PROPERTIES
-        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp;TINEXUS_SETTINGS_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-settings-ui"
+        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp;TINEXUS_SETTINGS_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-settings-ui;TINEXUS_ABOUT_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-about;TINEXUS_MONITOR_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-monitor"
     )
     add_test(NAME integration_test_wayland_unique_globals
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_wayland_unique_globals.py)
