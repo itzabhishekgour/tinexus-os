@@ -223,9 +223,9 @@ int main(int argc, char* argv[]) {
     struct BtnCheck { int tab; const char* name; const char* expectSubstr; double scrollY; };
     const BtnCheck checks[] = {
         {0, "copyVersionBtn", nullptr, 0.0},
+        {0, "copyHardwareBtn", "Hardware Model", 0.0},
         {0, "copyReportBtn", "System Report", 0.0},
-        {0, "copyProcessorBtn", "Topology", 680.0},
-        {0, "copyHardwareBtn", "Hardware Model", 960.0},
+        {0, "copyProcessorBtn", "Topology", 420.0},
         {1, "copyDisplayBtn", "Display Scale", 0.0},
         {2, "copyStorageBtn", "Filesystem", 0.0},
         {3, "servicesRefreshBtn", nullptr, 0.0},

@@ -766,47 +766,56 @@ Window {
                             anchors.horizontalCenter: parent.horizontalCenter
                             spacing: 12
 
-                            // Clean Quick Summary Header + Key Specs + Actions
+                            // Clean Quick Summary Header + Essential Specs + Actions
                             ColumnLayout {
                                 spacing: 6
                                 Layout.fillWidth: true
-                                Layout.topMargin: 28
-                                Layout.bottomMargin: 8
+                                Layout.topMargin: 24
+                                Layout.bottomMargin: 6
 
-                                Text {
-                                    text: (typeof bridge !== "undefined") ? bridge.hardwareModel : qsTr("Unknown")
-                                    textFormat: Text.PlainText
-                                    color: root.pal.textPrimary
-                                    font.pixelSize: Theme.sp(16)
-                                    font.weight: Font.Bold
-                                    wrapMode: Text.Wrap
+                                RowLayout {
+                                    spacing: 10
                                     Layout.fillWidth: true
                                     Layout.bottomMargin: 6
+
+                                    Text {
+                                        text: (typeof bridge !== "undefined") ? bridge.hardwareModel : qsTr("Unknown")
+                                        textFormat: Text.PlainText
+                                        color: root.pal.textPrimary
+                                        font.pixelSize: Theme.sp(16)
+                                        font.weight: Font.Bold
+                                        wrapMode: Text.Wrap
+                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignVCenter
+                                    }
+
+                                    ActionButton {
+                                        objectName: "copyHardwareBtn"
+                                        text: qsTr("Copy")
+                                        iconName: "edit-copy-symbolic"
+                                        compact: true
+                                        Layout.alignment: Qt.AlignVCenter
+                                        onClicked: if (typeof bridge !== "undefined") bridge.copyHardwareDetails()
+                                    }
                                 }
 
                                 ColumnLayout {
                                     spacing: 6
                                     Layout.fillWidth: true
 
-                                    CompactSpecRow { label: qsTr("OS"); value: (typeof bridge !== "undefined") ? bridge.osTitle : "" }
-                                    CompactSpecRow {
-                                        visible: (typeof bridge !== "undefined") && bridge.baseSystem.length > 0 && bridge.baseSystem !== "Unknown"
-                                        label: qsTr("Base")
-                                        value: (typeof bridge !== "undefined") ? bridge.baseSystem : ""
-                                    }
+                                    CompactSpecRow { label: qsTr("Device Name"); value: (typeof bridge !== "undefined") ? bridge.deviceHostname : "" }
                                     CompactSpecRow { label: qsTr("Kernel"); value: (typeof bridge !== "undefined") ? bridge.kernelVersion : ""; mono: true }
                                     CompactSpecRow { label: qsTr("Processor"); value: (typeof bridge !== "undefined") ? bridge.cpuDisplayName : "" }
                                     CompactSpecRow { label: qsTr("Memory"); value: (typeof bridge !== "undefined") ? bridge.memInfo : "" }
                                     CompactSpecRow { label: qsTr("Graphics"); value: (typeof bridge !== "undefined") ? bridge.graphicsInfo : "" }
                                     CompactSpecRow { label: qsTr("Display"); value: (typeof bridge !== "undefined") ? bridge.displaySummary : "" }
                                     CompactSpecRow { label: qsTr("Storage"); value: (typeof bridge !== "undefined") ? bridge.storageSummary : "" }
-                                    CompactSpecRow { label: qsTr("Windowing"); value: (typeof bridge !== "undefined") ? bridge.windowingSystem : "" }
                                 }
 
                                 RowLayout {
                                     spacing: 8
                                     Layout.fillWidth: true
-                                    Layout.topMargin: 16
+                                    Layout.topMargin: 14
 
                                     ActionButton {
                                         objectName: "systemReportBtn"
@@ -830,7 +839,7 @@ Window {
                                 }
                             }
 
-                            // Subtle divider leading to full specification cards
+                            // Subtle divider leading to non-repeated platform & CPU details
                             Rectangle {
                                 height: 1
                                 color: root.pal.borderHairline
@@ -839,79 +848,50 @@ Window {
                                 Layout.bottomMargin: 4
                             }
 
-                            SectionHeader { title: qsTr("This Computer") }
+                            SectionHeader { title: qsTr("System Details") }
 
-                        AboutCard {
-                            Layout.fillWidth: true
-                            implicitHeight: sysCol.implicitHeight
+                            AboutCard {
+                                Layout.fillWidth: true
+                                implicitHeight: sysCol.implicitHeight
 
-                            ColumnLayout {
-                                id: sysCol
-                                anchors.fill: parent
-                                spacing: 0
+                                ColumnLayout {
+                                    id: sysCol
+                                    anchors.fill: parent
+                                    spacing: 0
 
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Device Name"); value: (typeof bridge !== "undefined") ? bridge.deviceHostname : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Operating System"); value: (typeof bridge !== "undefined") ? bridge.osTitle : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Base System"); value: (typeof bridge !== "undefined") ? bridge.baseSystem : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("OS Type"); value: (typeof bridge !== "undefined") ? (bridge.osType + " (" + bridge.osArch + ")") : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Kernel"); value: (typeof bridge !== "undefined") ? bridge.kernelVersion : ""; mono: true }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Windowing System"); value: (typeof bridge !== "undefined") ? bridge.windowingSystem : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Compositor"); value: (typeof bridge !== "undefined") ? bridge.compositorInfo : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Hardware Model"); value: (typeof bridge !== "undefined") ? bridge.hardwareModel : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Virtualization"); value: (typeof bridge !== "undefined") ? bridge.virtualization : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("License"); value: (typeof bridge !== "undefined") ? bridge.licenseSummary : ""; showDivider: false }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("OS Type"); value: (typeof bridge !== "undefined") ? (bridge.osType + " (" + bridge.osArch + ")") : "" }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("Windowing System"); value: (typeof bridge !== "undefined") ? bridge.windowingSystem : "" }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("Compositor"); value: (typeof bridge !== "undefined") ? bridge.compositorInfo : "" }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("Virtualization"); value: (typeof bridge !== "undefined") ? bridge.virtualization : "" }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("License"); value: (typeof bridge !== "undefined") ? bridge.licenseSummary : ""; showDivider: false }
+                                }
                             }
-                        }
 
-                        SectionHeader {
-                            title: qsTr("Processor")
-                            actionText: qsTr("Copy")
-                            actionObjectName: "copyProcessorBtn"
-                            onActionClicked: if (typeof bridge !== "undefined") bridge.copyProcessorDetails()
-                        }
-
-                        AboutCard {
-                            Layout.fillWidth: true
-                            implicitHeight: cpuCol.implicitHeight
-
-                            ColumnLayout {
-                                id: cpuCol
-                                anchors.fill: parent
-                                spacing: 0
-
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Model"); value: (typeof bridge !== "undefined") ? bridge.cpuDisplayName : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Cores & Threads"); value: (typeof bridge !== "undefined") ? bridge.cpuTopologyText : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Frequency"); value: (typeof bridge !== "undefined") ? bridge.cpuFrequencyText : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Cache"); value: (typeof bridge !== "undefined") ? bridge.cpuCacheText : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Family / Stepping"); value: (typeof bridge !== "undefined") ? bridge.cpuSteppingText : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Microcode"); value: (typeof bridge !== "undefined") ? bridge.cpuMicrocodeText : ""; mono: true; showDivider: false }
+                            SectionHeader {
+                                title: qsTr("Processor Details")
+                                actionText: qsTr("Copy")
+                                actionObjectName: "copyProcessorBtn"
+                                onActionClicked: if (typeof bridge !== "undefined") bridge.copyProcessorDetails()
                             }
-                        }
 
-                        SectionHeader {
-                            title: qsTr("Hardware Summary")
-                            actionText: qsTr("Copy")
-                            actionObjectName: "copyHardwareBtn"
-                            onActionClicked: if (typeof bridge !== "undefined") bridge.copyHardwareDetails()
-                        }
+                            AboutCard {
+                                Layout.fillWidth: true
+                                implicitHeight: cpuCol.implicitHeight
 
-                        AboutCard {
-                            Layout.fillWidth: true
-                            implicitHeight: hwCol.implicitHeight
+                                ColumnLayout {
+                                    id: cpuCol
+                                    anchors.fill: parent
+                                    spacing: 0
 
-                            ColumnLayout {
-                                id: hwCol
-                                anchors.fill: parent
-                                spacing: 0
-
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Memory"); value: (typeof bridge !== "undefined") ? bridge.memInfo : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Graphics"); value: (typeof bridge !== "undefined") ? bridge.graphicsInfo : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Display"); value: (typeof bridge !== "undefined") ? bridge.displaySummary : "" }
-                                SpecRow { Layout.fillWidth: true; label: qsTr("Storage"); value: (typeof bridge !== "undefined") ? bridge.storageSummary : ""; showDivider: false }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("Cores & Threads"); value: (typeof bridge !== "undefined") ? bridge.cpuTopologyText : "" }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("Frequency"); value: (typeof bridge !== "undefined") ? bridge.cpuFrequencyText : "" }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("Cache"); value: (typeof bridge !== "undefined") ? bridge.cpuCacheText : "" }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("Family / Stepping"); value: (typeof bridge !== "undefined") ? bridge.cpuSteppingText : "" }
+                                    SpecRow { Layout.fillWidth: true; label: qsTr("Microcode"); value: (typeof bridge !== "undefined") ? bridge.cpuMicrocodeText : ""; mono: true; showDivider: false }
+                                }
                             }
-                        }
 
-                        Item { Layout.preferredHeight: 16 }
+                            Item { Layout.preferredHeight: 16 }
                     }
                 }
 
