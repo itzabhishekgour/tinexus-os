@@ -6208,134 +6208,11 @@ private:
         return out;
     }
 
-    static void write_user_runtime_env_atomic(const std::vector<std::string>& lines) {
-        if (!tinexus::common::RuntimePaths::ensure_runtime_dir()) {
-            return;
-        }
-        const std::string env_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
-        const std::string tmp_path = env_path + ".tmp";
-        int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd < 0) return;
+    static void write_user_runtime_env_atomic(const std::vector<std::string>& lines);
 
-        std::string payload;
-        for (const auto& l : lines) {
-            payload += l;
-            payload += '\n';
-        }
-        size_t written = 0;
-        bool ok = true;
-        while (written < payload.size()) {
-            ssize_t n = ::write(fd, payload.data() + written, payload.size() - written);
-            if (n < 0) {
-                if (errno == EINTR) continue;
-                ok = false;
-                break;
-            }
-            written += static_cast<size_t>(n);
-        }
-        if (ok) {
-            ::fchmod(fd, 0600);
-            ::fsync(fd);
-        }
-        ::close(fd);
-        std::error_code ec;
-        if (ok) {
-            std::filesystem::rename(tmp_path, env_path, ec);
-            if (ec) {
-                std::filesystem::remove(tmp_path, ec);
-            }
-        } else {
-            std::filesystem::remove(tmp_path, ec);
-        }
-    }
+    static void clear_user_runtime_env_keys(const std::vector<std::string>& keys_to_drop);
 
-    static void clear_user_runtime_env_keys(const std::vector<std::string>& keys_to_drop) {
-        const std::string env_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
-        std::error_code ec;
-        if (!std::filesystem::exists(env_path, ec)) return;
-        std::vector<std::string> lines;
-        std::ifstream in(env_path);
-        if (!in.is_open()) return;
-        std::string line;
-        bool changed = false;
-        while (std::getline(in, line)) {
-            bool drop = false;
-            for (const auto& k : keys_to_drop) {
-                if (line.rfind(k + "=", 0) == 0) {
-                    drop = true;
-                    changed = true;
-                    break;
-                }
-            }
-            if (!drop) lines.push_back(line);
-        }
-        in.close();
-        if (changed) {
-            write_user_runtime_env_atomic(lines);
-        }
-    }
-
-    void propagate_display_env(const char* display_name) {
-        if (!display_name || !*display_name) return;
-        setenv("DISPLAY", display_name, 1);
-        log::info("[XWayland] DISPLAY set to '{}' in compositor process.", display_name);
-
-        // 1. Atomically update per-user $XDG_RUNTIME_DIR/tinexus/env (mode 0600)
-        try {
-            tinexus::common::RuntimePaths::ensure_runtime_dir();
-            const std::string user_env = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
-            std::vector<std::string> lines;
-            std::ifstream in(user_env);
-            if (in.is_open()) {
-                std::string line;
-                while (std::getline(in, line)) {
-                    if (line.rfind("DISPLAY=", 0) != 0) {
-                        lines.push_back(line);
-                    }
-                }
-                in.close();
-            }
-            lines.push_back(std::string("DISPLAY=") + display_name);
-            write_user_runtime_env_atomic(lines);
-            log::info("[XWayland] Propagated DISPLAY='{}' to {}", display_name, user_env);
-        } catch (const std::exception& e) {
-            log::warn("[XWayland] Failed to write DISPLAY to user runtime env: {}", e.what());
-        }
-
-        // 2. Propagate to systemd user manager via sd_bus SetEnvironment
-        sd_bus* bus = nullptr;
-        int r = sd_bus_open_user(&bus);
-        if (r >= 0 && bus) {
-            sd_bus_message* m = nullptr;
-            r = sd_bus_message_new_method_call(
-                bus, &m,
-                "org.freedesktop.systemd1",
-                "/org/freedesktop/systemd1",
-                "org.freedesktop.systemd1.Manager",
-                "SetEnvironment");
-            if (r >= 0 && m) {
-                r = sd_bus_message_open_container(m, 'a', "s");
-                if (r >= 0) {
-                    std::string disp_entry = std::string("DISPLAY=") + display_name;
-                    sd_bus_message_append(m, "s", disp_entry.c_str());
-                    sd_bus_message_close_container(m);
-                    sd_bus_error error = SD_BUS_ERROR_NULL;
-                    r = sd_bus_call(bus, m, 0, &error, nullptr);
-                    if (r < 0) {
-                        log::warn("[XWayland] sd_bus SetEnvironment error: {}",
-                                  error.message ? error.message : "unknown");
-                    } else {
-                        log::info("[XWayland] Successfully set DISPLAY in systemd user manager via sd_bus.");
-                    }
-                    sd_bus_error_free(&error);
-                }
-                sd_bus_message_unref(m);
-            }
-            sd_bus_unref(bus);
-        } else {
-            log::warn("[XWayland] sd_bus_open_user returned {} (user session bus not available)", r);
-        }
-    }
+    void propagate_display_env(const char* display_name);
 
     void touch_focus_mru(WindowWrapperBase* w) noexcept {
         if (!w) return;
@@ -7786,125 +7663,11 @@ private:
         return false;
     }
 
-    void warp_cursor(double x, double y) override {
-        if (m_cursor) {
-            wlr_cursor_warp(m_cursor, nullptr, x, y);
-            process_cursor_motion(0);
-            log::info("[Cursor] Warped cursor to ({}, {})", x, y);
-        }
-    }
+    void warp_cursor(double x, double y) override;
 
-    void simulate_click(uint32_t button, uint32_t state) override {
-        if (m_cursor) {
-            struct wlr_pointer_button_event ev{};
-            ev.time_msec = 0;
-            ev.button = button;
-            ev.state = static_cast<enum wl_pointer_button_state>(state);
-            handle_cursor_button(&m_cursor_button_listener, &ev);
-        }
-    }
+    void simulate_click(uint32_t button, uint32_t state) override;
 
-    bool dump_screenshot(const std::string& path) override {
-        if (m_outputs.empty()) {
-            log::error("[Backend] No outputs available for screenshot");
-            return false;
-        }
-        auto* out = m_outputs.front()->get_wlr_output();
-        if (!out) {
-            log::error("[Backend] Output pointer is null");
-            return false;
-        }
-
-        struct wlr_scene_output* scene_output = wlr_scene_get_scene_output(m_scene, out);
-        if (!scene_output) {
-            log::error("[Backend] Scene output pointer is null");
-            return false;
-        }
-
-        struct wlr_output_state state;
-        wlr_output_state_init(&state);
-        if (!wlr_scene_output_build_state(scene_output, &state, nullptr)) {
-            log::error("[Backend] Failed to build scene output state");
-            wlr_output_state_finish(&state);
-            return false;
-        }
-
-        if (!state.buffer) {
-            log::error("[Backend] Output state buffer is null after build_state");
-            wlr_output_state_finish(&state);
-            return false;
-        }
-
-        int w = out->width;
-        int h = out->height;
-        const uint8_t* raw_pixels = nullptr;
-        size_t stride_bytes = 0;
-        bool need_end_access = false;
-
-        if (m_wlr_renderer && wlr_renderer_is_pixman(m_wlr_renderer)) {
-            pixman_image_t* img = wlr_pixman_renderer_get_buffer_image(m_wlr_renderer, state.buffer);
-            if (img) {
-                raw_pixels = reinterpret_cast<const uint8_t*>(pixman_image_get_data(img));
-                w = pixman_image_get_width(img);
-                h = pixman_image_get_height(img);
-                stride_bytes = static_cast<size_t>(pixman_image_get_stride(img));
-                log::info("[Backend] Captured screenshot via pixman image: {}x{}, stride={}", w, h, stride_bytes);
-            }
-        }
-
-        if (!raw_pixels) {
-            void* data = nullptr;
-            uint32_t fmt = 0;
-            size_t s = 0;
-            if (wlr_buffer_begin_data_ptr_access(state.buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &fmt, &s)) {
-                raw_pixels = static_cast<const uint8_t*>(data);
-                stride_bytes = s;
-                w = state.buffer->width;
-                h = state.buffer->height;
-                need_end_access = true;
-                log::info("[Backend] Captured screenshot via data ptr: {}x{}, stride={}", w, h, stride_bytes);
-            }
-        }
-
-        if (!raw_pixels) {
-            log::error("[Backend] Failed to obtain raw pixel pointer for screenshot");
-            wlr_output_state_finish(&state);
-            return false;
-        }
-
-        std::ofstream ppm(path, std::ios::binary);
-        if (!ppm.is_open()) {
-            log::error("[Backend] Failed to open '{}' for writing screenshot", path);
-            if (need_end_access) wlr_buffer_end_data_ptr_access(state.buffer);
-            wlr_output_state_finish(&state);
-            return false;
-        }
-
-        ppm << "P6\n" << w << " " << h << "\n255\n";
-        for (int y = 0; y < h; ++y) {
-            const uint32_t* row = reinterpret_cast<const uint32_t*>(raw_pixels + (y * stride_bytes));
-            for (int x = 0; x < w; ++x) {
-                uint32_t px = row[x];
-                uint8_t r = static_cast<uint8_t>((px >> 16) & 0xFF);
-                uint8_t g = static_cast<uint8_t>((px >> 8) & 0xFF);
-                uint8_t b = static_cast<uint8_t>(px & 0xFF);
-                ppm.put(static_cast<char>(r));
-                ppm.put(static_cast<char>(g));
-                ppm.put(static_cast<char>(b));
-            }
-        }
-        ppm.close();
-
-        if (need_end_access) {
-            wlr_buffer_end_data_ptr_access(state.buffer);
-        }
-
-        wlr_output_commit_state(out, &state);
-        wlr_output_state_finish(&state);
-
-        log::info("[Backend] Successfully saved screenshot to '{}' ({}x{})", path, w, h);
-        return true;
-    }
+    bool dump_screenshot(const std::string& path) override;
 
     using OutputWorkAreaInfo = WorkArea;
 
@@ -7982,110 +7745,9 @@ private:
         bool disable_while_typing{true};
     };
 
-    static TouchpadPreferences load_touchpad_preferences() {
-        TouchpadPreferences prefs;
-        std::vector<std::filesystem::path> candidates;
-        if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
-            candidates.emplace_back(std::filesystem::path(xdg) / "tinexus" / "settings.toml");
-        }
-        if (const char* home = std::getenv("HOME"); home && *home) {
-            candidates.emplace_back(std::filesystem::path(home) / ".config" / "tinexus" / "settings.toml");
-        }
-        candidates.emplace_back("/etc/tinexus/settings.toml");
+    static TouchpadPreferences load_touchpad_preferences();
 
-        auto parse_bool = [](const std::string& val, bool& out) {
-            if (val == "true" || val == "1" || val == "yes") {
-                out = true;
-                return true;
-            }
-            if (val == "false" || val == "0" || val == "no") {
-                out = false;
-                return true;
-            }
-            return false;
-        };
-
-        for (const auto& path : candidates) {
-            std::error_code ec;
-            if (!std::filesystem::exists(path, ec)) continue;
-            std::ifstream in(path);
-            if (!in.is_open()) continue;
-            std::string line;
-            while (std::getline(in, line)) {
-                const auto hash = line.find('#');
-                if (hash != std::string::npos) line.erase(hash);
-                const auto eq = line.find('=');
-                if (eq == std::string::npos) continue;
-                auto trim = [](std::string s) {
-                    const size_t a = s.find_first_not_of(" \t\r\n");
-                    if (a == std::string::npos) return std::string{};
-                    const size_t b = s.find_last_not_of(" \t\r\n");
-                    return s.substr(a, b - a + 1);
-                };
-                const std::string key = trim(line.substr(0, eq));
-                const std::string val = trim(line.substr(eq + 1));
-                if (key == "tap_to_click") {
-                    parse_bool(val, prefs.tap_to_click);
-                } else if (key == "natural_scroll") {
-                    parse_bool(val, prefs.natural_scroll);
-                } else if (key == "disable_while_typing") {
-                    parse_bool(val, prefs.disable_while_typing);
-                }
-            }
-            break;
-        }
-        return prefs;
-    }
-
-    static void configure_pointer_device(struct wlr_input_device* device) {
-        if (!device || !wlr_input_device_is_libinput(device)) {
-            return;
-        }
-        struct libinput_device* li_dev = wlr_libinput_get_device_handle(device);
-        if (!li_dev) {
-            return;
-        }
-        const int finger_count = libinput_device_config_tap_get_finger_count(li_dev);
-        if (finger_count <= 0) {
-            return; // External mice and trackballs are left untouched.
-        }
-
-        const TouchpadPreferences prefs = load_touchpad_preferences();
-        const enum libinput_config_status tap_st = libinput_device_config_tap_set_enabled(
-            li_dev, prefs.tap_to_click ? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
-        const enum libinput_config_status map_st = libinput_device_config_tap_set_button_map(
-            li_dev, LIBINPUT_CONFIG_TAP_MAP_LRM);
-        const enum libinput_config_status drag_st = libinput_device_config_tap_set_drag_enabled(
-            li_dev, LIBINPUT_CONFIG_DRAG_ENABLED);
-
-        bool nat_applied = false;
-        if (libinput_device_config_scroll_has_natural_scroll(li_dev)) {
-            const enum libinput_config_status nat_st =
-                libinput_device_config_scroll_set_natural_scroll_enabled(li_dev, prefs.natural_scroll ? 1 : 0);
-            nat_applied = (nat_st == LIBINPUT_CONFIG_STATUS_SUCCESS);
-        }
-
-        const bool dwt_avail = libinput_device_config_dwt_is_available(li_dev) != 0;
-        enum libinput_config_status dwt_st = LIBINPUT_CONFIG_STATUS_UNSUPPORTED;
-        if (dwt_avail) {
-            dwt_st = libinput_device_config_dwt_set_enabled(
-                li_dev, prefs.disable_while_typing ? LIBINPUT_CONFIG_DWT_ENABLED : LIBINPUT_CONFIG_DWT_DISABLED);
-        }
-
-        const char* dev_name = libinput_device_get_name(li_dev);
-        log::info("[Input] Touchpad '{}' ({} fingers): tap={} (status={}), map=LRM (status={}), drag=enabled (status={}), natural_scroll={} (applied={}), dwt={} (avail={}, status={})",
-                  dev_name ? dev_name : "unknown",
-                  finger_count,
-                  prefs.tap_to_click ? "enabled" : "disabled",
-                  static_cast<int>(tap_st),
-                  static_cast<int>(map_st),
-                  static_cast<int>(drag_st),
-                  prefs.natural_scroll ? "enabled" : "disabled",
-                  nat_applied ? "yes" : "no",
-                  prefs.disable_while_typing ? "enabled" : "disabled",
-                  dwt_avail ? "yes" : "no",
-                  static_cast<int>(dwt_st));
-    }
+    static void configure_pointer_device(struct wlr_input_device* device);
 
     void schedule_all_outputs_frame() noexcept {
         for (auto& out : m_outputs) {
@@ -10485,172 +10147,13 @@ private:
         schedule_workspace_windows_notify();
     }
 
-    void setup_foreign_toplevel_for_native(ToplevelWrapper* wrapper) {
-        if (!wrapper) return;
-        if (m_ext_foreign_toplevel_list && !wrapper->ext_foreign_handle) {
-            struct wlr_ext_foreign_toplevel_handle_v1_state ext_st{};
-            ext_st.title = wrapper->toplevel ? wrapper->toplevel->title : nullptr;
-            ext_st.app_id = wrapper->toplevel ? wrapper->toplevel->app_id : nullptr;
-            wrapper->ext_foreign_handle = wlr_ext_foreign_toplevel_handle_v1_create(m_ext_foreign_toplevel_list, &ext_st);
-        }
-        if (!m_foreign_toplevel_mgr || wrapper->foreign_handle) return;
-        wrapper->foreign_handle = wlr_foreign_toplevel_handle_v1_create(m_foreign_toplevel_mgr);
-        if (!wrapper->foreign_handle) return;
+    void setup_foreign_toplevel_for_native(ToplevelWrapper* wrapper);
 
-        if (wrapper->toplevel->title) {
-            wlr_foreign_toplevel_handle_v1_set_title(wrapper->foreign_handle, wrapper->toplevel->title);
-        }
-        if (wrapper->toplevel->app_id) {
-            wlr_foreign_toplevel_handle_v1_set_app_id(wrapper->foreign_handle, wrapper->toplevel->app_id);
-        }
+    void setup_foreign_toplevel_for_xwayland(XwaylandWrapper* wrapper);
 
-        struct wlr_output* out = get_output_for_toplevel(wrapper);
-        if (out) {
-            wlr_foreign_toplevel_handle_v1_output_enter(wrapper->foreign_handle, out);
-        }
+    void cleanup_foreign_toplevel_native(ToplevelWrapper* wrapper);
 
-        wlr_foreign_toplevel_handle_v1_set_maximized(wrapper->foreign_handle, wrapper->is_maximized);
-        wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, wrapper->is_fullscreen);
-        wlr_foreign_toplevel_handle_v1_set_minimized(wrapper->foreign_handle,
-            wrapper->state_machine.state() == WindowState::Minimized);
-        wlr_foreign_toplevel_handle_v1_set_activated(wrapper->foreign_handle, m_active_toplevel == wrapper);
-
-        wrapper->foreign_request_maximize.notify = [](struct wl_listener* l, void* data) {
-            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_maximize);
-            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_maximized_event*>(data);
-            if (w && w->backend) w->backend->toplevel_set_maximized(w, ev ? ev->maximized : true);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_maximize, &wrapper->foreign_request_maximize);
-
-        wrapper->foreign_request_minimize.notify = [](struct wl_listener* l, void* data) {
-            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_minimize);
-            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_minimized_event*>(data);
-            if (w && w->backend) w->backend->toplevel_set_minimized(w, ev ? ev->minimized : true);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_minimize, &wrapper->foreign_request_minimize);
-
-        wrapper->foreign_request_activate.notify = [](struct wl_listener* l, void* /*data*/) {
-            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_activate);
-            if (w && w->backend) w->backend->activate_wrapper_common(w);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_activate, &wrapper->foreign_request_activate);
-
-        wrapper->foreign_request_fullscreen.notify = [](struct wl_listener* l, void* data) {
-            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_fullscreen);
-            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_fullscreen_event*>(data);
-            if (w && w->backend) w->backend->toplevel_set_fullscreen(w, ev ? ev->fullscreen : true);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_fullscreen, &wrapper->foreign_request_fullscreen);
-
-        wrapper->foreign_request_close.notify = [](struct wl_listener* l, void* /*data*/) {
-            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_close);
-            if (!w || !w->toplevel || !w->backend) return;
-            if (ToplevelWrapper* modal = w->backend->find_blocking_modal_descendant(w)) {
-                log::info("[XDGDialog] Blocked foreign close request on parent with active modal child");
-                w->backend->focus_toplevel(modal);
-                return;
-            }
-            wlr_xdg_toplevel_send_close(w->toplevel);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_close, &wrapper->foreign_request_close);
-    }
-
-    void setup_foreign_toplevel_for_xwayland(XwaylandWrapper* wrapper) {
-        if (!wrapper) return;
-        if (m_ext_foreign_toplevel_list && !wrapper->ext_foreign_handle) {
-            struct wlr_ext_foreign_toplevel_handle_v1_state ext_st{};
-            ext_st.title = wrapper->xsurface ? wrapper->xsurface->title : nullptr;
-            ext_st.app_id = wrapper->xsurface ? wrapper->xsurface->c_class : nullptr;
-            wrapper->ext_foreign_handle = wlr_ext_foreign_toplevel_handle_v1_create(m_ext_foreign_toplevel_list, &ext_st);
-        }
-        if (!m_foreign_toplevel_mgr || wrapper->foreign_handle) return;
-        wrapper->foreign_handle = wlr_foreign_toplevel_handle_v1_create(m_foreign_toplevel_mgr);
-        if (!wrapper->foreign_handle) return;
-
-        if (wrapper->xsurface->title) {
-            wlr_foreign_toplevel_handle_v1_set_title(wrapper->foreign_handle, wrapper->xsurface->title);
-        }
-        if (wrapper->xsurface->c_class) {
-            wlr_foreign_toplevel_handle_v1_set_app_id(wrapper->foreign_handle, wrapper->xsurface->c_class);
-        }
-
-        struct wlr_output* out = get_output_for_xwayland(wrapper);
-        if (!out && !m_outputs.empty()) out = m_outputs.front()->get_wlr_output();
-        if (out) {
-            wlr_foreign_toplevel_handle_v1_output_enter(wrapper->foreign_handle, out);
-        }
-
-        wlr_foreign_toplevel_handle_v1_set_maximized(wrapper->foreign_handle, wrapper->is_maximized);
-        wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, wrapper->is_fullscreen);
-        wlr_foreign_toplevel_handle_v1_set_minimized(wrapper->foreign_handle,
-            wrapper->state_machine.state() == WindowState::Minimized);
-        wlr_foreign_toplevel_handle_v1_set_activated(wrapper->foreign_handle, m_active_xwayland == wrapper);
-
-        wrapper->foreign_request_maximize.notify = [](struct wl_listener* l, void* data) {
-            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_maximize);
-            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_maximized_event*>(data);
-            if (w && w->backend) w->backend->xwayland_set_maximized(w, ev ? ev->maximized : true);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_maximize, &wrapper->foreign_request_maximize);
-
-        wrapper->foreign_request_minimize.notify = [](struct wl_listener* l, void* data) {
-            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_minimize);
-            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_minimized_event*>(data);
-            if (w && w->backend) w->backend->xwayland_set_minimized(w, ev ? ev->minimized : true);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_minimize, &wrapper->foreign_request_minimize);
-
-        wrapper->foreign_request_activate.notify = [](struct wl_listener* l, void* /*data*/) {
-            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_activate);
-            if (w && w->backend) w->backend->activate_wrapper_common(w);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_activate, &wrapper->foreign_request_activate);
-
-        wrapper->foreign_request_fullscreen.notify = [](struct wl_listener* l, void* data) {
-            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_fullscreen);
-            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_fullscreen_event*>(data);
-            if (w && w->backend) w->backend->xwayland_set_fullscreen(w, ev ? ev->fullscreen : true);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_fullscreen, &wrapper->foreign_request_fullscreen);
-
-        wrapper->foreign_request_close.notify = [](struct wl_listener* l, void* /*data*/) {
-            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_close);
-            if (w && w->xsurface) wlr_xwayland_surface_close(w->xsurface);
-        };
-        wl_signal_add(&wrapper->foreign_handle->events.request_close, &wrapper->foreign_request_close);
-    }
-
-    void cleanup_foreign_toplevel_native(ToplevelWrapper* wrapper) {
-        if (!wrapper) return;
-        if (wrapper->ext_foreign_handle) {
-            wlr_ext_foreign_toplevel_handle_v1_destroy(wrapper->ext_foreign_handle);
-            wrapper->ext_foreign_handle = nullptr;
-        }
-        if (!wrapper->foreign_handle) return;
-        if (wrapper->foreign_request_maximize.link.next) { wl_list_remove(&wrapper->foreign_request_maximize.link); wrapper->foreign_request_maximize.link.next = nullptr; }
-        if (wrapper->foreign_request_minimize.link.next) { wl_list_remove(&wrapper->foreign_request_minimize.link); wrapper->foreign_request_minimize.link.next = nullptr; }
-        if (wrapper->foreign_request_activate.link.next) { wl_list_remove(&wrapper->foreign_request_activate.link); wrapper->foreign_request_activate.link.next = nullptr; }
-        if (wrapper->foreign_request_fullscreen.link.next) { wl_list_remove(&wrapper->foreign_request_fullscreen.link); wrapper->foreign_request_fullscreen.link.next = nullptr; }
-        if (wrapper->foreign_request_close.link.next) { wl_list_remove(&wrapper->foreign_request_close.link); wrapper->foreign_request_close.link.next = nullptr; }
-        wlr_foreign_toplevel_handle_v1_destroy(wrapper->foreign_handle);
-        wrapper->foreign_handle = nullptr;
-    }
-
-    void cleanup_foreign_toplevel_xwayland(XwaylandWrapper* wrapper) {
-        if (!wrapper) return;
-        if (wrapper->ext_foreign_handle) {
-            wlr_ext_foreign_toplevel_handle_v1_destroy(wrapper->ext_foreign_handle);
-            wrapper->ext_foreign_handle = nullptr;
-        }
-        if (!wrapper->foreign_handle) return;
-        if (wrapper->foreign_request_maximize.link.next) { wl_list_remove(&wrapper->foreign_request_maximize.link); wrapper->foreign_request_maximize.link.next = nullptr; }
-        if (wrapper->foreign_request_minimize.link.next) { wl_list_remove(&wrapper->foreign_request_minimize.link); wrapper->foreign_request_minimize.link.next = nullptr; }
-        if (wrapper->foreign_request_activate.link.next) { wl_list_remove(&wrapper->foreign_request_activate.link); wrapper->foreign_request_activate.link.next = nullptr; }
-        if (wrapper->foreign_request_fullscreen.link.next) { wl_list_remove(&wrapper->foreign_request_fullscreen.link); wrapper->foreign_request_fullscreen.link.next = nullptr; }
-        if (wrapper->foreign_request_close.link.next) { wl_list_remove(&wrapper->foreign_request_close.link); wrapper->foreign_request_close.link.next = nullptr; }
-        wlr_foreign_toplevel_handle_v1_destroy(wrapper->foreign_handle);
-        wrapper->foreign_handle = nullptr;
-    }
+    void cleanup_foreign_toplevel_xwayland(XwaylandWrapper* wrapper);
 
     void toplevel_set_maximized(ToplevelWrapper* wrapper, bool maximize, bool animate = true) {
         if (!wrapper || !wrapper->toplevel || !wrapper->toplevel->base || !wrapper->toplevel->base->initialized || !wrapper->scene_tree) return;
@@ -18068,6 +17571,528 @@ private:
         }
     }
 };
+
+
+void WlrootsBackend::write_user_runtime_env_atomic(const std::vector<std::string>& lines) {
+        if (!tinexus::common::RuntimePaths::ensure_runtime_dir()) {
+            return;
+        }
+        const std::string env_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
+        const std::string tmp_path = env_path + ".tmp";
+        int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0) return;
+
+        std::string payload;
+        for (const auto& l : lines) {
+            payload += l;
+            payload += '\n';
+        }
+        size_t written = 0;
+        bool ok = true;
+        while (written < payload.size()) {
+            ssize_t n = ::write(fd, payload.data() + written, payload.size() - written);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                ok = false;
+                break;
+            }
+            written += static_cast<size_t>(n);
+        }
+        if (ok) {
+            ::fchmod(fd, 0600);
+            ::fsync(fd);
+        }
+        ::close(fd);
+        std::error_code ec;
+        if (ok) {
+            std::filesystem::rename(tmp_path, env_path, ec);
+            if (ec) {
+                std::filesystem::remove(tmp_path, ec);
+            }
+        } else {
+            std::filesystem::remove(tmp_path, ec);
+        }
+    }
+
+void WlrootsBackend::clear_user_runtime_env_keys(const std::vector<std::string>& keys_to_drop) {
+        const std::string env_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
+        std::error_code ec;
+        if (!std::filesystem::exists(env_path, ec)) return;
+        std::vector<std::string> lines;
+        std::ifstream in(env_path);
+        if (!in.is_open()) return;
+        std::string line;
+        bool changed = false;
+        while (std::getline(in, line)) {
+            bool drop = false;
+            for (const auto& k : keys_to_drop) {
+                if (line.rfind(k + "=", 0) == 0) {
+                    drop = true;
+                    changed = true;
+                    break;
+                }
+            }
+            if (!drop) lines.push_back(line);
+        }
+        in.close();
+        if (changed) {
+            write_user_runtime_env_atomic(lines);
+        }
+    }
+
+void WlrootsBackend::propagate_display_env(const char* display_name) {
+        if (!display_name || !*display_name) return;
+        setenv("DISPLAY", display_name, 1);
+        log::info("[XWayland] DISPLAY set to '{}' in compositor process.", display_name);
+
+        // 1. Atomically update per-user $XDG_RUNTIME_DIR/tinexus/env (mode 0600)
+        try {
+            tinexus::common::RuntimePaths::ensure_runtime_dir();
+            const std::string user_env = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
+            std::vector<std::string> lines;
+            std::ifstream in(user_env);
+            if (in.is_open()) {
+                std::string line;
+                while (std::getline(in, line)) {
+                    if (line.rfind("DISPLAY=", 0) != 0) {
+                        lines.push_back(line);
+                    }
+                }
+                in.close();
+            }
+            lines.push_back(std::string("DISPLAY=") + display_name);
+            write_user_runtime_env_atomic(lines);
+            log::info("[XWayland] Propagated DISPLAY='{}' to {}", display_name, user_env);
+        } catch (const std::exception& e) {
+            log::warn("[XWayland] Failed to write DISPLAY to user runtime env: {}", e.what());
+        }
+
+        // 2. Propagate to systemd user manager via sd_bus SetEnvironment
+        sd_bus* bus = nullptr;
+        int r = sd_bus_open_user(&bus);
+        if (r >= 0 && bus) {
+            sd_bus_message* m = nullptr;
+            r = sd_bus_message_new_method_call(
+                bus, &m,
+                "org.freedesktop.systemd1",
+                "/org/freedesktop/systemd1",
+                "org.freedesktop.systemd1.Manager",
+                "SetEnvironment");
+            if (r >= 0 && m) {
+                r = sd_bus_message_open_container(m, 'a', "s");
+                if (r >= 0) {
+                    std::string disp_entry = std::string("DISPLAY=") + display_name;
+                    sd_bus_message_append(m, "s", disp_entry.c_str());
+                    sd_bus_message_close_container(m);
+                    sd_bus_error error = SD_BUS_ERROR_NULL;
+                    r = sd_bus_call(bus, m, 0, &error, nullptr);
+                    if (r < 0) {
+                        log::warn("[XWayland] sd_bus SetEnvironment error: {}",
+                                  error.message ? error.message : "unknown");
+                    } else {
+                        log::info("[XWayland] Successfully set DISPLAY in systemd user manager via sd_bus.");
+                    }
+                    sd_bus_error_free(&error);
+                }
+                sd_bus_message_unref(m);
+            }
+            sd_bus_unref(bus);
+        } else {
+            log::warn("[XWayland] sd_bus_open_user returned {} (user session bus not available)", r);
+        }
+    }
+
+void WlrootsBackend::warp_cursor(double x, double y) {
+        if (m_cursor) {
+            wlr_cursor_warp(m_cursor, nullptr, x, y);
+            process_cursor_motion(0);
+            log::info("[Cursor] Warped cursor to ({}, {})", x, y);
+        }
+    }
+
+void WlrootsBackend::simulate_click(uint32_t button, uint32_t state) {
+        if (m_cursor) {
+            struct wlr_pointer_button_event ev{};
+            ev.time_msec = 0;
+            ev.button = button;
+            ev.state = static_cast<enum wl_pointer_button_state>(state);
+            handle_cursor_button(&m_cursor_button_listener, &ev);
+        }
+    }
+
+bool WlrootsBackend::dump_screenshot(const std::string& path) {
+        if (m_outputs.empty()) {
+            log::error("[Backend] No outputs available for screenshot");
+            return false;
+        }
+        auto* out = m_outputs.front()->get_wlr_output();
+        if (!out) {
+            log::error("[Backend] Output pointer is null");
+            return false;
+        }
+
+        struct wlr_scene_output* scene_output = wlr_scene_get_scene_output(m_scene, out);
+        if (!scene_output) {
+            log::error("[Backend] Scene output pointer is null");
+            return false;
+        }
+
+        struct wlr_output_state state;
+        wlr_output_state_init(&state);
+        if (!wlr_scene_output_build_state(scene_output, &state, nullptr)) {
+            log::error("[Backend] Failed to build scene output state");
+            wlr_output_state_finish(&state);
+            return false;
+        }
+
+        if (!state.buffer) {
+            log::error("[Backend] Output state buffer is null after build_state");
+            wlr_output_state_finish(&state);
+            return false;
+        }
+
+        int w = out->width;
+        int h = out->height;
+        const uint8_t* raw_pixels = nullptr;
+        size_t stride_bytes = 0;
+        bool need_end_access = false;
+
+        if (m_wlr_renderer && wlr_renderer_is_pixman(m_wlr_renderer)) {
+            pixman_image_t* img = wlr_pixman_renderer_get_buffer_image(m_wlr_renderer, state.buffer);
+            if (img) {
+                raw_pixels = reinterpret_cast<const uint8_t*>(pixman_image_get_data(img));
+                w = pixman_image_get_width(img);
+                h = pixman_image_get_height(img);
+                stride_bytes = static_cast<size_t>(pixman_image_get_stride(img));
+                log::info("[Backend] Captured screenshot via pixman image: {}x{}, stride={}", w, h, stride_bytes);
+            }
+        }
+
+        if (!raw_pixels) {
+            void* data = nullptr;
+            uint32_t fmt = 0;
+            size_t s = 0;
+            if (wlr_buffer_begin_data_ptr_access(state.buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &fmt, &s)) {
+                raw_pixels = static_cast<const uint8_t*>(data);
+                stride_bytes = s;
+                w = state.buffer->width;
+                h = state.buffer->height;
+                need_end_access = true;
+                log::info("[Backend] Captured screenshot via data ptr: {}x{}, stride={}", w, h, stride_bytes);
+            }
+        }
+
+        if (!raw_pixels) {
+            log::error("[Backend] Failed to obtain raw pixel pointer for screenshot");
+            wlr_output_state_finish(&state);
+            return false;
+        }
+
+        std::ofstream ppm(path, std::ios::binary);
+        if (!ppm.is_open()) {
+            log::error("[Backend] Failed to open '{}' for writing screenshot", path);
+            if (need_end_access) wlr_buffer_end_data_ptr_access(state.buffer);
+            wlr_output_state_finish(&state);
+            return false;
+        }
+
+        ppm << "P6\n" << w << " " << h << "\n255\n";
+        for (int y = 0; y < h; ++y) {
+            const uint32_t* row = reinterpret_cast<const uint32_t*>(raw_pixels + (y * stride_bytes));
+            for (int x = 0; x < w; ++x) {
+                uint32_t px = row[x];
+                uint8_t r = static_cast<uint8_t>((px >> 16) & 0xFF);
+                uint8_t g = static_cast<uint8_t>((px >> 8) & 0xFF);
+                uint8_t b = static_cast<uint8_t>(px & 0xFF);
+                ppm.put(static_cast<char>(r));
+                ppm.put(static_cast<char>(g));
+                ppm.put(static_cast<char>(b));
+            }
+        }
+        ppm.close();
+
+        if (need_end_access) {
+            wlr_buffer_end_data_ptr_access(state.buffer);
+        }
+
+        wlr_output_commit_state(out, &state);
+        wlr_output_state_finish(&state);
+
+        log::info("[Backend] Successfully saved screenshot to '{}' ({}x{})", path, w, h);
+        return true;
+    }
+
+WlrootsBackend::TouchpadPreferences WlrootsBackend::load_touchpad_preferences() {
+        TouchpadPreferences prefs;
+        std::vector<std::filesystem::path> candidates;
+        if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+            candidates.emplace_back(std::filesystem::path(xdg) / "tinexus" / "settings.toml");
+        }
+        if (const char* home = std::getenv("HOME"); home && *home) {
+            candidates.emplace_back(std::filesystem::path(home) / ".config" / "tinexus" / "settings.toml");
+        }
+        candidates.emplace_back("/etc/tinexus/settings.toml");
+
+        auto parse_bool = [](const std::string& val, bool& out) {
+            if (val == "true" || val == "1" || val == "yes") {
+                out = true;
+                return true;
+            }
+            if (val == "false" || val == "0" || val == "no") {
+                out = false;
+                return true;
+            }
+            return false;
+        };
+
+        for (const auto& path : candidates) {
+            std::error_code ec;
+            if (!std::filesystem::exists(path, ec)) continue;
+            std::ifstream in(path);
+            if (!in.is_open()) continue;
+            std::string line;
+            while (std::getline(in, line)) {
+                const auto hash = line.find('#');
+                if (hash != std::string::npos) line.erase(hash);
+                const auto eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                auto trim = [](std::string s) {
+                    const size_t a = s.find_first_not_of(" \t\r\n");
+                    if (a == std::string::npos) return std::string{};
+                    const size_t b = s.find_last_not_of(" \t\r\n");
+                    return s.substr(a, b - a + 1);
+                };
+                const std::string key = trim(line.substr(0, eq));
+                const std::string val = trim(line.substr(eq + 1));
+                if (key == "tap_to_click") {
+                    parse_bool(val, prefs.tap_to_click);
+                } else if (key == "natural_scroll") {
+                    parse_bool(val, prefs.natural_scroll);
+                } else if (key == "disable_while_typing") {
+                    parse_bool(val, prefs.disable_while_typing);
+                }
+            }
+            break;
+        }
+        return prefs;
+    }
+
+void WlrootsBackend::configure_pointer_device(struct wlr_input_device* device) {
+        if (!device || !wlr_input_device_is_libinput(device)) {
+            return;
+        }
+        struct libinput_device* li_dev = wlr_libinput_get_device_handle(device);
+        if (!li_dev) {
+            return;
+        }
+        const int finger_count = libinput_device_config_tap_get_finger_count(li_dev);
+        if (finger_count <= 0) {
+            return; // External mice and trackballs are left untouched.
+        }
+
+        const TouchpadPreferences prefs = load_touchpad_preferences();
+        const enum libinput_config_status tap_st = libinput_device_config_tap_set_enabled(
+            li_dev, prefs.tap_to_click ? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
+        const enum libinput_config_status map_st = libinput_device_config_tap_set_button_map(
+            li_dev, LIBINPUT_CONFIG_TAP_MAP_LRM);
+        const enum libinput_config_status drag_st = libinput_device_config_tap_set_drag_enabled(
+            li_dev, LIBINPUT_CONFIG_DRAG_ENABLED);
+
+        bool nat_applied = false;
+        if (libinput_device_config_scroll_has_natural_scroll(li_dev)) {
+            const enum libinput_config_status nat_st =
+                libinput_device_config_scroll_set_natural_scroll_enabled(li_dev, prefs.natural_scroll ? 1 : 0);
+            nat_applied = (nat_st == LIBINPUT_CONFIG_STATUS_SUCCESS);
+        }
+
+        const bool dwt_avail = libinput_device_config_dwt_is_available(li_dev) != 0;
+        enum libinput_config_status dwt_st = LIBINPUT_CONFIG_STATUS_UNSUPPORTED;
+        if (dwt_avail) {
+            dwt_st = libinput_device_config_dwt_set_enabled(
+                li_dev, prefs.disable_while_typing ? LIBINPUT_CONFIG_DWT_ENABLED : LIBINPUT_CONFIG_DWT_DISABLED);
+        }
+
+        const char* dev_name = libinput_device_get_name(li_dev);
+        log::info("[Input] Touchpad '{}' ({} fingers): tap={} (status={}), map=LRM (status={}), drag=enabled (status={}), natural_scroll={} (applied={}), dwt={} (avail={}, status={})",
+                  dev_name ? dev_name : "unknown",
+                  finger_count,
+                  prefs.tap_to_click ? "enabled" : "disabled",
+                  static_cast<int>(tap_st),
+                  static_cast<int>(map_st),
+                  static_cast<int>(drag_st),
+                  prefs.natural_scroll ? "enabled" : "disabled",
+                  nat_applied ? "yes" : "no",
+                  prefs.disable_while_typing ? "enabled" : "disabled",
+                  dwt_avail ? "yes" : "no",
+                  static_cast<int>(dwt_st));
+    }
+
+void WlrootsBackend::setup_foreign_toplevel_for_native(ToplevelWrapper* wrapper) {
+        if (!wrapper) return;
+        if (m_ext_foreign_toplevel_list && !wrapper->ext_foreign_handle) {
+            struct wlr_ext_foreign_toplevel_handle_v1_state ext_st{};
+            ext_st.title = wrapper->toplevel ? wrapper->toplevel->title : nullptr;
+            ext_st.app_id = wrapper->toplevel ? wrapper->toplevel->app_id : nullptr;
+            wrapper->ext_foreign_handle = wlr_ext_foreign_toplevel_handle_v1_create(m_ext_foreign_toplevel_list, &ext_st);
+        }
+        if (!m_foreign_toplevel_mgr || wrapper->foreign_handle) return;
+        wrapper->foreign_handle = wlr_foreign_toplevel_handle_v1_create(m_foreign_toplevel_mgr);
+        if (!wrapper->foreign_handle) return;
+
+        if (wrapper->toplevel->title) {
+            wlr_foreign_toplevel_handle_v1_set_title(wrapper->foreign_handle, wrapper->toplevel->title);
+        }
+        if (wrapper->toplevel->app_id) {
+            wlr_foreign_toplevel_handle_v1_set_app_id(wrapper->foreign_handle, wrapper->toplevel->app_id);
+        }
+
+        struct wlr_output* out = get_output_for_toplevel(wrapper);
+        if (out) {
+            wlr_foreign_toplevel_handle_v1_output_enter(wrapper->foreign_handle, out);
+        }
+
+        wlr_foreign_toplevel_handle_v1_set_maximized(wrapper->foreign_handle, wrapper->is_maximized);
+        wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, wrapper->is_fullscreen);
+        wlr_foreign_toplevel_handle_v1_set_minimized(wrapper->foreign_handle,
+            wrapper->state_machine.state() == WindowState::Minimized);
+        wlr_foreign_toplevel_handle_v1_set_activated(wrapper->foreign_handle, m_active_toplevel == wrapper);
+
+        wrapper->foreign_request_maximize.notify = [](struct wl_listener* l, void* data) {
+            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_maximize);
+            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_maximized_event*>(data);
+            if (w && w->backend) w->backend->toplevel_set_maximized(w, ev ? ev->maximized : true);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_maximize, &wrapper->foreign_request_maximize);
+
+        wrapper->foreign_request_minimize.notify = [](struct wl_listener* l, void* data) {
+            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_minimize);
+            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_minimized_event*>(data);
+            if (w && w->backend) w->backend->toplevel_set_minimized(w, ev ? ev->minimized : true);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_minimize, &wrapper->foreign_request_minimize);
+
+        wrapper->foreign_request_activate.notify = [](struct wl_listener* l, void* /*data*/) {
+            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_activate);
+            if (w && w->backend) w->backend->activate_wrapper_common(w);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_activate, &wrapper->foreign_request_activate);
+
+        wrapper->foreign_request_fullscreen.notify = [](struct wl_listener* l, void* data) {
+            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_fullscreen);
+            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_fullscreen_event*>(data);
+            if (w && w->backend) w->backend->toplevel_set_fullscreen(w, ev ? ev->fullscreen : true);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_fullscreen, &wrapper->foreign_request_fullscreen);
+
+        wrapper->foreign_request_close.notify = [](struct wl_listener* l, void* /*data*/) {
+            ToplevelWrapper* w = wl_container_of(l, w, foreign_request_close);
+            if (!w || !w->toplevel || !w->backend) return;
+            if (ToplevelWrapper* modal = w->backend->find_blocking_modal_descendant(w)) {
+                log::info("[XDGDialog] Blocked foreign close request on parent with active modal child");
+                w->backend->focus_toplevel(modal);
+                return;
+            }
+            wlr_xdg_toplevel_send_close(w->toplevel);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_close, &wrapper->foreign_request_close);
+    }
+
+void WlrootsBackend::setup_foreign_toplevel_for_xwayland(XwaylandWrapper* wrapper) {
+        if (!wrapper) return;
+        if (m_ext_foreign_toplevel_list && !wrapper->ext_foreign_handle) {
+            struct wlr_ext_foreign_toplevel_handle_v1_state ext_st{};
+            ext_st.title = wrapper->xsurface ? wrapper->xsurface->title : nullptr;
+            ext_st.app_id = wrapper->xsurface ? wrapper->xsurface->c_class : nullptr;
+            wrapper->ext_foreign_handle = wlr_ext_foreign_toplevel_handle_v1_create(m_ext_foreign_toplevel_list, &ext_st);
+        }
+        if (!m_foreign_toplevel_mgr || wrapper->foreign_handle) return;
+        wrapper->foreign_handle = wlr_foreign_toplevel_handle_v1_create(m_foreign_toplevel_mgr);
+        if (!wrapper->foreign_handle) return;
+
+        if (wrapper->xsurface->title) {
+            wlr_foreign_toplevel_handle_v1_set_title(wrapper->foreign_handle, wrapper->xsurface->title);
+        }
+        if (wrapper->xsurface->c_class) {
+            wlr_foreign_toplevel_handle_v1_set_app_id(wrapper->foreign_handle, wrapper->xsurface->c_class);
+        }
+
+        struct wlr_output* out = get_output_for_xwayland(wrapper);
+        if (!out && !m_outputs.empty()) out = m_outputs.front()->get_wlr_output();
+        if (out) {
+            wlr_foreign_toplevel_handle_v1_output_enter(wrapper->foreign_handle, out);
+        }
+
+        wlr_foreign_toplevel_handle_v1_set_maximized(wrapper->foreign_handle, wrapper->is_maximized);
+        wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, wrapper->is_fullscreen);
+        wlr_foreign_toplevel_handle_v1_set_minimized(wrapper->foreign_handle,
+            wrapper->state_machine.state() == WindowState::Minimized);
+        wlr_foreign_toplevel_handle_v1_set_activated(wrapper->foreign_handle, m_active_xwayland == wrapper);
+
+        wrapper->foreign_request_maximize.notify = [](struct wl_listener* l, void* data) {
+            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_maximize);
+            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_maximized_event*>(data);
+            if (w && w->backend) w->backend->xwayland_set_maximized(w, ev ? ev->maximized : true);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_maximize, &wrapper->foreign_request_maximize);
+
+        wrapper->foreign_request_minimize.notify = [](struct wl_listener* l, void* data) {
+            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_minimize);
+            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_minimized_event*>(data);
+            if (w && w->backend) w->backend->xwayland_set_minimized(w, ev ? ev->minimized : true);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_minimize, &wrapper->foreign_request_minimize);
+
+        wrapper->foreign_request_activate.notify = [](struct wl_listener* l, void* /*data*/) {
+            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_activate);
+            if (w && w->backend) w->backend->activate_wrapper_common(w);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_activate, &wrapper->foreign_request_activate);
+
+        wrapper->foreign_request_fullscreen.notify = [](struct wl_listener* l, void* data) {
+            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_fullscreen);
+            auto* ev = static_cast<struct wlr_foreign_toplevel_handle_v1_fullscreen_event*>(data);
+            if (w && w->backend) w->backend->xwayland_set_fullscreen(w, ev ? ev->fullscreen : true);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_fullscreen, &wrapper->foreign_request_fullscreen);
+
+        wrapper->foreign_request_close.notify = [](struct wl_listener* l, void* /*data*/) {
+            XwaylandWrapper* w = wl_container_of(l, w, foreign_request_close);
+            if (w && w->xsurface) wlr_xwayland_surface_close(w->xsurface);
+        };
+        wl_signal_add(&wrapper->foreign_handle->events.request_close, &wrapper->foreign_request_close);
+    }
+
+void WlrootsBackend::cleanup_foreign_toplevel_native(ToplevelWrapper* wrapper) {
+        if (!wrapper) return;
+        if (wrapper->ext_foreign_handle) {
+            wlr_ext_foreign_toplevel_handle_v1_destroy(wrapper->ext_foreign_handle);
+            wrapper->ext_foreign_handle = nullptr;
+        }
+        if (!wrapper->foreign_handle) return;
+        if (wrapper->foreign_request_maximize.link.next) { wl_list_remove(&wrapper->foreign_request_maximize.link); wrapper->foreign_request_maximize.link.next = nullptr; }
+        if (wrapper->foreign_request_minimize.link.next) { wl_list_remove(&wrapper->foreign_request_minimize.link); wrapper->foreign_request_minimize.link.next = nullptr; }
+        if (wrapper->foreign_request_activate.link.next) { wl_list_remove(&wrapper->foreign_request_activate.link); wrapper->foreign_request_activate.link.next = nullptr; }
+        if (wrapper->foreign_request_fullscreen.link.next) { wl_list_remove(&wrapper->foreign_request_fullscreen.link); wrapper->foreign_request_fullscreen.link.next = nullptr; }
+        if (wrapper->foreign_request_close.link.next) { wl_list_remove(&wrapper->foreign_request_close.link); wrapper->foreign_request_close.link.next = nullptr; }
+        wlr_foreign_toplevel_handle_v1_destroy(wrapper->foreign_handle);
+        wrapper->foreign_handle = nullptr;
+    }
+
+void WlrootsBackend::cleanup_foreign_toplevel_xwayland(XwaylandWrapper* wrapper) {
+        if (!wrapper) return;
+        if (wrapper->ext_foreign_handle) {
+            wlr_ext_foreign_toplevel_handle_v1_destroy(wrapper->ext_foreign_handle);
+            wrapper->ext_foreign_handle = nullptr;
+        }
+        if (!wrapper->foreign_handle) return;
+        if (wrapper->foreign_request_maximize.link.next) { wl_list_remove(&wrapper->foreign_request_maximize.link); wrapper->foreign_request_maximize.link.next = nullptr; }
+        if (wrapper->foreign_request_minimize.link.next) { wl_list_remove(&wrapper->foreign_request_minimize.link); wrapper->foreign_request_minimize.link.next = nullptr; }
+        if (wrapper->foreign_request_activate.link.next) { wl_list_remove(&wrapper->foreign_request_activate.link); wrapper->foreign_request_activate.link.next = nullptr; }
+        if (wrapper->foreign_request_fullscreen.link.next) { wl_list_remove(&wrapper->foreign_request_fullscreen.link); wrapper->foreign_request_fullscreen.link.next = nullptr; }
+        if (wrapper->foreign_request_close.link.next) { wl_list_remove(&wrapper->foreign_request_close.link); wrapper->foreign_request_close.link.next = nullptr; }
+        wlr_foreign_toplevel_handle_v1_destroy(wrapper->foreign_handle);
+        wrapper->foreign_handle = nullptr;
+    }
 
 std::unique_ptr<Backend> create_wlroots_backend(struct wl_display* display) {
     return std::make_unique<WlrootsBackend>(display);
