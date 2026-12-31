@@ -14,6 +14,7 @@ add_executable(tinexus-comp
     server/global_registry.cpp
     server/surface_tree.cpp
     backend/wlroots_backend.cpp
+    backend/wlroots_layer_shell.cpp
     backend/wlroots_focus_alttab.cpp
     backend/wlroots_window_state.cpp
     backend/wlroots_xwayland.cpp
@@ -104,7 +105,8 @@ set_source_files_properties(backend/wlroots_backend.cpp
     backend/wlroots_outputs.cpp
     backend/wlroots_xwayland.cpp
     backend/wlroots_window_state.cpp
-    backend/wlroots_focus_alttab.cpp PROPERTIES
+    backend/wlroots_focus_alttab.cpp
+    backend/wlroots_layer_shell.cpp PROPERTIES
     COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-double-promotion;-Wno-extra"
 )
 
