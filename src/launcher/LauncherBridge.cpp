@@ -20,10 +20,13 @@
 #include <QtDBus/QDBusConnection>
 #include <QtQuick/QQuickWindow>
 #include <common/AppearanceUtils.hpp>
+#include <common/AppId.hpp>
 #include <common/DBusNames.hpp>
 #include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
+#include <common/RestoreClient.hpp>
 #include <common/RuntimePaths.hpp>
+#include <common/logger.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <ui_helpers/WaylandBlurHelper.hpp>
 #include "ipcd/protocol/header.hpp"
@@ -280,7 +283,8 @@ void LauncherBridge::scanDesktopApps() {
             QStringLiteral("App"),
             parsed->terminal,
             {},
-            desktopId
+            desktopId,
+            parsed->single_main_window
         });
     }
 
@@ -394,7 +398,8 @@ void LauncherBridge::launchIndex(int idx) {
         return;
     }
 
-    spawnApp(item.exec, item.isTerminal);
+    const bool allowRestore = (item.kind == QStringLiteral("App"));
+    spawnApp(item.exec, item.isTerminal, item.desktopId, allowRestore, item.singleMainWindow);
     closeLauncher();
 }
 
@@ -545,6 +550,25 @@ bool LauncherBridge::canUninstallIndex(int idx) const {
     return !findInstallerAppId(m_results[static_cast<size_t>(idx)]).isEmpty();
 }
 
+bool LauncherBridge::canOpenNewWindowIndex(int idx) const {
+    if (idx < 0 || idx >= static_cast<int>(m_results.size())) return false;
+    const auto& item = m_results[static_cast<size_t>(idx)];
+    if (item.kind != QStringLiteral("App")) return false;
+    const std::string key = !item.desktopId.isEmpty() ? item.desktopId.toStdString() : item.exec.toStdString();
+    return tinexus::common::DesktopEntryResolver::instance().find_new_window_action(key).has_value();
+}
+
+void LauncherBridge::openNewWindowIndex(int idx) {
+    if (idx < 0 || idx >= static_cast<int>(m_results.size())) return;
+    const auto& item = m_results[static_cast<size_t>(idx)];
+    if (item.kind != QStringLiteral("App")) return;
+    const std::string key = !item.desktopId.isEmpty() ? item.desktopId.toStdString() : item.exec.toStdString();
+    const auto act = tinexus::common::DesktopEntryResolver::instance().find_new_window_action(key);
+    if (!act || act->exec.empty()) return;
+    spawnApp(QString::fromStdString(act->exec), false, item.desktopId, false);
+    closeLauncher();
+}
+
 void LauncherBridge::uninstallIndex(int idx) {
     if (idx < 0 || idx >= static_cast<int>(m_results.size())) return;
     const QString appId = findInstallerAppId(m_results[static_cast<size_t>(idx)]);
@@ -661,7 +685,14 @@ void LauncherBridge::sendAppLaunchingIpc(const QString& appId) {
     m_ipcSocket->flush();
 }
 
-void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal) {
+void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal, const QString& desktopId, bool allowRestore, bool singleMainWindow) {
+    if (allowRestore &&
+        tinexus::common::try_restore_single_instance_on_launch(
+            desktopId.toStdString(), execCmd.toStdString(), inTerminal, singleMainWindow)) {
+        tinexus::log::info("[Launcher] Restored existing single-instance window for '{}'", desktopId.toStdString());
+        return;
+    }
+
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     enrichEnvironmentWithRuntime(env);
 

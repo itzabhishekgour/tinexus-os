@@ -5,8 +5,11 @@
 #include "FilesBridge.hpp"
 #include "VolumeFilter.hpp"
 #include <common/AppearanceUtils.hpp>
+#include <common/AppId.hpp>
 #include <common/DBusNames.hpp>
+#include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
+#include <common/RestoreClient.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/logger.hpp>
 #include <ipcd/protocol/display_protocol.hpp>
@@ -3064,6 +3067,13 @@ void FilesBridge::openItem(const QString& path, bool isDir) {
         tinexus::log::info("[files] Launching desktop entry: {}", path.toStdString());
         QString launchId;
         if (desktop_file_is_application(path, &launchId)) {
+            const auto parsed = tinexus::common::desktop::parse_desktop_entry(std::filesystem::path(path.toStdString()));
+            if (parsed &&
+                tinexus::common::try_restore_single_instance_on_launch(
+                    launchId.toStdString(), parsed->exec, parsed->terminal, parsed->single_main_window)) {
+                tinexus::log::info("[files] Restored existing single-instance window for '{}'", launchId.toStdString());
+                return;
+            }
             notify_app_launch_started_ipc(launchId);
         }
         if (!QProcess::startDetached(QStringLiteral("gio"), {QStringLiteral("launch"), path})) {

@@ -12,6 +12,7 @@
 #include <common/DBusNames.hpp>
 #include <common/NetUtils.hpp>
 #include <common/RuntimePaths.hpp>
+#include <common/RestoreClient.hpp>
 #include <common/AppId.hpp>
 #include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
@@ -2880,7 +2881,31 @@ void ShellBridge::clearNotifications() {
 }
 
 void ShellBridge::launchApp(const QString& execCmd) {
-    tinexus::log::info("[Shell] launchApp: {}", execCmd.toStdString());
+    launchAppInternal(execCmd, QString(), true);
+}
+
+void ShellBridge::launchAppWithId(const QString& execCmd, const QString& appId) {
+    launchAppInternal(execCmd, appId, true);
+}
+
+bool ShellBridge::hasNewWindowAction(const QString& desktopId) const {
+    if (desktopId.trimmed().isEmpty()) return false;
+    return tinexus::common::DesktopEntryResolver::instance()
+        .find_new_window_action(desktopId.trimmed().toStdString())
+        .has_value();
+}
+
+void ShellBridge::launchNewWindow(const QString& desktopId) {
+    if (desktopId.trimmed().isEmpty()) return;
+    const auto act = tinexus::common::DesktopEntryResolver::instance()
+        .find_new_window_action(desktopId.trimmed().toStdString());
+    if (!act || act->exec.empty()) return;
+    launchAppInternal(QString::fromStdString(act->exec), desktopId.trimmed(), false);
+}
+
+void ShellBridge::launchAppInternal(const QString& execCmd, const QString& appId, bool allowRestore) {
+    tinexus::log::info("[Shell] launchApp: exec='{}' appId='{}' allowRestore={}",
+                       execCmd.toStdString(), appId.toStdString(), allowRestore);
     QStringList parts = QProcess::splitCommand(execCmd);
     if (parts.isEmpty()) return;
     QString prog = parts.takeFirst();
@@ -2888,6 +2913,14 @@ void ShellBridge::launchApp(const QString& execCmd) {
         if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
             tinexus::log::warn("[Shell] Failed to request lock via compositor FIFO.");
         }
+        return;
+    }
+
+    if (allowRestore &&
+        tinexus::common::try_restore_single_instance_on_launch(
+            appId.toStdString(), execCmd.toStdString(), false, false)) {
+        tinexus::log::info("[Shell] Restored existing single-instance window for '{}'",
+                           appId.isEmpty() ? prog.toStdString() : appId.toStdString());
         return;
     }
 
@@ -5099,7 +5132,7 @@ void ShellBridge::launchAppInWorkspaceWithId(const QString& execCmd, const QStri
                                launchId.toStdString(), workspaceId);
         }
     }
-    launchApp(execCmd);
+    launchAppInternal(execCmd, appId, workspaceId <= 0);
 }
 
 void ShellBridge::selectAltTabIndex(int index, bool commit) {

@@ -81,6 +81,21 @@ private:
     struct wl_event_source* m_sig_pipe_source{nullptr};
     int m_cmd_fifo_fd{-1};
     struct wl_event_source* m_cmd_fifo_source{nullptr};
+    struct CtlClient {
+        TinexusServer* server{nullptr};
+        int fd{-1};
+        struct wl_event_source* source{nullptr};
+        std::string buf;
+    };
+    int m_ctl_sock_fd{-1};
+    struct wl_event_source* m_ctl_sock_source{nullptr};
+    std::string m_ctl_sock_path;
+    std::vector<std::unique_ptr<CtlClient>> m_ctl_clients;
+    static int handle_ctl_accept(int fd, uint32_t mask, void* data);
+    static int handle_ctl_client(int fd, uint32_t mask, void* data);
+    void setup_ctl_socket();
+    void close_ctl_socket() noexcept;
+    void remove_ctl_client(CtlClient* client) noexcept;
     static int handle_ipc_fd(int fd, uint32_t mask, void* data);
     static int handle_ipc_retry_timer(void* data);
     static int handle_signal_fd(int fd, uint32_t mask, void* data);

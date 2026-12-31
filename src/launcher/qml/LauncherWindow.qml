@@ -988,8 +988,9 @@ Window {
                                                   modelData.kind !== "Settings" &&
                                                   modelData.kind !== "File" &&
                                                   modelData.kind !== "Web");
+                                    var canNewWin = bridge.canOpenNewWindowIndex(index);
                                     var canUninst = bridge.canUninstallIndex(index);
-                                    if (!canPin && !canUninst) return;
+                                    if (!canNewWin && !canPin && !canUninst) return;
                                     var pt = rowMouse.mapToItem(rootWindow.contentItem, mouse.x, mouse.y);
                                     rootWindow.rowMenuIndex = index;
                                     rootWindow.rowMenuX = pt.x;
@@ -1160,16 +1161,23 @@ Window {
         }
         items: {
             if (!rootWindow.rowMenuOpen || typeof bridge === "undefined") return [];
-            var out = [{ id: "pin", label: "Pin to Dock" }];
+            var out = [];
+            if (bridge.canOpenNewWindowIndex(rootWindow.rowMenuIndex)) {
+                out.push({ id: "new_window", label: qsTr("New Window") });
+            }
+            out.push({ id: "pin", label: qsTr("Pin to Dock") });
             if (bridge.canUninstallIndex(rootWindow.rowMenuIndex)) {
                 out.push({ separator: true });
-                out.push({ id: "uninstall", label: "Uninstall", danger: true });
+                out.push({ id: "uninstall", label: qsTr("Uninstall"), danger: true });
             }
             return out;
         }
         onItemTriggered: function(itemId) {
             if (typeof bridge === "undefined") return;
-            if (itemId === "pin") {
+            if (itemId === "new_window") {
+                bridge.openNewWindowIndex(rootWindow.rowMenuIndex);
+                rootWindow.dismissLauncher();
+            } else if (itemId === "pin") {
                 bridge.pinToDock(rootWindow.rowMenuIndex);
             } else if (itemId === "uninstall") {
                 bridge.uninstallIndex(rootWindow.rowMenuIndex);

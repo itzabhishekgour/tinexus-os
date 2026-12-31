@@ -2,8 +2,10 @@
 #pragma once
 
 #include "AsyncUiDispatch.hpp"
+#include <ui_helpers/AsyncGpuProbe.hpp>
 #include <QObject>
 #include <QString>
+#include <memory>
 
 namespace tinexus::settings_ui {
 
@@ -59,7 +61,7 @@ class AboutController : public QObject {
 
 public:
     explicit AboutController(QObject* parent = nullptr);
-    ~AboutController() override { m_uiDispatch->invalidate(); }
+    ~AboutController() override;
 
     QString osVersion() const { return m_osVersion; }
     QString osName() const { return m_osName; }
@@ -130,6 +132,9 @@ signals:
     void toastRequested(const QString& message, bool isError);
 
 private:
+    void rebuildSystemReportText();
+    std::unique_ptr<tinexus::common::ui::AsyncGpuProbe> m_gpuProbe;
+    bool m_gpuProbeAttempted{false};
     QString m_osVersion;
     QString m_osName;
     QString m_kernelVersion;

@@ -60,6 +60,13 @@ public:
     }
 
     /**
+     * @brief Path to the compositor request/reply control socket (0600).
+     */
+    static inline std::string get_comp_ctl_socket_path() noexcept {
+        return get_runtime_dir() + "/comp-ctl.sock";
+    }
+
+    /**
      * @brief Path to the tinexus-ipcd UNIX domain socket.
      */
     static inline std::string get_ipc_socket_path() noexcept {

@@ -35,10 +35,18 @@ namespace tinexus::settings_ui {
 
 AboutController::AboutController(QObject* parent)
     : QObject(parent)
+    , m_gpuProbe(std::make_unique<tinexus::common::ui::AsyncGpuProbe>())
 {
     m_platformVersion = QString::fromUtf8(tinexus::VERSION_STRING.data(), tinexus::VERSION_STRING.size());
     refreshUserInfo();
     refreshSystemReport();
+}
+
+AboutController::~AboutController() {
+    m_uiDispatch->invalidate();
+    if (m_gpuProbe) {
+        m_gpuProbe->cancel();
+    }
 }
 
 void AboutController::refreshUserInfo() {
@@ -465,7 +473,22 @@ void AboutController::refreshSystemInfo() {
         m_displayInfo = QStringLiteral("Primary Display (Native Output)");
     }
 
-    m_graphicsEngine = QString::fromStdString(hardware::DisplayUtils::get_gpu_hardware_string());
+    const auto gpuCfg = tinexus::common::ui::AsyncGpuProbe::defaultConfig();
+    const QString cachedGpu = tinexus::common::ui::AsyncGpuProbe::tryReadFreshCache(gpuCfg);
+    if (!cachedGpu.isEmpty()) {
+        m_graphicsEngine = cachedGpu;
+        m_gpuProbeAttempted = true;
+    } else if (!m_gpuProbeAttempted && (!m_gpuProbe || !m_gpuProbe->isRunning())) {
+        m_gpuProbeAttempted = true;
+        m_graphicsEngine = QStringLiteral("Detecting\u2026");
+        if (m_gpuProbe) {
+            m_gpuProbe->startAsync(gpuCfg, [this](const QString& gpuText) {
+                m_graphicsEngine = gpuText;
+                emit aboutInfoChanged();
+                rebuildSystemReportText();
+            });
+        }
+    }
     m_compositorInfo = QString::fromStdString(hardware::DisplayUtils::get_compositor_version_string());
 
     emit aboutInfoChanged();
@@ -473,6 +496,10 @@ void AboutController::refreshSystemInfo() {
 
 void AboutController::refreshSystemReport() {
     refreshSystemInfo();
+    rebuildSystemReportText();
+}
+
+void AboutController::rebuildSystemReportText() {
     const std::string report_title = hardware::DisplayUtils::get_os_pretty_name();
     std::ostringstream rep;
     rep << report_title << " System Report (Build " << m_platformVersion.toStdString() << ")\n"

@@ -27,6 +27,8 @@
 #include <QtDBus/QDBusMessage>
 #include <QtNetwork/QLocalSocket>
 #include <common/SingleInstance.hpp>
+#include <common/DesktopEntryResolver.hpp>
+#include <common/RestoreClient.hpp>
 #include <common/DBusNames.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/AppId.hpp>
@@ -1278,6 +1280,24 @@ void DockBridge::activateApp(const QString& appId) {
         return;
     }
 
+    if (tinexus::common::is_plain_app_launch(icon.exec.toStdString(), false)) {
+        QString candidate = icon.appId.trimmed();
+        if (candidate.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
+            candidate.chop(8);
+        }
+        if (candidate.isEmpty()) {
+            const QStringList parts = QProcess::splitCommand(icon.exec);
+            if (!parts.isEmpty()) candidate = QFileInfo(parts.first()).fileName();
+        }
+        if (!candidate.isEmpty() &&
+            tinexus::common::try_restore_app_via_compositor(candidate.toStdString())) {
+            tinexus::log::info("[DockBridge] Restored existing window for '{}' via comp-ctl", candidate.toStdString());
+            if (m_model) m_model->activateApp(icon.appId);
+            if (!m_reducedMotion) { icon.bounceSpring.reset(0.25, 0.0); requestAnimation(); }
+            return;
+        }
+    }
+
     icon.needsAttention = false;
     if (m_model) {
         m_model->setNeedsAttention(icon.appId, false);
@@ -1419,6 +1439,12 @@ void DockBridge::onMenuActionTriggered(const QString& action, const QString& app
 
     if (action == QStringLiteral("open")) {
         activateApp(appId);
+    } else if (action == QStringLiteral("new_window")) {
+        if (auto act = tinexus::common::DesktopEntryResolver::instance().find_new_window_action(appId.toStdString())) {
+            if (!act->exec.empty()) {
+                spawnApp(QString::fromStdString(act->exec));
+            }
+        }
     } else if (action == QStringLiteral("activate_window")) {
         if (params.contains(QStringLiteral("handle")) && m_model) {
             quintptr hVal = params.value(QStringLiteral("handle")).value<quintptr>();
