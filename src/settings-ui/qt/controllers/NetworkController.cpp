@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "NetworkController.hpp"
+#include "settings-ui/ProxyConfig.hpp"
 #include "settings/WifiManager.hpp"
 #include <common/NetUtils.hpp>
 #include <common/logger.hpp>
@@ -15,6 +16,55 @@ NetworkController::NetworkController(QObject* parent)
     : QObject(parent)
 {
     refreshNetworkInterfaces();
+    reloadProxyConfig();
+
+    connect(&m_proxyProcess,
+            qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+            this,
+            [this](int exitCode, QProcess::ExitStatus exitStatus) {
+                const QString out = QString::fromUtf8(m_proxyProcess.readAllStandardOutput()).trimmed();
+                const QString err = QString::fromUtf8(m_proxyProcess.readAllStandardError()).trimmed();
+                m_proxyApplying = false;
+
+                if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+                    m_proxyValidationError.clear();
+                    if (out.contains(QStringLiteral("PACKAGEKIT_DEFERRED=1"))) {
+                        m_proxyStatusMessage = QStringLiteral(
+                            "Proxy settings saved. PackageKit restart was deferred because a transaction is active.");
+                        emit toastRequested(m_proxyStatusMessage, false);
+                    } else if (m_pendingOffApply) {
+                        m_proxyStatusMessage = QStringLiteral(
+                            "Proxy turned off. Running apps keep previous variables until restarted or you log out and back in.");
+                        emit toastRequested(QStringLiteral("Proxy turned off"), false);
+                    } else {
+                        m_proxyStatusMessage = QStringLiteral(
+                            "Proxy settings applied. Restart running apps or log out and back in so they pick up the new proxy.");
+                        emit toastRequested(QStringLiteral("Proxy settings applied"), false);
+                    }
+                    emit proxyApplyChanged();
+                    reloadProxyConfig();
+                    return;
+                }
+
+                if (exitCode == 126 || exitCode == 127) {
+                    m_proxyStatusMessage = QStringLiteral("Authentication was cancelled or denied.");
+                } else if (!err.isEmpty()) {
+                    m_proxyStatusMessage = err;
+                } else {
+                    m_proxyStatusMessage = QStringLiteral("Failed to apply proxy settings (exit %1).").arg(exitCode);
+                }
+                emit toastRequested(m_proxyStatusMessage, true);
+                emit proxyApplyChanged();
+            });
+
+    connect(&m_proxyProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError procErr) {
+        if (procErr == QProcess::FailedToStart && m_proxyApplying) {
+            m_proxyApplying = false;
+            m_proxyStatusMessage = QStringLiteral("Could not launch authentication helper (pkexec / tinexus-proxy-admin).");
+            emit toastRequested(m_proxyStatusMessage, true);
+            emit proxyApplyChanged();
+        }
+    });
 }
 
 bool NetworkController::wifiEnabled() const {
@@ -344,6 +394,146 @@ void NetworkController::pollWifiStatus() {
     if ((++m_pollTick % 3) == 0) {
         refreshNetworkInterfaces();
     }
+}
+
+void NetworkController::reloadProxyConfig() {
+    const auto cfg = tinexus::proxy::load_state_conf();
+    const QString testHost = QString::fromStdString(tinexus::proxy::read_update_server_host());
+    m_proxyMode = cfg.manual ? QStringLiteral("manual") : QStringLiteral("off");
+    m_proxyHttpHost = QString::fromStdString(cfg.http_host);
+    m_proxyHttpPort = cfg.http_port > 0 ? QString::number(cfg.http_port) : QString();
+    m_proxyHttpsHost = QString::fromStdString(cfg.https_host);
+    m_proxyHttpsPort = cfg.https_port > 0 ? QString::number(cfg.https_port) : QString();
+    m_proxyBypass = QString::fromStdString(cfg.bypass_csv());
+    m_proxyTestHost = testHost;
+    emit proxyStateChanged();
+}
+
+void NetworkController::testProxyConnection(const QString& mode,
+                                            const QString& httpHost,
+                                            const QString& httpPort,
+                                            const QString& httpsHost,
+                                            const QString& httpsPort,
+                                            const QString& bypass) {
+    if (m_proxyTesting) return;
+
+    if (mode != QStringLiteral("manual")) {
+        m_proxyValidationError.clear();
+        m_proxyTestOk = false;
+        m_proxyTestResult = QStringLiteral("Switch to Manual mode to test proxy settings.");
+        emit proxyApplyChanged();
+        emit proxyTestChanged();
+        return;
+    }
+
+    const auto v = tinexus::proxy::validate_manual_inputs(
+        httpHost.toStdString(),
+        httpPort.toStdString(),
+        httpsHost.toStdString(),
+        httpsPort.toStdString(),
+        bypass.toStdString());
+    if (!v.ok) {
+        m_proxyValidationError = QString::fromStdString(v.error);
+        m_proxyTestOk = false;
+        m_proxyTestResult = QString::fromStdString(v.error);
+        emit proxyApplyChanged();
+        emit proxyTestChanged();
+        return;
+    }
+
+    m_proxyValidationError.clear();
+    m_proxyTesting = true;
+    m_proxyTestOk = false;
+    const std::string targetHost = tinexus::proxy::read_update_server_host();
+    m_proxyTestHost = QString::fromStdString(targetHost);
+    m_proxyTestResult = QStringLiteral("Testing HTTP and HTTPS proxy against %1…").arg(m_proxyTestHost);
+    emit proxyApplyChanged();
+    emit proxyStateChanged();
+    emit proxyTestChanged();
+
+    auto dispatch = m_uiDispatch;
+    const auto cfg = v.config;
+    std::thread([dispatch, cfg, targetHost]() {
+        bool allOk = true;
+        QStringList parts;
+
+        if (cfg.has_http()) {
+            const auto r = tinexus::proxy::probe_http_proxy(cfg.http_host, cfg.http_port, targetHost, 80, 5000);
+            if (!r.ok) allOk = false;
+            parts.append(QStringLiteral("HTTP: %1").arg(QString::fromStdString(r.message)));
+        } else {
+            parts.append(QStringLiteral("HTTP: not configured"));
+        }
+
+        if (cfg.has_https()) {
+            const auto r = tinexus::proxy::probe_https_proxy(cfg.https_host, cfg.https_port, targetHost, 443, 5000);
+            if (!r.ok) allOk = false;
+            parts.append(QStringLiteral("HTTPS (CONNECT): %1").arg(QString::fromStdString(r.message)));
+        } else {
+            parts.append(QStringLiteral("HTTPS (CONNECT): not configured"));
+        }
+
+        const QString summary = QStringLiteral("%1 — tested host: %2")
+            .arg(parts.join(QStringLiteral("  •  ")))
+            .arg(QString::fromStdString(targetHost));
+
+        dispatch->post<NetworkController>([allOk, summary](NetworkController* s) {
+            s->m_proxyTesting = false;
+            s->m_proxyTestOk = allOk;
+            s->m_proxyTestResult = summary;
+            emit s->proxyTestChanged();
+        });
+    }).detach();
+}
+
+void NetworkController::applyProxyConfig(const QString& mode,
+                                         const QString& httpHost,
+                                         const QString& httpPort,
+                                         const QString& httpsHost,
+                                         const QString& httpsPort,
+                                         const QString& bypass) {
+    if (m_proxyApplying) return;
+
+    QStringList args;
+    args << QStringLiteral("/usr/bin/tinexus-proxy-admin");
+
+    if (mode == QStringLiteral("manual")) {
+        const auto v = tinexus::proxy::validate_manual_inputs(
+            httpHost.toStdString(),
+            httpPort.toStdString(),
+            httpsHost.toStdString(),
+            httpsPort.toStdString(),
+            bypass.toStdString());
+        if (!v.ok) {
+            m_proxyValidationError = QString::fromStdString(v.error);
+            m_proxyStatusMessage.clear();
+            emit proxyApplyChanged();
+            return;
+        }
+        args << QStringLiteral("manual");
+        if (v.config.has_http()) {
+            args << QStringLiteral("--http-host") << QString::fromStdString(v.config.http_host);
+            args << QStringLiteral("--http-port") << QString::number(v.config.http_port);
+        }
+        if (v.config.has_https()) {
+            args << QStringLiteral("--https-host") << QString::fromStdString(v.config.https_host);
+            args << QStringLiteral("--https-port") << QString::number(v.config.https_port);
+        }
+        if (!v.config.bypass.empty()) {
+            args << QStringLiteral("--bypass") << QString::fromStdString(v.config.bypass_csv());
+        }
+        m_pendingOffApply = false;
+    } else {
+        args << QStringLiteral("off");
+        m_pendingOffApply = true;
+    }
+
+    m_proxyValidationError.clear();
+    m_proxyStatusMessage = QStringLiteral("Waiting for administrator authentication…");
+    m_proxyApplying = true;
+    emit proxyApplyChanged();
+
+    m_proxyProcess.start(QStringLiteral("/usr/bin/pkexec"), args);
 }
 
 } // namespace tinexus::settings_ui

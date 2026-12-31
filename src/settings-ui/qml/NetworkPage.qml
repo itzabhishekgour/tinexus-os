@@ -34,6 +34,29 @@ Item {
     readonly property var curWifiNets: (typeof bridge !== "undefined" && bridge.wifiNetworks) ? bridge.wifiNetworks : []
     readonly property var curSavedWifiNets: (typeof bridge !== "undefined" && bridge.savedWifiNetworks) ? bridge.savedWifiNetworks : []
     readonly property var curEthDevices: (typeof bridge !== "undefined" && bridge.ethernetDevices) ? bridge.ethernetDevices : []
+    readonly property string curProxyMode: (typeof bridge !== "undefined" && bridge.proxyMode) ? bridge.proxyMode : "off"
+    readonly property string curProxyHttpHost: (typeof bridge !== "undefined" && bridge.proxyHttpHost) ? bridge.proxyHttpHost : ""
+    readonly property string curProxyHttpPort: (typeof bridge !== "undefined" && bridge.proxyHttpPort) ? bridge.proxyHttpPort : ""
+    readonly property string curProxyHttpsHost: (typeof bridge !== "undefined" && bridge.proxyHttpsHost) ? bridge.proxyHttpsHost : ""
+    readonly property string curProxyHttpsPort: (typeof bridge !== "undefined" && bridge.proxyHttpsPort) ? bridge.proxyHttpsPort : ""
+    readonly property string curProxyBypass: (typeof bridge !== "undefined" && bridge.proxyBypass) ? bridge.proxyBypass : ""
+    readonly property string curProxyTestHost: (typeof bridge !== "undefined" && bridge.proxyTestHost) ? bridge.proxyTestHost : "apt.tinexus.in"
+    readonly property bool curProxyTesting: (typeof bridge !== "undefined") ? bridge.proxyTesting : false
+    readonly property string curProxyTestResult: (typeof bridge !== "undefined" && bridge.proxyTestResult) ? bridge.proxyTestResult : ""
+    readonly property bool curProxyTestOk: (typeof bridge !== "undefined") ? bridge.proxyTestOk : false
+    readonly property bool curProxyApplying: (typeof bridge !== "undefined") ? bridge.proxyApplying : false
+    readonly property string curProxyStatusMsg: (typeof bridge !== "undefined" && bridge.proxyStatusMessage) ? bridge.proxyStatusMessage : ""
+    readonly property string curProxyValidationErr: (typeof bridge !== "undefined" && bridge.proxyValidationError) ? bridge.proxyValidationError : ""
+    readonly property string proxySummaryText: {
+        if (curProxyMode !== "manual") return qsTr("Off")
+        if (curProxyHttpHost.length > 0 && curProxyHttpPort.length > 0) {
+            return qsTr("Manual · %1:%2").arg(curProxyHttpHost).arg(curProxyHttpPort)
+        }
+        if (curProxyHttpsHost.length > 0 && curProxyHttpsPort.length > 0) {
+            return qsTr("Manual · %1:%2").arg(curProxyHttpsHost).arg(curProxyHttpsPort)
+        }
+        return qsTr("Manual")
+    }
 
     readonly property var primaryEth: {
         for (var i = 0; i < curEthDevices.length; i++) {
@@ -82,6 +105,11 @@ Item {
 
     function closeDetailsPopup() {
         detailsPopup.open = false
+    }
+
+    function openProxySubPage() {
+        if (typeof bridge !== "undefined") bridge.reloadProxyConfig()
+        pageStack.pushSubPage(proxySubPage)
     }
 
     function wifiSignalIcon(bars) {
@@ -1072,8 +1100,708 @@ Item {
             }
         }
 
-        Item { height: 14 }
+        // ════════════════════════════════════════════════════════════════════
+        // PROXY (System-wide — visible in both Wi-Fi and Ethernet slots)
+        // ════════════════════════════════════════════════════════════════════
+        Text {
+            text: qsTr("Proxy")
+            color: root.pal.textSecondary
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
+            Layout.topMargin: 6
+        }
+
+        TinexusCard {
+            Layout.fillWidth: true
+            implicitHeight: proxyNavCol.implicitHeight
+
+            ColumnLayout {
+                id: proxyNavCol
+                anchors.fill: parent
+                spacing: 0
+
+                TinexusNavRow {
+                    objectName: "proxyNavRow"
+                    title: qsTr("Network Proxy")
+                    subtitle: qsTr("HTTP and HTTPS proxy for APT, updater, and apps")
+                    iconName: "preferences-system-network-symbolic"
+                    iconColor: root.curProxyMode === "manual" ? root.pal.success : root.acc.primary
+                    valueText: root.proxySummaryText
+                    isFirst: true
+                    isLast: true
+                    showSeparator: false
+                    onClicked: root.openProxySubPage()
+                }
+            }
+        }
+
+        Item { Layout.preferredHeight: 14 }
     }
+        }
+    }
+
+    // ── Subpage: Network Proxy ─────────────────────────────────────────────
+    Component {
+        id: proxySubPage
+
+        ScrollView {
+            id: proxyScroll
+            clip: true
+            contentWidth: availableWidth
+            readonly property string subTitle: qsTr("Network Proxy")
+
+            property string draftMode: root.curProxyMode
+            property string draftHttpHost: root.curProxyHttpHost
+            property string draftHttpPort: root.curProxyHttpPort
+            property string draftHttpsHost: root.curProxyHttpsHost
+            property string draftHttpsPort: root.curProxyHttpsPort
+            property string draftBypass: root.curProxyBypass
+
+            readonly property bool isManual: draftMode === "manual"
+
+            function syncDraftFromBridge() {
+                draftMode = root.curProxyMode
+                draftHttpHost = root.curProxyHttpHost
+                draftHttpPort = root.curProxyHttpPort
+                draftHttpsHost = root.curProxyHttpsHost
+                draftHttpsPort = root.curProxyHttpsPort
+                draftBypass = root.curProxyBypass
+                if (httpHostInput) httpHostInput.text = draftHttpHost
+                if (httpPortInput) httpPortInput.text = draftHttpPort
+                if (httpsHostInput) httpsHostInput.text = draftHttpsHost
+                if (httpsPortInput) httpsPortInput.text = draftHttpsPort
+                if (bypassInput) bypassInput.text = draftBypass
+            }
+
+            Connections {
+                target: (typeof bridge !== "undefined") ? bridge : null
+                function onProxyStateChanged() {
+                    proxyScroll.syncDraftFromBridge()
+                }
+            }
+
+            ColumnLayout {
+                id: proxyCol
+                width: Math.max(300, Math.min(proxyScroll.availableWidth - 48, 680))
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 12
+
+                Item { Layout.preferredHeight: 2 }
+
+                // Mode selector (Off / Manual)
+                Text {
+                    text: qsTr("Mode")
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(12)
+                    font.weight: Font.DemiBold
+                    Layout.leftMargin: 4
+                }
+
+                TinexusCard {
+                    Layout.fillWidth: true
+                    implicitHeight: modeRow.implicitHeight + 12
+
+                    RowLayout {
+                        id: modeRow
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        spacing: 6
+
+                        Rectangle {
+                            id: offModeBtn
+                            objectName: "proxyModeOffBtn"
+                            Layout.fillWidth: true
+                            implicitHeight: Math.round(34 * Math.max(1.0, Theme.fontScale * 0.92))
+                            radius: 8
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: qsTr("Proxy Off")
+                            color: !proxyScroll.isManual
+                                   ? root.acc.selected_tint
+                                   : (offModeArea.containsMouse ? root.pal.hoverFill : "transparent")
+                            border.color: offModeBtn.activeFocus
+                                          ? root.acc.focus_ring
+                                          : (!proxyScroll.isManual ? root.acc.primary : "transparent")
+                            border.width: (!proxyScroll.isManual || offModeBtn.activeFocus) ? 1.5 : 0
+
+                            Keys.onReturnPressed: (event) => { proxyScroll.draftMode = "off"; event.accepted = true }
+                            Keys.onEnterPressed: (event) => { proxyScroll.draftMode = "off"; event.accepted = true }
+                            Keys.onSpacePressed: (event) => { proxyScroll.draftMode = "off"; event.accepted = true }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: qsTr("Off")
+                                color: !proxyScroll.isManual ? root.pal.textPrimary : root.pal.textSecondary
+                                font.pixelSize: Theme.sp(13)
+                                font.weight: !proxyScroll.isManual ? Font.DemiBold : Font.Medium
+                            }
+
+                            MouseArea {
+                                id: offModeArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: proxyScroll.draftMode = "off"
+                            }
+                        }
+
+                        Rectangle {
+                            id: manualModeBtn
+                            objectName: "proxyModeManualBtn"
+                            Layout.fillWidth: true
+                            implicitHeight: Math.round(34 * Math.max(1.0, Theme.fontScale * 0.92))
+                            radius: 8
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: qsTr("Manual Proxy")
+                            color: proxyScroll.isManual
+                                   ? root.acc.selected_tint
+                                   : (manualModeArea.containsMouse ? root.pal.hoverFill : "transparent")
+                            border.color: manualModeBtn.activeFocus
+                                          ? root.acc.focus_ring
+                                          : (proxyScroll.isManual ? root.acc.primary : "transparent")
+                            border.width: (proxyScroll.isManual || manualModeBtn.activeFocus) ? 1.5 : 0
+
+                            Keys.onReturnPressed: (event) => { proxyScroll.draftMode = "manual"; event.accepted = true }
+                            Keys.onEnterPressed: (event) => { proxyScroll.draftMode = "manual"; event.accepted = true }
+                            Keys.onSpacePressed: (event) => { proxyScroll.draftMode = "manual"; event.accepted = true }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: qsTr("Manual")
+                                color: proxyScroll.isManual ? root.pal.textPrimary : root.pal.textSecondary
+                                font.pixelSize: Theme.sp(13)
+                                font.weight: proxyScroll.isManual ? Font.DemiBold : Font.Medium
+                            }
+
+                            MouseArea {
+                                id: manualModeArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: proxyScroll.draftMode = "manual"
+                            }
+                        }
+                    }
+                }
+
+                // Manual Proxy Endpoints
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    visible: proxyScroll.isManual
+
+                    Text {
+                        text: qsTr("Proxy Servers")
+                        color: root.pal.textSecondary
+                        font.pixelSize: Theme.sp(12)
+                        font.weight: Font.DemiBold
+                        Layout.leftMargin: 4
+                    }
+
+                    TinexusCard {
+                        Layout.fillWidth: true
+                        implicitHeight: serversCol.implicitHeight + 28
+
+                        ColumnLayout {
+                            id: serversCol
+                            anchors.fill: parent
+                            anchors.margins: 14
+                            spacing: 12
+
+                            // HTTP row
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Text {
+                                    text: qsTr("HTTP Proxy")
+                                    color: root.pal.textPrimary
+                                    font.pixelSize: Theme.sp(12)
+                                    font.weight: Font.Medium
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 34
+                                        radius: 7
+                                        color: root.pal.inputBg
+                                        border.color: httpHostInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
+                                        border.width: httpHostInput.activeFocus ? 2 : 1
+
+                                        TextInput {
+                                            id: httpHostInput
+                                            objectName: "proxyHttpHostInput"
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            font.pixelSize: Theme.sp(12)
+                                            color: root.pal.textPrimary
+                                            clip: true
+                                            selectByMouse: true
+                                            text: proxyScroll.draftHttpHost
+                                            onTextEdited: proxyScroll.draftHttpHost = text
+                                            KeyNavigation.tab: httpPortInput
+                                            Accessible.role: Accessible.EditableText
+                                            Accessible.name: qsTr("HTTP proxy host")
+
+                                            Text {
+                                                anchors.fill: parent
+                                                verticalAlignment: Text.AlignVCenter
+                                                text: qsTr("proxy.example.edu or 10.0.0.1")
+                                                color: root.pal.textSecondary
+                                                font.pixelSize: Theme.sp(12)
+                                                visible: !httpHostInput.text && !httpHostInput.activeFocus
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 104
+                                        Layout.preferredHeight: 34
+                                        radius: 7
+                                        color: root.pal.inputBg
+                                        border.color: httpPortInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
+                                        border.width: httpPortInput.activeFocus ? 2 : 1
+
+                                        TextInput {
+                                            id: httpPortInput
+                                            objectName: "proxyHttpPortInput"
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            font.pixelSize: Theme.sp(12)
+                                            color: root.pal.textPrimary
+                                            clip: true
+                                            selectByMouse: true
+                                            maximumLength: 5
+                                            inputMethodHints: Qt.ImhDigitsOnly
+                                            text: proxyScroll.draftHttpPort
+                                            onTextEdited: proxyScroll.draftHttpPort = text
+                                            KeyNavigation.tab: httpsHostInput
+                                            Accessible.role: Accessible.EditableText
+                                            Accessible.name: qsTr("HTTP proxy port")
+
+                                            Text {
+                                                anchors.fill: parent
+                                                verticalAlignment: Text.AlignVCenter
+                                                text: qsTr("Port")
+                                                color: root.pal.textSecondary
+                                                font.pixelSize: Theme.sp(12)
+                                                visible: !httpPortInput.text && !httpPortInput.activeFocus
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: root.pal.borderSubtle }
+
+                            // HTTPS row
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+
+                                    Text {
+                                        text: qsTr("HTTPS Proxy")
+                                        color: root.pal.textPrimary
+                                        font.pixelSize: Theme.sp(12)
+                                        font.weight: Font.Medium
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Text {
+                                        id: copyHttpLink
+                                        text: qsTr("Use HTTP proxy")
+                                        color: root.acc.primary
+                                        font.pixelSize: Theme.sp(11)
+                                        font.weight: Font.Medium
+                                        visible: proxyScroll.draftHttpHost.length > 0 || proxyScroll.draftHttpPort.length > 0
+                                        activeFocusOnTab: visible
+                                        Accessible.role: Accessible.Link
+                                        Accessible.name: qsTr("Copy HTTP proxy host and port to HTTPS proxy")
+                                        Keys.onReturnPressed: (event) => {
+                                            httpsHostInput.text = httpHostInput.text
+                                            httpsPortInput.text = httpPortInput.text
+                                            proxyScroll.draftHttpsHost = httpHostInput.text
+                                            proxyScroll.draftHttpsPort = httpPortInput.text
+                                            event.accepted = true
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                httpsHostInput.text = httpHostInput.text
+                                                httpsPortInput.text = httpPortInput.text
+                                                proxyScroll.draftHttpsHost = httpHostInput.text
+                                                proxyScroll.draftHttpsPort = httpPortInput.text
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 34
+                                        radius: 7
+                                        color: root.pal.inputBg
+                                        border.color: httpsHostInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
+                                        border.width: httpsHostInput.activeFocus ? 2 : 1
+
+                                        TextInput {
+                                            id: httpsHostInput
+                                            objectName: "proxyHttpsHostInput"
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            font.pixelSize: Theme.sp(12)
+                                            color: root.pal.textPrimary
+                                            clip: true
+                                            selectByMouse: true
+                                            text: proxyScroll.draftHttpsHost
+                                            onTextEdited: proxyScroll.draftHttpsHost = text
+                                            KeyNavigation.tab: httpsPortInput
+                                            Accessible.role: Accessible.EditableText
+                                            Accessible.name: qsTr("HTTPS proxy host")
+
+                                            Text {
+                                                anchors.fill: parent
+                                                verticalAlignment: Text.AlignVCenter
+                                                text: qsTr("proxy.example.edu or 10.0.0.1")
+                                                color: root.pal.textSecondary
+                                                font.pixelSize: Theme.sp(12)
+                                                visible: !httpsHostInput.text && !httpsHostInput.activeFocus
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 104
+                                        Layout.preferredHeight: 34
+                                        radius: 7
+                                        color: root.pal.inputBg
+                                        border.color: httpsPortInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
+                                        border.width: httpsPortInput.activeFocus ? 2 : 1
+
+                                        TextInput {
+                                            id: httpsPortInput
+                                            objectName: "proxyHttpsPortInput"
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            font.pixelSize: Theme.sp(12)
+                                            color: root.pal.textPrimary
+                                            clip: true
+                                            selectByMouse: true
+                                            maximumLength: 5
+                                            inputMethodHints: Qt.ImhDigitsOnly
+                                            text: proxyScroll.draftHttpsPort
+                                            onTextEdited: proxyScroll.draftHttpsPort = text
+                                            KeyNavigation.tab: bypassInput
+                                            Accessible.role: Accessible.EditableText
+                                            Accessible.name: qsTr("HTTPS proxy port")
+
+                                            Text {
+                                                anchors.fill: parent
+                                                verticalAlignment: Text.AlignVCenter
+                                                text: qsTr("Port")
+                                                color: root.pal.textSecondary
+                                                font.pixelSize: Theme.sp(12)
+                                                visible: !httpsPortInput.text && !httpsPortInput.activeFocus
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: root.pal.borderSubtle }
+
+                            // Bypass list
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Text {
+                                    text: qsTr("Bypass List")
+                                    color: root.pal.textPrimary
+                                    font.pixelSize: Theme.sp(12)
+                                    font.weight: Font.Medium
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    radius: 7
+                                    color: root.pal.inputBg
+                                    border.color: bypassInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
+                                    border.width: bypassInput.activeFocus ? 2 : 1
+
+                                    TextInput {
+                                        id: bypassInput
+                                        objectName: "proxyBypassInput"
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        font.pixelSize: Theme.sp(12)
+                                        color: root.pal.textPrimary
+                                        clip: true
+                                        selectByMouse: true
+                                        text: proxyScroll.draftBypass
+                                        onTextEdited: proxyScroll.draftBypass = text
+                                        Accessible.role: Accessible.EditableText
+                                        Accessible.name: qsTr("Proxy bypass hosts")
+
+                                        Text {
+                                            anchors.fill: parent
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: qsTr("localhost,127.0.0.1,::1")
+                                            color: root.pal.textSecondary
+                                            font.pixelSize: Theme.sp(12)
+                                            visible: !bypassInput.text && !bypassInput.activeFocus
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Comma-separated exact hostnames and IP addresses only. Domain suffixes (.domain), wildcards (*), and CIDR ranges (/24) are not accepted because APT applies DIRECT only to exact hosts.")
+                                    color: root.pal.textSecondary
+                                    font.pixelSize: Theme.sp(11)
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Inline Validation Error
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: root.curProxyValidationErr.length > 0
+                    radius: 9
+                    color: Qt.rgba(root.pal.error.r, root.pal.error.g, root.pal.error.b, root.isDark ? 0.16 : 0.10)
+                    border.color: Qt.rgba(root.pal.error.r, root.pal.error.g, root.pal.error.b, 0.40)
+                    border.width: 1
+                    implicitHeight: valErrText.implicitHeight + 18
+
+                    Text {
+                        id: valErrText
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        text: root.curProxyValidationErr
+                        textFormat: Text.PlainText
+                        color: root.pal.error
+                        font.pixelSize: Theme.sp(11)
+                        font.weight: Font.Medium
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                // Actions: Test Connection + Apply
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    TinexusButton {
+                        objectName: "proxyTestBtn"
+                        text: root.curProxyTesting ? qsTr("Testing…") : qsTr("Test Connection")
+                        enabled: proxyScroll.isManual && !root.curProxyTesting && !root.curProxyApplying
+                        onClicked: {
+                            if (typeof bridge !== "undefined") {
+                                bridge.testProxyConnection(
+                                    proxyScroll.draftMode,
+                                    proxyScroll.draftHttpHost,
+                                    proxyScroll.draftHttpPort,
+                                    proxyScroll.draftHttpsHost,
+                                    proxyScroll.draftHttpsPort,
+                                    proxyScroll.draftBypass)
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    TinexusButton {
+                        objectName: "proxyApplyBtn"
+                        text: root.curProxyApplying ? qsTr("Applying…") : qsTr("Apply")
+                        primary: true
+                        enabled: !root.curProxyApplying && !root.curProxyTesting
+                        onClicked: {
+                            if (typeof bridge !== "undefined") {
+                                bridge.applyProxyConfig(
+                                    proxyScroll.draftMode,
+                                    proxyScroll.draftHttpHost,
+                                    proxyScroll.draftHttpPort,
+                                    proxyScroll.draftHttpsHost,
+                                    proxyScroll.draftHttpsPort,
+                                    proxyScroll.draftBypass)
+                            }
+                        }
+                    }
+                }
+
+                // Test result banner (shows exact host tested)
+                Rectangle {
+                    id: testResultBanner
+                    Layout.fillWidth: true
+                    visible: root.curProxyTestResult.length > 0
+                    radius: 9
+                    readonly property color tone: root.curProxyTesting
+                                                  ? root.acc.primary
+                                                  : (root.curProxyTestOk ? root.pal.success : root.pal.error)
+                    color: Qt.rgba(tone.r, tone.g, tone.b, root.isDark ? 0.14 : 0.09)
+                    border.color: Qt.rgba(tone.r, tone.g, tone.b, 0.36)
+                    border.width: 1
+                    implicitHeight: testResRow.implicitHeight + 18
+
+                    RowLayout {
+                        id: testResRow
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        spacing: 8
+
+                        Image {
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            sourceSize: Qt.size(28, 28)
+                            fillMode: Image.PreserveAspectFit
+                            Layout.alignment: Qt.AlignTop
+                            source: "image://tinexus/"
+                                    + (root.curProxyTesting
+                                       ? "dialog-information-symbolic"
+                                       : (root.curProxyTestOk ? "emblem-ok-symbolic" : "dialog-warning-symbolic"))
+                                    + "?color=" + encodeURIComponent(testResultBanner.tone)
+                            Accessible.ignored: true
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.curProxyTestResult
+                            textFormat: Text.PlainText
+                            color: root.pal.textPrimary
+                            font.pixelSize: Theme.sp(11)
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+
+                // Apply status banner
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: root.curProxyStatusMsg.length > 0
+                    radius: 9
+                    color: root.pal.bgCard
+                    border.color: root.pal.borderHairline
+                    border.width: 1
+                    implicitHeight: applyMsgText.implicitHeight + 18
+
+                    Text {
+                        id: applyMsgText
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        text: root.curProxyStatusMsg
+                        textFormat: Text.PlainText
+                        color: root.pal.textPrimary
+                        font.pixelSize: Theme.sp(11)
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                // Honest Notes / Limitations
+                TinexusCard {
+                    Layout.fillWidth: true
+                    implicitHeight: notesCol.implicitHeight + 24
+
+                    ColumnLayout {
+                        id: notesCol
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        spacing: 6
+
+                        RowLayout {
+                            spacing: 6
+
+                            Image {
+                                Layout.preferredWidth: 14
+                                Layout.preferredHeight: 14
+                                sourceSize: Qt.size(28, 28)
+                                fillMode: Image.PreserveAspectFit
+                                source: "image://tinexus/dialog-information-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                                Accessible.ignored: true
+                            }
+
+                            Text {
+                                text: qsTr("How system proxy applies")
+                                color: root.pal.textPrimary
+                                font.pixelSize: Theme.sp(12)
+                                font.weight: Font.DemiBold
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("• Test Connection checks typed values before Apply against %1.").arg(root.curProxyTestHost)
+                            textFormat: Text.PlainText
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("• Authenticated proxies are not supported yet.")
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("• Automatic time sync (NTP) cannot use an HTTP proxy.")
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("• APT, Updater, and PackageKit apply immediately (unless a PackageKit transaction is running). Running apps—and turning Proxy Off—keep previous proxy variables until restarted or you log out and back in.")
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("• Firefox (with default \"Use system proxy settings\") and Chrome use these settings for newly launched windows.")
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+
+                Item { Layout.preferredHeight: 14 }
+            }
         }
     }
 
@@ -1092,7 +1820,7 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 12
 
-                Item { height: 2 }
+                Item { Layout.preferredHeight: 2 }
 
                 Text {
                     text: qsTr("Known Wi-Fi Profiles")

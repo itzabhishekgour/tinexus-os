@@ -107,6 +107,71 @@ int main(int argc, char* argv[]) {
     };
 
     // 1. Display Page (Current Theme + Light/Compact checks if requested)
+    if (qEnvironmentVariableIsSet("TINEXUS_RENDER_PROXY")) {
+        auto* netPage = window->findChild<QObject*>(QStringLiteral("networkPage"));
+        if (!netPage) {
+            bridge.selectPage(3);
+            for (int i = 0; i < 20; ++i) { app.processEvents(); usleep(25000); }
+            netPage = window->findChild<QObject*>(QStringLiteral("networkPage"));
+        }
+        if (!netPage) {
+            std::cerr << "FAIL: Could not find networkPage" << std::endl;
+            return 1;
+        }
+        auto settleProxy = [&]() {
+            for (int i = 0; i < 30; ++i) { app.processEvents(); usleep(25000); }
+        };
+
+        bridge.selectPage(3);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        settleProxy();
+        if (!save_page("settings_network_proxy_root_dark.png", "settings_network_proxy_root_dark_copy.png")) return 1;
+
+        QMetaObject::invokeMethod(netPage, "openProxySubPage");
+        settleProxy();
+        if (QObject* manualBtn = window->findChild<QObject*>(QStringLiteral("proxyModeManualBtn"))) {
+            Q_UNUSED(manualBtn);
+        }
+        if (!save_page("settings_proxy_subpage_off_dark.png", "settings_proxy_subpage_off_dark_copy.png")) return 1;
+
+        // Scroll to bottom & switch to Manual via draftMode property on StackView currentItem
+        if (auto* stack = netPage->findChild<QObject*>(QString(), Qt::FindDirectChildrenOnly)) {
+            Q_UNUSED(stack);
+        }
+        for (QObject* obj : netPage->findChildren<QObject*>()) {
+            if (obj->property("draftMode").isValid()) {
+                obj->setProperty("draftMode", QStringLiteral("manual"));
+                obj->setProperty("draftHttpHost", QStringLiteral("proxy.campus.edu"));
+                obj->setProperty("draftHttpPort", QStringLiteral("3128"));
+                obj->setProperty("draftHttpsHost", QStringLiteral("proxy.campus.edu"));
+                obj->setProperty("draftHttpsPort", QStringLiteral("3128"));
+                obj->setProperty("draftBypass", QStringLiteral("localhost,127.0.0.1,::1"));
+                break;
+            }
+        }
+        settleProxy();
+        if (!save_page("settings_proxy_subpage_manual_dark.png", "settings_proxy_subpage_manual_dark_copy.png")) return 1;
+
+        bridge.setThemeMode(QStringLiteral("light"));
+        settleProxy();
+        if (!save_page("settings_proxy_subpage_manual_light.png", "settings_proxy_subpage_manual_light_copy.png")) return 1;
+
+        // Capture scrolled-down view of notes in light mode
+        for (QObject* obj : netPage->findChildren<QObject*>()) {
+            if (obj->property("draftMode").isValid()) {
+                if (QObject* flickObj = obj->property("contentItem").value<QObject*>()) {
+                    flickObj->setProperty("contentY", 360);
+                }
+                break;
+            }
+        }
+        settleProxy();
+        if (!save_page("settings_proxy_subpage_notes_light.png", "settings_proxy_subpage_notes_light_copy.png")) return 1;
+
+        std::cout << "=== Proxy visual test suite completed! ===" << std::endl;
+        return 0;
+    }
+
     if (qEnvironmentVariableIsSet("TINEXUS_RENDER_DATETIME")) {
         auto* dt = bridge.dateTimeController();
         auto* dtPage = window->findChild<QObject*>(QStringLiteral("dateTimePage"));

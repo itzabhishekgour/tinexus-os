@@ -315,3 +315,30 @@ set_target_properties(tinexus-apt-upgrade PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
 install(TARGETS tinexus-apt-upgrade RUNTIME DESTINATION bin)
+
+# Pure C++20 polkit-gated system proxy configuration helper (zero Qt, zero /bin/sh)
+add_executable(tinexus-proxy-admin
+    ProxyAdminHelper.cpp
+)
+target_include_directories(tinexus-proxy-admin PRIVATE include)
+target_link_libraries(tinexus-proxy-admin PRIVATE
+    tinexus_warnings
+)
+set_target_properties(tinexus-proxy-admin PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)
+install(TARGETS tinexus-proxy-admin RUNTIME DESTINATION bin)
+
+add_executable(test-proxy-config
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_proxy_config.cpp
+)
+target_include_directories(test-proxy-config PRIVATE include)
+target_link_libraries(test-proxy-config PRIVATE
+    tinexus_warnings
+)
+set_target_properties(test-proxy-config PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)
+add_test(NAME test_proxy_config COMMAND test-proxy-config)
