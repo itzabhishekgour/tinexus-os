@@ -71,8 +71,11 @@ public:
     std::function<void()> on_bell;
     std::function<void(const std::string& cwd)> on_cwd_change;
     std::function<void(const std::string& text, bool use_primary)> on_clipboard_set;
+    std::function<void(int evicted)> on_scrollback_evicted;
 
     TerminalCell get_cell(int row, int col) const;
+    TerminalCell get_cell_abs(int abs_row, int col) const;
+    int total_lines() const noexcept;
     void get_cursor_pos(int& row, int& col) const;
     std::vector<SearchMatch> find_text(const std::string& needle, bool case_sensitive) const;
     int visual_row_to_abs_row(int visual_row) const noexcept;

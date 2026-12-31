@@ -29,6 +29,7 @@ class TerminalBridge : public QObject {
     Q_PROPERTY(int scrollOffset READ scrollOffset NOTIFY scrollChanged)
     Q_PROPERTY(int scrollbackSize READ scrollbackSize NOTIFY scrollChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
+    Q_PROPERTY(int defaultFontSize READ defaultFontSize NOTIFY configChanged)
     Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY configChanged)
     Q_PROPERTY(int paddingX READ paddingX NOTIFY configChanged)
     Q_PROPERTY(int paddingY READ paddingY NOTIFY configChanged)
@@ -60,6 +61,7 @@ public:
     int scrollOffset() const noexcept { return m_emulator ? m_emulator->scroll_offset() : 0; }
     int scrollbackSize() const noexcept { return m_emulator ? m_emulator->scrollback_size() : 0; }
     int fontSize() const noexcept { return m_fontSize; }
+    int defaultFontSize() const noexcept { return m_defaultFontSize; }
     QString fontFamily() const { return m_fontFamily; }
     int paddingX() const noexcept { return m_paddingX; }
     int paddingY() const noexcept { return m_paddingY; }
@@ -120,6 +122,9 @@ public:
     Q_INVOKABLE void copyToClipboard(const QString& text, bool clipboardToo = true);
     Q_INVOKABLE void pasteFromClipboard(bool usePrimary = false);
     Q_INVOKABLE QString getSelectedText(int startRow, int startCol, int endRow, int endCol) const;
+    Q_INVOKABLE QString getSelectedTextAbs(int startAbsRow, int startCol, int endAbsRow, int endCol) const;
+    int visualToAbsRow(int visualRow) const noexcept;
+    int totalLines() const noexcept;
     QVariantMap wordBoundsAt(int row, int col) const;
 
 public slots:
@@ -140,6 +145,8 @@ signals:
     void windowTitleChanged();
     void shellStateChanged();
     void bellRang();
+    void scrollbackEvicted(int evicted);
+    void scrollbackCleared();
     void activeFocusChanged(bool focused);
     void childExited();
 

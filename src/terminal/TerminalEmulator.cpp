@@ -262,10 +262,6 @@ TerminalCell TerminalEmulator::convert_vterm_cell(const VTermScreenCell& vcell) 
 
 TerminalCell TerminalEmulator::get_cell(int row, int col) const {
     if (col < 0) return {};
-    // If scrolled, top rows come from scrollback history.
-    // Visual row r maps to:
-    //   scrollback[scroll_offset - 1 - r]  for r < scroll_offset
-    //   vterm live row (r - scroll_offset)  for r >= scroll_offset
     if (m_scroll_offset > 0 && row < m_scroll_offset) {
         if (row < 0) return {};
         int sb_idx = m_scroll_offset - 1 - row;
@@ -284,6 +280,34 @@ TerminalCell TerminalEmulator::get_cell(int row, int col) const {
         return {};
     }
     return convert_vterm_cell(vcell);
+}
+
+TerminalCell TerminalEmulator::get_cell_abs(int abs_row, int col) const {
+    if (abs_row < 0 || col < 0) return {};
+    const int sbSize = static_cast<int>(m_scrollback.size());
+    if (abs_row < sbSize) {
+        // abs_row 0 = oldest (deque back), sbSize-1 = newest (deque front)
+        return get_scrollback_cell(sbSize - 1 - abs_row, col);
+    }
+    const int live_row = abs_row - sbSize;
+    int vrows = 0;
+    int vcols = 0;
+    vterm_get_size(m_vterm, &vrows, &vcols);
+    if (live_row < 0 || live_row >= vrows || col >= vcols) {
+        return {};
+    }
+    VTermScreenCell vcell{};
+    if (!vterm_screen_get_cell(m_screen, VTermPos{live_row, col}, &vcell)) {
+        return {};
+    }
+    return convert_vterm_cell(vcell);
+}
+
+int TerminalEmulator::total_lines() const noexcept {
+    int vrows = 0;
+    int vcols = 0;
+    vterm_get_size(m_vterm, &vrows, &vcols);
+    return static_cast<int>(m_scrollback.size()) + vrows;
 }
 
 // scrollback_row 0 = most-recently-pushed (index 0 in deque)
@@ -646,6 +670,9 @@ int TerminalEmulator::sb_pushline_cb(int cols, const VTermScreenCell* cells, voi
         em->m_scrollback.pop_back();
         if (em->m_scroll_offset > static_cast<int>(em->m_scrollback.size())) {
             em->m_scroll_offset = static_cast<int>(em->m_scrollback.size());
+        }
+        if (em->on_scrollback_evicted) {
+            em->on_scrollback_evicted(1);
         }
     }
     return 1;

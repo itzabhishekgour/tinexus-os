@@ -137,6 +137,10 @@ TerminalBridge::TerminalBridge(QObject* parent)
         }
     };
 
+    m_emulator->on_scrollback_evicted = [this](int evicted) {
+        emit scrollbackEvicted(evicted);
+    };
+
     m_blink_timer = new QTimer(this);
     connect(m_blink_timer, &QTimer::timeout, this, &TerminalBridge::onBlinkTimerTimeout);
     m_blink_state = true;
@@ -780,6 +784,7 @@ void TerminalBridge::clearScrollback() {
         m_emulator->clear_scrollback();
         m_lastScrollbackSize = 0;
         m_lastScrollOffset = 0;
+        emit scrollbackCleared();
         emit scrollChanged(0);
     }
 }
@@ -812,27 +817,36 @@ void TerminalBridge::pasteFromClipboard(bool usePrimary) {
     m_emulator->paste_text(utf8.constData(), static_cast<size_t>(utf8.size()));
 }
 
-QString TerminalBridge::getSelectedText(int startRow, int startCol, int endRow, int endCol) const {
+int TerminalBridge::visualToAbsRow(int visualRow) const noexcept {
+    return m_emulator ? m_emulator->visual_row_to_abs_row(visualRow) : visualRow;
+}
+
+int TerminalBridge::totalLines() const noexcept {
+    return m_emulator ? m_emulator->total_lines() : m_rows;
+}
+
+QString TerminalBridge::getSelectedTextAbs(int startAbsRow, int startCol, int endAbsRow, int endCol) const {
     if (!m_emulator || m_rows <= 0 || m_cols <= 0) return QString();
 
-    if (startRow > endRow || (startRow == endRow && startCol > endCol)) {
-        std::swap(startRow, endRow);
+    const int maxAbs = std::max(0, m_emulator->total_lines() - 1);
+    if (startAbsRow > endAbsRow || (startAbsRow == endAbsRow && startCol > endCol)) {
+        std::swap(startAbsRow, endAbsRow);
         std::swap(startCol, endCol);
     }
 
-    startRow = std::clamp(startRow, 0, m_rows - 1);
-    endRow   = std::clamp(endRow, 0, m_rows - 1);
-    startCol = std::clamp(startCol, 0, m_cols - 1);
-    endCol   = std::clamp(endCol, 0, m_cols - 1);
+    startAbsRow = std::clamp(startAbsRow, 0, maxAbs);
+    endAbsRow   = std::clamp(endAbsRow, 0, maxAbs);
+    startCol    = std::clamp(startCol, 0, m_cols - 1);
+    endCol      = std::clamp(endCol, 0, m_cols - 1);
 
     QString result;
-    for (int r = startRow; r <= endRow; ++r) {
-        const int c_start = (r == startRow) ? startCol : 0;
-        const int c_end   = (r == endRow)   ? endCol   : (m_cols - 1);
+    for (int absR = startAbsRow; absR <= endAbsRow; ++absR) {
+        const int c_start = (absR == startAbsRow) ? startCol : 0;
+        const int c_end   = (absR == endAbsRow)   ? endCol   : (m_cols - 1);
 
         QString line;
         for (int c = c_start; c <= c_end; ++c) {
-            const auto cell = m_emulator->get_cell(r, c);
+            const auto cell = m_emulator->get_cell_abs(absR, c);
             if (cell.is_continuation()) {
                 continue;
             }
@@ -850,11 +864,17 @@ QString TerminalBridge::getSelectedText(int startRow, int startCol, int endRow, 
             line.chop(1);
         }
         result.append(line);
-        if (r < endRow) {
+        if (absR < endAbsRow) {
             result.append(QLatin1Char('\n'));
         }
     }
     return result;
+}
+
+QString TerminalBridge::getSelectedText(int startRow, int startCol, int endRow, int endCol) const {
+    if (!m_emulator) return QString();
+    return getSelectedTextAbs(m_emulator->visual_row_to_abs_row(startRow), startCol,
+                              m_emulator->visual_row_to_abs_row(endRow), endCol);
 }
 
 QVariantMap TerminalBridge::wordBoundsAt(int row, int col) const {

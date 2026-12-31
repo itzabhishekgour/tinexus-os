@@ -45,6 +45,8 @@ TerminalCanvas::TerminalCanvas(QQuickItem* parent)
     m_font.setStyleHint(QFont::Monospace);
     updateFontMetrics();
     m_click_timer.start();
+    m_autoscroll_timer.setInterval(35);
+    connect(&m_autoscroll_timer, &QTimer::timeout, this, &TerminalCanvas::onAutoScrollTick);
 }
 
 void TerminalCanvas::setBridge(TerminalBridge* bridge) {
@@ -65,6 +67,19 @@ void TerminalCanvas::setBridge(TerminalBridge* bridge) {
         connect(m_bridge, &TerminalBridge::appearanceChanged, this, [this]() { update(); });
         connect(m_bridge, &TerminalBridge::activeFocusChanged, this, [this](bool) { update(); });
         connect(m_bridge, &TerminalBridge::searchChanged, this, [this]() { update(); });
+        connect(m_bridge, &TerminalBridge::scrollbackCleared, this, [this]() { clearSelection(); });
+        connect(m_bridge, &TerminalBridge::scrollbackEvicted, this, [this](int evicted) {
+            if (!hasSelection() || evicted <= 0) return;
+            m_sel_start_row -= evicted;
+            m_sel_end_row -= evicted;
+            if (m_sel_start_row < 0 && m_sel_end_row < 0) {
+                clearSelection();
+            } else {
+                m_sel_start_row = std::max(0, m_sel_start_row);
+                m_sel_end_row = std::max(0, m_sel_end_row);
+                update();
+            }
+        });
         connect(m_bridge, &TerminalBridge::configChanged, this, [this]() {
             m_pad_x = m_bridge->paddingX();
             m_pad_y = m_bridge->paddingY();
@@ -163,17 +178,18 @@ void TerminalCanvas::normalizeSelection(int& s_r, int& s_c, int& e_r, int& e_c) 
 }
 
 bool TerminalCanvas::isCellSelected(int r, int c) const noexcept {
-    if (m_sel_start_row < 0 || m_sel_end_row < 0) return false;
+    if (!m_bridge || m_sel_start_row < 0 || m_sel_end_row < 0) return false;
+    const int absR = m_bridge->visualToAbsRow(r);
 
     int s_r, s_c, e_r, e_c;
     normalizeSelection(s_r, s_c, e_r, e_c);
 
-    if (r < s_r || r > e_r) return false;
-    if (r == s_r && r == e_r) {
+    if (absR < s_r || absR > e_r) return false;
+    if (absR == s_r && absR == e_r) {
         return c >= s_c && c <= e_c;
     }
-    if (r == s_r) return c >= s_c;
-    if (r == e_r) return c <= e_c;
+    if (absR == s_r) return c >= s_c;
+    if (absR == e_r) return c <= e_c;
     return true;
 }
 
@@ -181,7 +197,7 @@ void TerminalCanvas::copySelection() {
     if (!m_bridge || !hasSelection()) return;
     int s_r, s_c, e_r, e_c;
     normalizeSelection(s_r, s_c, e_r, e_c);
-    const QString sel = m_bridge->getSelectedText(s_r, s_c, e_r, e_c);
+    const QString sel = m_bridge->getSelectedTextAbs(s_r, s_c, e_r, e_c);
     m_bridge->copyToClipboard(sel, true);
 }
 
@@ -189,9 +205,35 @@ void TerminalCanvas::selectAll() {
     if (!m_bridge || m_bridge->rows() <= 0 || m_bridge->cols() <= 0) return;
     m_sel_start_row = 0;
     m_sel_start_col = 0;
-    m_sel_end_row = m_bridge->rows() - 1;
+    m_sel_end_row = std::max(0, m_bridge->totalLines() - 1);
     m_sel_end_col = m_bridge->cols() - 1;
     emit selectionChanged();
+    update();
+}
+
+void TerminalCanvas::onAutoScrollTick() {
+    if (!m_selecting || !m_bridge || m_autoscroll_dir == 0) {
+        m_autoscroll_timer.stop();
+        return;
+    }
+    const qreal dist = (m_autoscroll_dir < 0)
+                           ? std::max(0.0, m_pad_y - m_last_drag_pos.y())
+                           : std::max(0.0, m_last_drag_pos.y() - (height() - m_pad_y));
+    const int lines = std::clamp(1 + static_cast<int>(dist / std::max(1.0, m_cell_height * 1.4)), 1, 6);
+    if (m_autoscroll_dir < 0) {
+        m_bridge->scrollUp(lines);
+    } else {
+        m_bridge->scrollDown(lines);
+    }
+    int row = 0, col = 0;
+    cellFromPos(m_last_drag_pos, row, col);
+    const int absRow = m_bridge->visualToAbsRow(row);
+    if (absRow != m_sel_end_row || col != m_sel_end_col) {
+        m_dragged = true;
+        m_sel_end_row = absRow;
+        m_sel_end_col = col;
+        emit selectionChanged();
+    }
     update();
 }
 
@@ -625,31 +667,38 @@ void TerminalCanvas::mousePressEvent(QMouseEvent* event) {
 
         if (m_click_count == 2) {
             const QVariantMap bounds = m_bridge->wordBoundsAt(row, col);
+            const int absRow = m_bridge->visualToAbsRow(row);
             m_selecting = false;
             m_dragged = false;
-            m_sel_start_row = row;
-            m_sel_end_row = row;
+            m_autoscroll_dir = 0;
+            m_autoscroll_timer.stop();
+            m_sel_start_row = absRow;
+            m_sel_end_row = absRow;
             m_sel_start_col = bounds.value(QStringLiteral("startCol"), col).toInt();
             m_sel_end_col = bounds.value(QStringLiteral("endCol"), col).toInt();
-            m_bridge->copyToClipboard(m_bridge->getSelectedText(row, m_sel_start_col, row, m_sel_end_col), false);
+            m_bridge->copyToClipboard(m_bridge->getSelectedTextAbs(absRow, m_sel_start_col, absRow, m_sel_end_col), false);
             emit selectionChanged();
             update();
         } else if (m_click_count == 3) {
+            const int absRow = m_bridge->visualToAbsRow(row);
             m_selecting = false;
             m_dragged = false;
-            m_sel_start_row = row;
-            m_sel_end_row = row;
+            m_autoscroll_dir = 0;
+            m_autoscroll_timer.stop();
+            m_sel_start_row = absRow;
+            m_sel_end_row = absRow;
             m_sel_start_col = 0;
             m_sel_end_col = std::max(0, m_bridge->cols() - 1);
-            m_bridge->copyToClipboard(m_bridge->getSelectedText(row, 0, row, m_sel_end_col), false);
+            m_bridge->copyToClipboard(m_bridge->getSelectedTextAbs(absRow, 0, absRow, m_sel_end_col), false);
             emit selectionChanged();
             update();
         } else {
+            const int absRow = m_bridge->visualToAbsRow(row);
             m_selecting = true;
             m_dragged = false;
-            m_sel_start_row = row;
+            m_sel_start_row = absRow;
             m_sel_start_col = col;
-            m_sel_end_row = row;
+            m_sel_end_row = absRow;
             m_sel_end_col = col;
             emit selectionChanged();
             update();
@@ -686,11 +735,23 @@ void TerminalCanvas::mouseMoveEvent(QMouseEvent* event) {
     }
 
     if (m_selecting) {
-        if (row != m_sel_start_row || col != m_sel_start_col) {
+        m_last_drag_pos = event->position();
+        const int absRow = m_bridge->visualToAbsRow(row);
+        if (absRow != m_sel_start_row || col != m_sel_start_col) {
             m_dragged = true;
         }
-        m_sel_end_row = row;
+        m_sel_end_row = absRow;
         m_sel_end_col = col;
+        if (event->position().y() < m_pad_y) {
+            m_autoscroll_dir = -1;
+            if (!m_autoscroll_timer.isActive()) m_autoscroll_timer.start();
+        } else if (event->position().y() > height() - m_pad_y) {
+            m_autoscroll_dir = 1;
+            if (!m_autoscroll_timer.isActive()) m_autoscroll_timer.start();
+        } else {
+            m_autoscroll_dir = 0;
+            m_autoscroll_timer.stop();
+        }
         emit selectionChanged();
         update();
         event->accept();
@@ -717,6 +778,8 @@ void TerminalCanvas::mouseReleaseEvent(QMouseEvent* event) {
 
     if (m_selecting) {
         m_selecting = false;
+        m_autoscroll_dir = 0;
+        m_autoscroll_timer.stop();
         if (!m_dragged && m_sel_start_row == m_sel_end_row && m_sel_start_col == m_sel_end_col) {
             m_sel_start_row = -1;
             m_sel_start_col = -1;
@@ -726,7 +789,7 @@ void TerminalCanvas::mouseReleaseEvent(QMouseEvent* event) {
         } else if (hasSelection()) {
             int s_r, s_c, e_r, e_c;
             normalizeSelection(s_r, s_c, e_r, e_c);
-            m_bridge->copyToClipboard(m_bridge->getSelectedText(s_r, s_c, e_r, e_c), false);
+            m_bridge->copyToClipboard(m_bridge->getSelectedTextAbs(s_r, s_c, e_r, e_c), false);
             emit selectionChanged();
         }
         m_dragged = false;

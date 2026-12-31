@@ -299,6 +299,29 @@ static void test_terminal_config_parser() {
     std::cout << "[PASS] test_terminal_config_parser\n";
 }
 
+static void test_abs_row_access_and_eviction() {
+    tinexus::terminal::TerminalEmulator emu(4, 20);
+    int evictedCount = 0;
+    emu.on_scrollback_evicted = [&](int n) { evictedCount += n; };
+    emu.set_max_scrollback(1000);
+
+    for (int i = 0; i < 1010; ++i) {
+        const std::string l = "L" + std::to_string(i) + "\r\n";
+        emu.write_input(l.c_str(), l.size());
+    }
+    assert(evictedCount > 0);
+    assert(emu.total_lines() == emu.scrollback_size() + 4);
+    // Scroll up and confirm abs_row mapping stays aligned with get_cell(visualRow, col).
+    emu.scroll_up(15);
+    const int absTop = emu.visual_row_to_abs_row(0);
+    const auto viaVisual = emu.get_cell(0, 0);
+    const auto viaAbs = emu.get_cell_abs(absTop, 0);
+    assert(viaVisual.codepoint == viaAbs.codepoint);
+    (void)viaVisual;
+    (void)viaAbs;
+    std::cout << "[PASS] test_abs_row_access_and_eviction\n";
+}
+
 int main() {
     test_scrollback_resize_no_hang();
     test_dirty_rects_bounded();
@@ -311,5 +334,6 @@ int main() {
     test_colorterm_and_exit_code();
     test_osc7_and_osc52_and_search();
     test_terminal_config_parser();
+    test_abs_row_access_and_eviction();
     return 0;
 }

@@ -6,6 +6,7 @@
 #include <QFontMetricsF>
 #include <QColor>
 #include <QElapsedTimer>
+#include <QTimer>
 #include "TerminalBridge.hpp"
 
 namespace tinexus::terminal {
@@ -56,6 +57,7 @@ protected:
 private:
     void updateFontMetrics();
     void notifyResize();
+    void onAutoScrollTick();
     bool isCellSelected(int r, int c) const noexcept;
     void normalizeSelection(int& s_r, int& s_c, int& e_r, int& e_c) const noexcept;
     void cellFromPos(const QPointF& pos, int& row, int& col) const noexcept;
@@ -72,6 +74,10 @@ private:
     qreal           m_pad_x{10.0};
     qreal           m_pad_y{8.0};
     qreal           m_wheel_accum_px{0.0};
+
+    QTimer          m_autoscroll_timer;
+    QPointF         m_last_drag_pos;
+    int             m_autoscroll_dir{0}; // -1=up, 0=none, +1=down
 
     QElapsedTimer   m_click_timer;
     int             m_click_count{0};

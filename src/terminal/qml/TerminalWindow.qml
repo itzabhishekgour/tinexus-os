@@ -5,18 +5,8 @@ import "../../common/qml"
 
 Window {
     id: root
-    width: 860
-    height: 540
-    minimumWidth: 400
-    minimumHeight: 260
-    visible: true
-    title: root.activeBridge ? root.activeBridge.windowTitle : "Tinexus Terminal"
-    color: "transparent"
-    flags: Qt.Window | Qt.FramelessWindowHint
-
     property var tabs: []
     property int activeTabIndex: -1
-    property int tabCounter: 0
     property bool menuOpen: false
     property real menuX: 0
     property real menuY: 0
@@ -31,6 +21,18 @@ Window {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, activeBridge ? activeBridge.accentIndex : 0)
     readonly property bool shellExited: activeBridge ? !activeBridge.shellRunning : false
+    readonly property int defaultFontPt: activeBridge ? activeBridge.defaultFontSize : 10
+    readonly property bool isZoomed: activeBridge ? (activeBridge.fontSize !== root.defaultFontPt) : false
+    readonly property bool multiTab: root.tabs.length > 1
+
+    width: 900
+    height: 560
+    minimumWidth: 420
+    minimumHeight: 260
+    visible: true
+    title: root.activeBridge ? root.activeBridge.windowTitle : "Terminal"
+    color: "transparent"
+    flags: Qt.Window | Qt.FramelessWindowHint
 
     function syncFocusState() {
         const focused = root.active && root.visibility !== Window.Minimized;
@@ -41,16 +43,29 @@ Window {
         }
     }
 
+    function shortTabTitle(raw) {
+        if (!raw || raw.length === 0 || raw === "Tinexus Terminal") return "Terminal";
+        return raw;
+    }
+
     function refreshTabsModel() {
         tabsModel.clear();
         for (let i = 0; i < root.tabs.length; ++i) {
             const t = root.tabs[i];
+            const raw = (t && t.bridge) ? t.bridge.windowTitle : "";
             tabsModel.append({
                 tabIdx: i,
-                tabTitle: (t && t.bridge && t.bridge.windowTitle) ? t.bridge.windowTitle : "Terminal",
+                tabTitle: root.shortTabTitle(raw),
                 running: (t && t.bridge) ? t.bridge.shellRunning : false
             });
         }
+    }
+
+    function indexOfTab(item) {
+        for (let i = 0; i < root.tabs.length; ++i) {
+            if (root.tabs[i] === item) return i;
+        }
+        return -1;
     }
 
     function createTab(workingDir) {
@@ -151,14 +166,19 @@ Window {
 
     ListModel {
         id: menuModel
-        ListElement { label: "Copy"; shortcut: "Ctrl+Shift+C"; actionId: "copy" }
-        ListElement { label: "Paste"; shortcut: "Ctrl+Shift+V"; actionId: "paste" }
-        ListElement { label: "Select All"; shortcut: ""; actionId: "selectAll" }
-        ListElement { label: "Find..."; shortcut: "Ctrl+Shift+F"; actionId: "find" }
-        ListElement { label: "Clear Scrollback"; shortcut: "Ctrl+Shift+K"; actionId: "clear" }
-        ListElement { label: "Reset Zoom"; shortcut: "Ctrl+0"; actionId: "zoomReset" }
-        ListElement { label: "New Tab"; shortcut: "Ctrl+Shift+T"; actionId: "newTab" }
-        ListElement { label: "New Window"; shortcut: "Ctrl+Shift+N"; actionId: "newWin" }
+        ListElement { isSep: false; label: "Copy"; shortcut: "Ctrl+Shift+C"; actionId: "copy" }
+        ListElement { isSep: false; label: "Paste"; shortcut: "Ctrl+Shift+V"; actionId: "paste" }
+        ListElement { isSep: false; label: "Select All"; shortcut: ""; actionId: "selectAll" }
+        ListElement { isSep: true; label: ""; shortcut: ""; actionId: "" }
+        ListElement { isSep: false; label: "Find"; shortcut: "Ctrl+Shift+F"; actionId: "find" }
+        ListElement { isSep: false; label: "Clear Scrollback"; shortcut: "Ctrl+Shift+K"; actionId: "clear" }
+        ListElement { isSep: true; label: ""; shortcut: ""; actionId: "" }
+        ListElement { isSep: false; label: "Zoom In"; shortcut: "Ctrl++"; actionId: "zoomIn" }
+        ListElement { isSep: false; label: "Zoom Out"; shortcut: "Ctrl+-"; actionId: "zoomOut" }
+        ListElement { isSep: false; label: "Reset Zoom"; shortcut: "Ctrl+0"; actionId: "zoomReset" }
+        ListElement { isSep: true; label: ""; shortcut: ""; actionId: "" }
+        ListElement { isSep: false; label: "New Tab"; shortcut: "Ctrl+Shift+T"; actionId: "newTab" }
+        ListElement { isSep: false; label: "New Window"; shortcut: "Ctrl+Shift+N"; actionId: "newWin" }
     }
 
     Component {
@@ -197,6 +217,21 @@ Window {
                 function onShellStateChanged() {
                     root.refreshTabsModel();
                 }
+                function onChildExited() {
+                    // Normal exit (`exit` / Ctrl+D) closes the tab or window immediately.
+                    // Non-zero exit keeps the tab open with Restart/Close so errors stay readable.
+                    if (termBridge.exitCode <= 0) {
+                        const idx = root.indexOfTab(tabItem);
+                        if (idx >= 0) {
+                            Qt.callLater(function() {
+                                const curIdx = root.indexOfTab(tabItem);
+                                if (curIdx >= 0 && !termBridge.shellRunning) {
+                                    root.closeTab(curIdx);
+                                }
+                            });
+                        }
+                    }
+                }
                 function onBellRang() {
                     if (tabItem.isCurrent) bellAnim.restart();
                 }
@@ -232,8 +267,8 @@ Window {
 
     SequentialAnimation {
         id: bellAnim
-        NumberAnimation { target: root; property: "bellOpacity"; from: 0.0; to: 0.14; duration: 60; easing.type: Easing.OutQuad }
-        NumberAnimation { target: root; property: "bellOpacity"; from: 0.14; to: 0.0; duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "bellOpacity"; from: 0.0; to: 0.12; duration: 55; easing.type: Easing.OutQuad }
+        NumberAnimation { target: root; property: "bellOpacity"; from: 0.12; to: 0.0; duration: 220; easing.type: Easing.OutCubic }
     }
 
     RoundedWindowFrame {
@@ -242,16 +277,18 @@ Window {
         isSharp: root.visibility === Window.Maximized || root.visibility === Window.FullScreen
         fillColor: Qt.rgba(root.pal.bgCanvas.r, root.pal.bgCanvas.g, root.pal.bgCanvas.b,
                            root.activeBridge ? root.activeBridge.windowOpacity : 1.0)
-        borderColor: root.active ? root.acc.primary : root.pal.borderHairline
-        Behavior on borderColor { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        borderColor: root.active
+                     ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, root.isDark ? 0.55 : 0.45)
+                     : root.pal.borderHairline
         borderWidth: windowFrame.isSharp ? 0 : 1
+        Behavior on borderColor { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-        // Top CSD Header Bar
+        // Seamless Modern Header Bar (integrates tabs directly when 2+ tabs exist)
         Rectangle {
             id: headerBar
             width: parent.width
-            height: 44
-            color: root.pal.bgSidebar
+            height: 40
+            color: root.multiTab ? root.pal.bgSidebar : Qt.rgba(root.pal.bgCanvas.r, root.pal.bgCanvas.g, root.pal.bgCanvas.b, 0.92)
             anchors.top: parent.top
 
             DragHandler {
@@ -259,131 +296,49 @@ Window {
                 onActiveChanged: if (active) root.startSystemMove()
             }
 
-            // Monospace Shell Badge (left)
-            Rectangle {
-                id: shellBadge
-                width: shellTagText.implicitWidth + 14
-                height: 20
-                radius: 6
-                color: root.pal.hoverFill
-                border.color: root.pal.borderHairline
-                border.width: 1
+            // Minimal Prompt Glyph (left accent in single-tab mode)
+            Item {
+                id: brandGlyph
+                width: 22
+                height: 22
+                visible: !root.multiTab
                 anchors {
                     left: parent.left
                     leftMargin: 14
                     verticalCenter: parent.verticalCenter
                 }
 
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 6
+                    color: root.acc.selected_tint
+                    border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.28)
+                    border.width: 1
+                }
+
                 Text {
-                    id: shellTagText
                     anchors.centerIn: parent
-                    text: (!root.activeBridge || root.activeBridge.fontSize === 10)
-                          ? "TTY"
-                          : (root.activeBridge.fontSize + "pt")
-                    textFormat: Text.PlainText
-                    color: root.pal.textSecondary
+                    text: ">_"
+                    color: root.acc.primary
                     font {
                         family: "JetBrains Mono"
-                        pixelSize: 10
-                        weight: Font.Medium
+                        pixelSize: 9
+                        weight: Font.Bold
                     }
                 }
             }
 
-            // Dynamic Window Title (OSC 0/2)
-            Text {
-                text: root.activeBridge ? root.activeBridge.windowTitle : "Tinexus Terminal"
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
-                horizontalAlignment: Text.AlignHCenter
-                color: root.pal.textPrimary
-                font {
-                    pixelSize: 13
-                    weight: Font.DemiBold
-                    family: "Inter"
-                }
-                anchors {
-                    left: shellBadge.right
-                    leftMargin: 12
-                    right: newTabBtn.left
-                    rightMargin: 8
-                    verticalCenter: parent.verticalCenter
-                }
-            }
-
-            // Compact '+' New Tab Button
-            Rectangle {
-                id: newTabBtn
-                width: 24
-                height: 24
-                radius: 6
-                color: newTabHover.containsMouse ? root.pal.hoverFill : "transparent"
-                Accessible.role: Accessible.Button
-                Accessible.name: "New tab"
-                anchors {
-                    right: windowControls.left
-                    rightMargin: 10
-                    verticalCenter: parent.verticalCenter
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "+"
-                    color: root.pal.textSecondary
-                    font { family: "Inter"; pixelSize: 16; weight: Font.Normal }
-                }
-
-                MouseArea {
-                    id: newTabHover
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.createTab(root.activeBridge ? root.activeBridge.currentDir : "")
-                }
-            }
-
-            WindowControls {
-                id: windowControls
-                targetWindow: root
-                isDark: root.isDark
-                accentIndex: root.activeBridge ? root.activeBridge.accentIndex : 0
-                z: 5
-                anchors {
-                    right: parent.right
-                    rightMargin: 12
-                    verticalCenter: parent.verticalCenter
-                }
-            }
-
-            Rectangle {
-                height: 1
-                color: root.pal.borderHairline
-                anchors {
-                    left: parent.left
-                    right: parent.right
-                    bottom: parent.bottom
-                }
-            }
-        }
-
-        // Compact Tab Strip (shown only when 2+ tabs exist)
-        Rectangle {
-            id: tabStrip
-            width: parent.width
-            height: root.tabs.length > 1 ? 30 : 0
-            visible: root.tabs.length > 1
-            color: root.pal.bgSidebar
-            clip: true
-            anchors.top: headerBar.bottom
-
+            // Integrated Tab Strip (only visible with 2+ tabs)
             Row {
+                id: tabBarRow
+                visible: root.multiTab
                 spacing: 4
                 anchors {
                     left: parent.left
-                    right: parent.right
-                    verticalCenter: parent.verticalCenter
-                    leftMargin: 8
+                    leftMargin: 10
+                    right: rightHeaderActions.left
                     rightMargin: 8
+                    verticalCenter: parent.verticalCenter
                 }
 
                 Repeater {
@@ -394,22 +349,43 @@ Window {
                         required property string tabTitle
                         required property bool running
                         readonly property bool isSel: tabPill.tabIdx === root.activeTabIndex
-                        width: Math.max(96, Math.min(220, (tabStrip.width - 24) / Math.max(1, root.tabs.length) - 4))
-                        height: 22
-                        radius: 6
-                        color: tabPill.isSel ? root.pal.bgCanvas : (tabMouse.containsMouse ? root.pal.hoverFill : "transparent")
+                        readonly property real availW: Math.max(80, tabBarRow.width - (Math.max(1, root.tabs.length) - 1) * 4)
+                        width: Math.max(92, Math.min(220, availW / Math.max(1, root.tabs.length)))
+                        height: 28
+                        radius: 8
+                        color: tabPill.isSel
+                               ? root.pal.bgCanvas
+                               : (tabMouse.containsMouse ? root.pal.hoverFill : "transparent")
                         border.color: tabPill.isSel ? root.pal.borderHairline : "transparent"
                         border.width: tabPill.isSel ? 1 : 0
+
+                        // Subtle active underline indicator
+                        Rectangle {
+                            visible: tabPill.isSel
+                            width: 18
+                            height: 2
+                            radius: 1
+                            color: root.acc.primary
+                            anchors {
+                                bottom: parent.bottom
+                                bottomMargin: 1
+                                horizontalCenter: parent.horizontalCenter
+                            }
+                        }
 
                         Text {
                             text: tabPill.tabTitle
                             textFormat: Text.PlainText
                             elide: Text.ElideMiddle
                             color: tabPill.isSel ? root.pal.textPrimary : root.pal.textSecondary
-                            font { family: "Inter"; pixelSize: 11; weight: tabPill.isSel ? Font.Medium : Font.Normal }
+                            font {
+                                family: "Inter"
+                                pixelSize: 12
+                                weight: tabPill.isSel ? Font.Medium : Font.Normal
+                            }
                             anchors {
                                 left: parent.left
-                                leftMargin: 8
+                                leftMargin: 10
                                 right: tabCloseBtn.left
                                 rightMargin: 4
                                 verticalCenter: parent.verticalCenter
@@ -426,14 +402,17 @@ Window {
 
                         Rectangle {
                             id: tabCloseBtn
-                            width: 16
-                            height: 16
-                            radius: 8
+                            width: 18
+                            height: 18
+                            radius: 9
+                            visible: tabPill.isSel || tabMouse.containsMouse || closeTabMouse.containsMouse
                             color: closeTabMouse.containsMouse ? root.pal.hoverFill : "transparent"
                             z: 2
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Close tab"
                             anchors {
                                 right: parent.right
-                                rightMargin: 3
+                                rightMargin: 5
                                 verticalCenter: parent.verticalCenter
                             }
 
@@ -441,7 +420,7 @@ Window {
                                 anchors.centerIn: parent
                                 text: "×"
                                 color: root.pal.textSecondary
-                                font { family: "Inter"; pixelSize: 12 }
+                                font { family: "Inter"; pixelSize: 13 }
                             }
 
                             MouseArea {
@@ -456,9 +435,166 @@ Window {
                 }
             }
 
+            // Centered Live Title (single-tab mode only)
+            Text {
+                visible: !root.multiTab
+                text: root.shortTabTitle(root.activeBridge ? root.activeBridge.windowTitle : "")
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+                horizontalAlignment: Text.AlignHCenter
+                color: root.pal.textPrimary
+                font {
+                    family: "Inter"
+                    pixelSize: 12
+                    weight: Font.Medium
+                }
+                anchors {
+                    left: brandGlyph.right
+                    leftMargin: 12
+                    right: rightHeaderActions.left
+                    rightMargin: 12
+                    verticalCenter: parent.verticalCenter
+                }
+            }
+
+            // Right Header Actions (Zoom Pill only when zoomed, Search, New Tab, Window Controls)
+            Row {
+                id: rightHeaderActions
+                spacing: 4
+                z: 5
+                anchors {
+                    right: parent.right
+                    rightMargin: 12
+                    verticalCenter: parent.verticalCenter
+                }
+
+                // Zoom Indicator (hidden at default size; click to reset)
+                Rectangle {
+                    visible: root.isZoomed
+                    width: zoomText.implicitWidth + 12
+                    height: 22
+                    radius: 6
+                    color: zoomHover.containsMouse ? root.pal.hoverFill : root.acc.selected_tint
+                    border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.30)
+                    border.width: 1
+                    anchors.verticalCenter: parent.verticalCenter
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Reset zoom"
+
+                    Text {
+                        id: zoomText
+                        anchors.centerIn: parent
+                        text: root.activeBridge ? (root.activeBridge.fontSize + "pt") : ""
+                        textFormat: Text.PlainText
+                        color: root.acc.primary
+                        font { family: "JetBrains Mono"; pixelSize: 10; weight: Font.Medium }
+                    }
+
+                    MouseArea {
+                        id: zoomHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (root.activeBridge) root.activeBridge.zoomReset();
+                            if (root.activeCanvas) root.activeCanvas.forceActiveFocus();
+                        }
+                    }
+                }
+
+                // Search Button (Ctrl+Shift+F)
+                Rectangle {
+                    width: 26
+                    height: 26
+                    radius: 7
+                    color: (root.searchOpen || searchBtnHover.containsMouse) ? root.pal.hoverFill : "transparent"
+                    anchors.verticalCenter: parent.verticalCenter
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Search terminal"
+
+                    // Minimal vector magnifier
+                    Item {
+                        width: 12
+                        height: 12
+                        anchors.centerIn: parent
+                        Rectangle {
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: "transparent"
+                            border.color: root.searchOpen ? root.acc.primary : root.pal.textSecondary
+                            border.width: 1.4
+                            x: 1
+                            y: 1
+                        }
+                        Rectangle {
+                            width: 4.5
+                            height: 1.4
+                            radius: 0.7
+                            color: root.searchOpen ? root.acc.primary : root.pal.textSecondary
+                            rotation: 45
+                            x: 7.5
+                            y: 8.5
+                        }
+                    }
+
+                    MouseArea {
+                        id: searchBtnHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (root.searchOpen) root.closeSearch();
+                            else root.openSearch();
+                        }
+                    }
+                }
+
+                // New Tab Button (Ctrl+Shift+T)
+                Rectangle {
+                    width: 26
+                    height: 26
+                    radius: 7
+                    color: newTabHover.containsMouse ? root.pal.hoverFill : "transparent"
+                    anchors.verticalCenter: parent.verticalCenter
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "New tab"
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "+"
+                        color: root.pal.textSecondary
+                        font { family: "Inter"; pixelSize: 16; weight: Font.Normal }
+                    }
+
+                    MouseArea {
+                        id: newTabHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.createTab(root.activeBridge ? root.activeBridge.currentDir : "")
+                    }
+                }
+
+                Item {
+                    width: 4
+                    height: 1
+                }
+
+                WindowControls {
+                    id: windowControls
+                    targetWindow: root
+                    isDark: root.isDark
+                    accentIndex: root.activeBridge ? root.activeBridge.accentIndex : 0
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            // Ultra-subtle hairline divider
             Rectangle {
                 height: 1
                 color: root.pal.borderHairline
+                opacity: root.multiTab ? 1.0 : 0.65
                 anchors {
                     left: parent.left
                     right: parent.right
@@ -471,16 +607,33 @@ Window {
         Item {
             id: canvasHost
             anchors {
-                top: tabStrip.bottom
+                top: headerBar.bottom
                 bottom: parent.bottom
                 left: parent.left
                 right: parent.right
-                margins: 2
+                leftMargin: 2
+                rightMargin: 2
+                bottomMargin: 2
             }
 
             Item {
                 id: tabHost
                 anchors.fill: parent
+            }
+
+            // Subtle scrollback indicator line at top edge when scrolled up
+            Rectangle {
+                height: 2
+                color: root.acc.primary
+                opacity: (root.activeBridge && root.activeBridge.scrollOffset > 0) ? 0.65 : 0.0
+                visible: opacity > 0.01
+                z: 12
+                Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                anchors {
+                    top: parent.top
+                    left: parent.left
+                    right: parent.right
+                }
             }
 
             // Visual Bell Overlay
@@ -495,11 +648,11 @@ Window {
             // Floating Scrollback Search Bar (Ctrl+Shift+F)
             Rectangle {
                 id: searchBar
-                width: 310
-                height: 36
-                radius: 10
+                width: 320
+                height: 38
+                radius: 11
                 color: root.pal.bgCard
-                border.color: root.pal.borderHairline
+                border.color: searchInput.activeFocus ? root.acc.primary : root.pal.borderHairline
                 border.width: 1
                 visible: root.searchOpen
                 z: 25
@@ -516,27 +669,42 @@ Window {
                         left: parent.left
                         right: parent.right
                         verticalCenter: parent.verticalCenter
-                        leftMargin: 10
+                        leftMargin: 12
                         rightMargin: 8
                     }
 
-                    TextInput {
-                        id: searchInput
+                    Item {
                         width: 142
-                        color: root.pal.textPrimary
-                        selectionColor: root.acc.primary
-                        clip: true
-                        font { family: "Inter"; pixelSize: 12 }
+                        height: 22
                         anchors.verticalCenter: parent.verticalCenter
-                        onTextChanged: {
-                            if (root.activeBridge) {
-                                root.activeBridge.search(text, root.searchCaseSensitive);
+
+                        Text {
+                            anchors.fill: parent
+                            verticalAlignment: Text.AlignVCenter
+                            text: "Search..."
+                            color: root.pal.textDisabled
+                            visible: searchInput.text.length === 0
+                            font { family: "Inter"; pixelSize: 12 }
+                        }
+
+                        TextInput {
+                            id: searchInput
+                            anchors.fill: parent
+                            verticalAlignment: Text.AlignVCenter
+                            color: root.pal.textPrimary
+                            selectionColor: root.acc.primary
+                            clip: true
+                            font { family: "Inter"; pixelSize: 12 }
+                            onTextChanged: {
+                                if (root.activeBridge) {
+                                    root.activeBridge.search(text, root.searchCaseSensitive);
+                                }
                             }
+                            Keys.onReturnPressed: {
+                                if (root.activeBridge) root.activeBridge.prevSearchMatch();
+                            }
+                            Keys.onEscapePressed: root.closeSearch()
                         }
-                        Keys.onReturnPressed: {
-                            if (root.activeBridge) root.activeBridge.prevSearchMatch();
-                        }
-                        Keys.onEscapePressed: root.closeSearch()
                     }
 
                     Text {
@@ -544,17 +712,17 @@ Window {
                         horizontalAlignment: Text.AlignRight
                         text: (root.activeBridge && root.activeBridge.searchMatchCount > 0)
                               ? ((root.activeBridge.searchCurrentIndex + 1) + "/" + root.activeBridge.searchMatchCount)
-                              : "0/0"
+                              : (searchInput.text.length > 0 ? "0/0" : "")
                         textFormat: Text.PlainText
                         color: root.pal.textSecondary
-                        font { family: "Inter"; pixelSize: 11 }
+                        font { family: "JetBrains Mono"; pixelSize: 10 }
                         anchors.verticalCenter: parent.verticalCenter
                     }
 
                     Rectangle {
-                        width: 22
-                        height: 22
-                        radius: 5
+                        width: 24
+                        height: 24
+                        radius: 6
                         color: root.searchCaseSensitive ? root.acc.selected_tint : (caseMouse.containsMouse ? root.pal.hoverFill : "transparent")
                         border.color: root.searchCaseSensitive ? root.acc.primary : "transparent"
                         border.width: 1
@@ -578,9 +746,9 @@ Window {
                     }
 
                     Rectangle {
-                        width: 20
-                        height: 22
-                        radius: 5
+                        width: 22
+                        height: 24
+                        radius: 6
                         color: prevMouse.containsMouse ? root.pal.hoverFill : "transparent"
                         anchors.verticalCenter: parent.verticalCenter
                         Text { anchors.centerIn: parent; text: "↑"; color: root.pal.textPrimary; font { pixelSize: 12 } }
@@ -591,9 +759,9 @@ Window {
                     }
 
                     Rectangle {
-                        width: 20
-                        height: 22
-                        radius: 5
+                        width: 22
+                        height: 24
+                        radius: 6
                         color: nextMouse.containsMouse ? root.pal.hoverFill : "transparent"
                         anchors.verticalCenter: parent.verticalCenter
                         Text { anchors.centerIn: parent; text: "↓"; color: root.pal.textPrimary; font { pixelSize: 12 } }
@@ -604,9 +772,9 @@ Window {
                     }
 
                     Rectangle {
-                        width: 20
-                        height: 22
-                        radius: 5
+                        width: 22
+                        height: 24
+                        radius: 6
                         color: closeSearchMouse.containsMouse ? root.pal.hoverFill : "transparent"
                         anchors.verticalCenter: parent.verticalCenter
                         Text { anchors.centerIn: parent; text: "×"; color: root.pal.textSecondary; font { pixelSize: 14 } }
@@ -618,7 +786,7 @@ Window {
                 }
             }
 
-            // Scrollback Track & Draggable Thumb
+            // Sleek Scrollback Track & Draggable Thumb
             Item {
                 id: scrollTrack
                 readonly property int sbSize: root.activeBridge ? root.activeBridge.scrollbackSize : 0
@@ -626,7 +794,7 @@ Window {
                 readonly property int viewRows: root.activeBridge ? root.activeBridge.rows : 24
                 readonly property real totalLines: Math.max(1, sbSize + viewRows)
                 readonly property real thumbRatio: Math.max(0.08, Math.min(1.0, viewRows / totalLines))
-                readonly property real thumbH: Math.max(24, height * thumbRatio)
+                readonly property real thumbH: Math.max(26, height * thumbRatio)
                 readonly property real scrollRangePx: Math.max(1, height - thumbH)
                 readonly property real scrollFrac: sbSize > 0 ? (1.0 - (sbOff / sbSize)) : 1.0
                 width: 10
@@ -644,12 +812,15 @@ Window {
                 HoverHandler { id: scrollHover }
 
                 Rectangle {
-                    width: 4
+                    width: (scrollHover.hovered || scrollDragArea.pressed) ? 5 : 3
                     height: scrollTrack.thumbH
-                    radius: 2
+                    radius: width * 0.5
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: scrollTrack.scrollFrac * scrollTrack.scrollRangePx
-                    color: root.isDark ? Qt.rgba(1, 1, 1, 0.34) : Qt.rgba(0, 0, 0, 0.28)
+                    color: (scrollHover.hovered || scrollDragArea.pressed)
+                           ? root.acc.primary
+                           : (root.isDark ? Qt.rgba(1, 1, 1, 0.30) : Qt.rgba(0, 0, 0, 0.25))
+                    Behavior on width { NumberAnimation { duration: 100 } }
                 }
 
                 MouseArea {
@@ -668,12 +839,12 @@ Window {
                 }
             }
 
-            // Scrollback Jump-to-Bottom Pill
+            // Floating Jump-to-Bottom Pill
             Rectangle {
-                width: jumpRow.implicitWidth + 20
-                height: 26
-                radius: 13
-                color: root.pal.bgCard
+                width: jumpRow.implicitWidth + 22
+                height: 28
+                radius: 14
+                color: jumpHover.containsMouse ? root.pal.bgSidebar : root.pal.bgCard
                 border.color: root.pal.borderHairline
                 border.width: 1
                 visible: root.activeBridge && root.activeBridge.scrollOffset > 0 && !root.shellExited
@@ -682,7 +853,7 @@ Window {
                 Accessible.name: "Jump to latest output"
                 anchors {
                     bottom: parent.bottom
-                    bottomMargin: 12
+                    bottomMargin: 14
                     horizontalCenter: parent.horizontalCenter
                 }
 
@@ -691,13 +862,13 @@ Window {
                     anchors.centerIn: parent
                     spacing: 6
                     Text {
-                        text: "Scrolled up " + (root.activeBridge ? root.activeBridge.scrollOffset : 0) + " lines"
+                        text: (root.activeBridge ? root.activeBridge.scrollOffset : 0) + " lines up"
                         textFormat: Text.PlainText
                         color: root.pal.textSecondary
                         font { family: "Inter"; pixelSize: 11 }
                     }
                     Text {
-                        text: "Bottom"
+                        text: "Jump to bottom ↓"
                         textFormat: Text.PlainText
                         color: root.acc.primary
                         font { family: "Inter"; pixelSize: 11; weight: Font.DemiBold }
@@ -705,7 +876,9 @@ Window {
                 }
 
                 MouseArea {
+                    id: jumpHover
                     anchors.fill: parent
+                    hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         if (root.activeBridge) root.activeBridge.resetScroll();
@@ -723,14 +896,14 @@ Window {
                 onPressed: root.closeContextMenu()
             }
 
-            // Right-Click Context Menu
+            // Modern Grouped Right-Click Context Menu
             Rectangle {
                 id: ctxMenu
                 x: root.menuX
                 y: root.menuY
-                width: 196
+                width: 212
                 height: ctxCol.implicitHeight + 12
-                radius: 10
+                radius: 11
                 color: root.pal.bgCard
                 border.color: root.pal.borderHairline
                 border.width: 1
@@ -752,67 +925,89 @@ Window {
                     Repeater {
                         model: menuModel
 
-                        delegate: Rectangle {
+                        delegate: Item {
                             id: menuRow
+                            required property bool isSep
                             required property string label
                             required property string shortcut
                             required property string actionId
                             readonly property bool itemEnabled: {
+                                if (menuRow.isSep) return false;
                                 if (menuRow.actionId === "copy") return root.activeCanvas ? root.activeCanvas.hasSelection : false;
                                 if (menuRow.actionId === "paste") return root.activeBridge ? root.activeBridge.shellRunning : false;
-                                if (menuRow.actionId === "zoomReset") return root.activeBridge ? root.activeBridge.fontSize !== 10 : false;
+                                if (menuRow.actionId === "zoomReset") return root.isZoomed;
                                 return true;
                             }
                             width: ctxCol.width
-                            height: 28
-                            radius: 6
-                            color: (itemHover.containsMouse && menuRow.itemEnabled) ? root.pal.hoverFill : "transparent"
-                            Accessible.role: Accessible.MenuItem
-                            Accessible.name: menuRow.label
+                            height: menuRow.isSep ? 9 : 28
 
-                            Text {
-                                text: menuRow.label
-                                textFormat: Text.PlainText
-                                color: menuRow.itemEnabled ? root.pal.textPrimary : root.pal.textDisabled
-                                font { family: "Inter"; pixelSize: 12 }
+                            Rectangle {
+                                visible: menuRow.isSep
+                                height: 1
+                                color: root.pal.borderHairline
                                 anchors {
                                     left: parent.left
-                                    leftMargin: 10
-                                    verticalCenter: parent.verticalCenter
-                                }
-                            }
-
-                            Text {
-                                visible: menuRow.shortcut !== ""
-                                text: menuRow.shortcut
-                                textFormat: Text.PlainText
-                                color: root.pal.textSecondary
-                                font { family: "Inter"; pixelSize: 10 }
-                                anchors {
                                     right: parent.right
-                                    rightMargin: 10
+                                    leftMargin: 8
+                                    rightMargin: 8
                                     verticalCenter: parent.verticalCenter
                                 }
                             }
 
-                            MouseArea {
-                                id: itemHover
+                            Rectangle {
+                                visible: !menuRow.isSep
                                 anchors.fill: parent
-                                hoverEnabled: true
-                                enabled: menuRow.itemEnabled
-                                cursorShape: menuRow.itemEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: {
-                                    root.closeContextMenu();
-                                    if (menuRow.actionId === "copy" && root.activeCanvas) root.activeCanvas.copySelection();
-                                    else if (menuRow.actionId === "paste" && root.activeBridge) root.activeBridge.pasteFromClipboard(false);
-                                    else if (menuRow.actionId === "selectAll" && root.activeCanvas) root.activeCanvas.selectAll();
-                                    else if (menuRow.actionId === "find") root.openSearch();
-                                    else if (menuRow.actionId === "clear") {
-                                        if (root.activeBridge) root.activeBridge.clearScrollback();
-                                        if (root.activeCanvas) root.activeCanvas.clearSelection();
-                                    } else if (menuRow.actionId === "zoomReset" && root.activeBridge) root.activeBridge.zoomReset();
-                                    else if (menuRow.actionId === "newTab") root.createTab(root.activeBridge ? root.activeBridge.currentDir : "");
-                                    else if (menuRow.actionId === "newWin" && root.activeBridge) root.activeBridge.openNewWindow();
+                                radius: 7
+                                color: (itemHover.containsMouse && menuRow.itemEnabled) ? root.pal.hoverFill : "transparent"
+                                Accessible.role: Accessible.MenuItem
+                                Accessible.name: menuRow.label
+
+                                Text {
+                                    text: menuRow.label
+                                    textFormat: Text.PlainText
+                                    color: menuRow.itemEnabled ? root.pal.textPrimary : root.pal.textDisabled
+                                    font { family: "Inter"; pixelSize: 12 }
+                                    anchors {
+                                        left: parent.left
+                                        leftMargin: 10
+                                        verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                Text {
+                                    visible: menuRow.shortcut !== ""
+                                    text: menuRow.shortcut
+                                    textFormat: Text.PlainText
+                                    color: root.pal.textSecondary
+                                    font { family: "JetBrains Mono"; pixelSize: 10 }
+                                    anchors {
+                                        right: parent.right
+                                        rightMargin: 10
+                                        verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: itemHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: menuRow.itemEnabled
+                                    cursorShape: menuRow.itemEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        root.closeContextMenu();
+                                        if (menuRow.actionId === "copy" && root.activeCanvas) root.activeCanvas.copySelection();
+                                        else if (menuRow.actionId === "paste" && root.activeBridge) root.activeBridge.pasteFromClipboard(false);
+                                        else if (menuRow.actionId === "selectAll" && root.activeCanvas) root.activeCanvas.selectAll();
+                                        else if (menuRow.actionId === "find") root.openSearch();
+                                        else if (menuRow.actionId === "clear") {
+                                            if (root.activeBridge) root.activeBridge.clearScrollback();
+                                            if (root.activeCanvas) root.activeCanvas.clearSelection();
+                                        } else if (menuRow.actionId === "zoomIn" && root.activeBridge) root.activeBridge.zoomIn();
+                                        else if (menuRow.actionId === "zoomOut" && root.activeBridge) root.activeBridge.zoomOut();
+                                        else if (menuRow.actionId === "zoomReset" && root.activeBridge) root.activeBridge.zoomReset();
+                                        else if (menuRow.actionId === "newTab") root.createTab(root.activeBridge ? root.activeBridge.currentDir : "");
+                                        else if (menuRow.actionId === "newWin" && root.activeBridge) root.activeBridge.openNewWindow();
+                                    }
                                 }
                             }
                         }
@@ -820,7 +1015,7 @@ Window {
                 }
             }
 
-            // Inline Process Exited Banner with Restart / Close Actions
+            // Error Exit Banner (only shown on non-zero exit; normal exit closes automatically)
             Rectangle {
                 id: exitBanner
                 width: exitRow.implicitWidth + 24
@@ -829,7 +1024,7 @@ Window {
                 color: root.pal.bgCard
                 border.color: Qt.rgba(root.pal.error.r, root.pal.error.g, root.pal.error.b, 0.50)
                 border.width: 1
-                opacity: root.shellExited ? 1.0 : 0.0
+                opacity: (root.shellExited && root.activeBridge && root.activeBridge.exitCode > 0) ? 1.0 : 0.0
                 visible: opacity > 0.01
                 z: 20
                 Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -847,7 +1042,7 @@ Window {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: (root.activeBridge && root.activeBridge.exitCode > 0)
-                              ? qsTr("Session exited (code %1)").arg(root.activeBridge.exitCode)
+                              ? qsTr("Exited with code %1").arg(root.activeBridge.exitCode)
                               : qsTr("Session exited")
                         textFormat: Text.PlainText
                         color: root.pal.error
