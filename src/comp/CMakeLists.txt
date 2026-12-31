@@ -14,6 +14,7 @@ add_executable(tinexus-comp
     server/global_registry.cpp
     server/surface_tree.cpp
     backend/wlroots_backend.cpp
+    backend/wlroots_splash.cpp
     backend/wlroots_touchpad.cpp
     backend/wlroots_runtime_env.cpp
     surface/surface_state.cpp
@@ -70,7 +71,8 @@ target_compile_definitions(tinexus-comp PRIVATE WLR_USE_UNSTABLE=1)
 # Legacy monolith left untouched during public-readiness cleanup; isolate its pre-existing warnings so -Werror works cleanly elsewhere.
 set_source_files_properties(backend/wlroots_backend.cpp
     backend/wlroots_runtime_env.cpp
-    backend/wlroots_touchpad.cpp PROPERTIES
+    backend/wlroots_touchpad.cpp
+    backend/wlroots_splash.cpp PROPERTIES
     COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-double-promotion;-Wno-extra"
 )
 
