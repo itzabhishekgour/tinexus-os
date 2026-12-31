@@ -188,7 +188,7 @@ def clean_header_tail(header: str) -> str:
     if not h:
         return ""
     cut = -1
-    for sep in (";", "}"):
+    for sep in (";", "}", "{"):
         idx = h.rfind(sep)
         if idx > cut:
             cut = idx
