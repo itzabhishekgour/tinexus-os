@@ -500,9 +500,49 @@ private slots:
             return best;
         };
 
+        auto waitForViewFade = [&](int expectedMode) {
+            const QStringList viewPrefixes{
+                QStringLiteral("FilesGridView"),
+                QStringLiteral("FilesListView"),
+                QStringLiteral("FilesColumnView"),
+                QStringLiteral("FilesGalleryView"),
+            };
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed() < 1000) {
+                QTest::qWait(15);
+                int found = 0;
+                bool settled = true;
+                std::vector<QQuickItem*> stack{win->contentItem()};
+                while (!stack.empty()) {
+                    QQuickItem* it = stack.back();
+                    stack.pop_back();
+                    if (!it) continue;
+                    const QString cls = QString::fromLatin1(it->metaObject()->className());
+                    for (int i = 0; i < viewPrefixes.size(); ++i) {
+                        if (cls.startsWith(viewPrefixes[i])) {
+                            ++found;
+                            const qreal op = it->opacity();
+                            if (i == expectedMode) {
+                                if (op < 0.99 || !it->isVisible()) settled = false;
+                            } else {
+                                if (op > 0.01) settled = false;
+                            }
+                            break;
+                        }
+                    }
+                    for (QQuickItem* ch : it->childItems()) stack.push_back(ch);
+                }
+                if (found == viewPrefixes.size() && settled) {
+                    return;
+                }
+            }
+            QFAIL(qPrintable(QStringLiteral("Timed out waiting for view mode %1 fade to settle").arg(expectedMode)));
+        };
+
         // 1. Grid View: vertical wheel (mouse angleDelta AND touchpad pixelDelta).
         bridge.setViewMode(0);
-        QTest::qWait(150);
+        waitForViewFade(0);
         QQuickItem* grid = findFlickable(QStringLiteral("QQuickGridView"), false);
         QVERIFY2(grid != nullptr, "Visible overflowing GridView not found");
         const qreal g0 = grid->property("contentY").toReal();
@@ -515,7 +555,7 @@ private slots:
 
         // 2. List View: vertical wheel over list row.
         bridge.setViewMode(1);
-        QTest::qWait(150);
+        waitForViewFade(1);
         QQuickItem* list = findFlickable(QStringLiteral("QQuickListView"), false);
         QVERIFY2(list != nullptr, "Visible overflowing ListView not found");
         const qreal l0 = list->property("contentY").toReal();
@@ -525,7 +565,7 @@ private slots:
 
         // 3. Column View: vertical wheel inside first column.
         bridge.setViewMode(2);
-        QTest::qWait(150);
+        waitForViewFade(2);
         QQuickItem* colList = findFlickable(QStringLiteral("QQuickListView"), false);
         QVERIFY2(colList != nullptr, "Visible overflowing Column ListView not found");
         const qreal c0 = colList->property("contentY").toReal();
@@ -535,7 +575,7 @@ private slots:
 
         // 4. Gallery View: vertical wheel scrolls horizontal thumbnail strip.
         bridge.setViewMode(3);
-        QTest::qWait(150);
+        waitForViewFade(3);
         QQuickItem* gal = findFlickable(QStringLiteral("QQuickListView"), true);
         QVERIFY2(gal != nullptr, "Visible overflowing Gallery ListView not found");
         const qreal x0 = gal->property("contentX").toReal();
