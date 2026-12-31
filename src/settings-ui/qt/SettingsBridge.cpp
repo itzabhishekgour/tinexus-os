@@ -93,6 +93,10 @@ void SettingsBridge::initControllers() {
     connect(m_network.get(), &NetworkController::savedWifiNetworksChanged, this, &SettingsBridge::savedWifiNetworksChanged);
     connect(m_network.get(), &NetworkController::wifiDetailsChanged, this, &SettingsBridge::wifiDetailsChanged);
     connect(m_network.get(), &NetworkController::askToJoinModeChanged, this, &SettingsBridge::askToJoinModeChanged);
+    connect(m_network.get(), &NetworkController::proxyStateChanged, this, &SettingsBridge::proxyStateChanged);
+    connect(m_network.get(), &NetworkController::proxyTestHostChanged, this, &SettingsBridge::proxyTestHostChanged);
+    connect(m_network.get(), &NetworkController::proxyTestChanged, this, &SettingsBridge::proxyTestChanged);
+    connect(m_network.get(), &NetworkController::proxyApplyChanged, this, &SettingsBridge::proxyApplyChanged);
     connect(m_network.get(), &NetworkController::toastRequested, this, &SettingsBridge::toastNotification);
     connect(m_network.get(), &NetworkController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
 

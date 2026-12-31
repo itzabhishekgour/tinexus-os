@@ -220,6 +220,63 @@ static void load_compositor_env_vars(const fs::path& runtime_dir) {
     apply_file(runtime_dir / "env");
 }
 
+static void load_system_proxy_env_vars() {
+    const fs::path env_file("/etc/environment.d/95-tinexus-proxy.conf");
+    struct stat st{};
+    if (::lstat(env_file.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+        return;
+    }
+    int fd = ::open(env_file.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return;
+    std::string content;
+    char buf[1024];
+    ssize_t n = 0;
+    while ((n = ::read(fd, buf, sizeof(buf))) > 0) {
+        if (content.size() + static_cast<size_t>(n) > 16384) {
+            ::close(fd);
+            return;
+        }
+        content.append(buf, static_cast<size_t>(n));
+    }
+    ::close(fd);
+
+    std::istringstream in(content);
+    std::string line;
+    if (!std::getline(in, line)) return;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line != "# Managed by Tinexus Settings (tinexus-proxy-admin)") return;
+
+    auto is_allowed_key = [](const std::string& k) {
+        return k == "http_proxy" || k == "HTTP_PROXY" ||
+               k == "https_proxy" || k == "HTTPS_PROXY" ||
+               k == "no_proxy" || k == "NO_PROXY";
+    };
+    auto is_safe_value = [](const std::string& v) {
+        if (v.empty() || v.size() > 2048) return false;
+        for (char ch : v) {
+            const unsigned char c = static_cast<unsigned char>(ch);
+            if (c <= 0x20 || c == 0x7f) return false;
+            if (c == '"' || c == '\'' || c == '\\' || c == '$' ||
+                c == '`' || c == ';' || c == '&' || c == '|' || c == '@') {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line.front() == '#') continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = line.substr(0, eq);
+        const std::string val = line.substr(eq + 1);
+        if (is_allowed_key(key) && is_safe_value(val)) {
+            setenv(key.c_str(), val.c_str(), 1);
+        }
+    }
+}
+
 static bool wait_for_display_ready(const fs::path& runtime_dir, int timeout_ms = 5000) {
     auto start = std::chrono::steady_clock::now();
     const fs::path user_display = runtime_dir / "tinexus" / "display";
@@ -468,8 +525,9 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Export Wayland/XWayland/XDG/Audio environment to D-Bus activation & systemd --user for Portals / Firefox / Chrome
+    // Export Wayland/XWayland/XDG/Audio/Proxy environment to D-Bus activation & systemd --user for Portals / Firefox / Chrome
     load_compositor_env_vars(runtime_dir);
+    load_system_proxy_env_vars();
     if (fs::exists("/usr/bin/dbus-update-activation-environment")) {
         auto sync_activation_env = [](bool with_systemd) {
             std::vector<const char*> args;
@@ -495,6 +553,10 @@ int main(int argc, char* argv[]) {
             if (gk_ctrl && *gk_ctrl) args.push_back("GNOME_KEYRING_CONTROL");
             const char* ssh_sock = std::getenv("SSH_AUTH_SOCK");
             if (ssh_sock && *ssh_sock) args.push_back("SSH_AUTH_SOCK");
+            for (const char* pvar : {"http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY"}) {
+                const char* pv = std::getenv(pvar);
+                if (pv && *pv) args.push_back(pvar);
+            }
             args.push_back(nullptr);
 
             pid_t pid = fork();

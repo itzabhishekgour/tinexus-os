@@ -3,6 +3,7 @@
 
 #include "AsyncUiDispatch.hpp"
 #include <QObject>
+#include <QProcess>
 #include <QString>
 #include <QVariant>
 #include <QVariantList>
@@ -31,6 +32,19 @@ class NetworkController : public QObject {
     Q_PROPERTY(QString wifiMac READ wifiMac NOTIFY wifiDetailsChanged)
     Q_PROPERTY(QVariantMap wifiDetails READ wifiDetails NOTIFY wifiDetailsChanged)
     Q_PROPERTY(int askToJoinMode READ askToJoinMode WRITE setAskToJoinMode NOTIFY askToJoinModeChanged)
+    Q_PROPERTY(QString proxyMode READ proxyMode NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyHttpHost READ proxyHttpHost NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyHttpPort READ proxyHttpPort NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyHttpsHost READ proxyHttpsHost NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyHttpsPort READ proxyHttpsPort NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyBypass READ proxyBypass NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyTestHost READ proxyTestHost NOTIFY proxyTestHostChanged)
+    Q_PROPERTY(bool proxyTesting READ proxyTesting NOTIFY proxyTestChanged)
+    Q_PROPERTY(QString proxyTestResult READ proxyTestResult NOTIFY proxyTestChanged)
+    Q_PROPERTY(bool proxyTestOk READ proxyTestOk NOTIFY proxyTestChanged)
+    Q_PROPERTY(bool proxyApplying READ proxyApplying NOTIFY proxyApplyChanged)
+    Q_PROPERTY(QString proxyStatusMessage READ proxyStatusMessage NOTIFY proxyApplyChanged)
+    Q_PROPERTY(QString proxyValidationError READ proxyValidationError NOTIFY proxyApplyChanged)
 
 public:
     explicit NetworkController(QObject* parent = nullptr);
@@ -54,6 +68,19 @@ public:
     QString wifiMac() const { return m_wifiMac; }
     QVariantMap wifiDetails() const { return m_wifiDetails; }
     int askToJoinMode() const { return m_askToJoinMode; }
+    QString proxyMode() const { return m_proxyMode; }
+    QString proxyHttpHost() const { return m_proxyHttpHost; }
+    QString proxyHttpPort() const { return m_proxyHttpPort; }
+    QString proxyHttpsHost() const { return m_proxyHttpsHost; }
+    QString proxyHttpsPort() const { return m_proxyHttpsPort; }
+    QString proxyBypass() const { return m_proxyBypass; }
+    QString proxyTestHost() const { return m_proxyTestHost; }
+    bool proxyTesting() const { return m_proxyTesting; }
+    QString proxyTestResult() const { return m_proxyTestResult; }
+    bool proxyTestOk() const { return m_proxyTestOk; }
+    bool proxyApplying() const { return m_proxyApplying; }
+    QString proxyStatusMessage() const { return m_proxyStatusMessage; }
+    QString proxyValidationError() const { return m_proxyValidationError; }
 
 public slots:
     void setWifiEnabled(bool enabled);
@@ -67,6 +94,20 @@ public slots:
     void disconnectEthernet(const QString& device);
     void refreshNetworkInterfaces();
     void pollWifiStatus();
+    void reloadProxyConfig();
+    void clearProxyTestResult();
+    void testProxyConnection(const QString& mode,
+                             const QString& httpHost,
+                             const QString& httpPort,
+                             const QString& httpsHost,
+                             const QString& httpsPort,
+                             const QString& bypass);
+    void applyProxyConfig(const QString& mode,
+                          const QString& httpHost,
+                          const QString& httpPort,
+                          const QString& httpsHost,
+                          const QString& httpsPort,
+                          const QString& bypass);
 
 signals:
     void wifiEnabledChanged();
@@ -84,6 +125,10 @@ signals:
     void savedWifiNetworksChanged();
     void wifiDetailsChanged();
     void askToJoinModeChanged();
+    void proxyStateChanged();
+    void proxyTestHostChanged();
+    void proxyTestChanged();
+    void proxyApplyChanged();
     void toastRequested(const QString& message, bool isError);
     void settingModified(const QString& key, const QVariant& value);
 
@@ -107,6 +152,22 @@ private:
     int m_lastBars{0};
     QVariantList m_lastWifiNets;
     int m_pollTick{0};
+    QString m_proxyMode{QStringLiteral("off")};
+    QString m_proxyHttpHost;
+    QString m_proxyHttpPort;
+    QString m_proxyHttpsHost;
+    QString m_proxyHttpsPort;
+    QString m_proxyBypass;
+    QString m_proxyTestHost{QStringLiteral("apt.tinexus.in")};
+    bool m_proxyTesting{false};
+    uint64_t m_proxyTestGeneration{0};
+    QString m_proxyTestResult;
+    bool m_proxyTestOk{false};
+    bool m_proxyApplying{false};
+    bool m_pendingOffApply{false};
+    QString m_proxyStatusMessage;
+    QString m_proxyValidationError;
+    QProcess m_proxyProcess;
     std::shared_ptr<AsyncUiDispatch> m_uiDispatch{std::make_shared<AsyncUiDispatch>(this)};
 };
 

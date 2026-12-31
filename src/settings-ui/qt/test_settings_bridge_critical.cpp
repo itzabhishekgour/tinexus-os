@@ -269,6 +269,77 @@ int runAsyncSafetyTest() {
     return 0;
 }
 
+int runProxyTestStateTest() {
+    SettingsBridge bridge;
+    int stateChangedCount = 0;
+    QObject::connect(&bridge, &SettingsBridge::proxyStateChanged, [&]() {
+        ++stateChangedCount;
+    });
+
+    // 1. Clicking Test Connection in Manual mode MUST NOT emit proxyStateChanged()
+    //    (otherwise NetworkPage resets draftMode/inputs back to saved config "off").
+    bridge.testProxyConnection(
+        QStringLiteral("manual"),
+        QStringLiteral("127.0.0.1"),
+        QStringLiteral("1"),
+        QString(),
+        QString(),
+        QString());
+    if (stateChangedCount != 0) {
+        return failDetail(QStringLiteral("testProxyConnection emitted proxyStateChanged %1 time(s)").arg(stateChangedCount));
+    }
+    if (bridge.proxyTestResult().isEmpty()) {
+        return fail("expected in-progress test result message");
+    }
+
+    // 2. Clearing while in-flight must clear immediately AND prevent the stale thread result from appearing.
+    bridge.clearProxyTestResult();
+    if (!bridge.proxyTestResult().isEmpty() || bridge.proxyTestOk() || !bridge.proxyValidationError().isEmpty()) {
+        return fail("clearProxyTestResult did not clear state immediately");
+    }
+    for (int i = 0; i < 40; ++i) {
+        QCoreApplication::processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    if (!bridge.proxyTestResult().isEmpty() || bridge.proxyTesting()) {
+        return failDetail(QStringLiteral("stale in-flight test result leaked after clear: %1").arg(bridge.proxyTestResult()));
+    }
+
+    // 3. Invalid input populates validation/test error, then clearProxyTestResult removes both.
+    bridge.testProxyConnection(
+        QStringLiteral("manual"),
+        QStringLiteral("http://bad"),
+        QStringLiteral("3128"),
+        QString(),
+        QString(),
+        QString());
+    if (bridge.proxyValidationError().isEmpty() || bridge.proxyTestResult().isEmpty()) {
+        return fail("expected validation/test error for invalid host");
+    }
+    if (stateChangedCount != 0) {
+        return fail("invalid testProxyConnection emitted proxyStateChanged");
+    }
+    bridge.clearProxyTestResult();
+    if (!bridge.proxyValidationError().isEmpty() || !bridge.proxyTestResult().isEmpty()) {
+        return fail("clearProxyTestResult failed to clear validation/test error");
+    }
+
+    // 4. In Off mode, testProxyConnection leaves test result empty (no old result shown).
+    bridge.testProxyConnection(
+        QStringLiteral("off"),
+        QString(),
+        QString(),
+        QString(),
+        QString(),
+        QString());
+    if (!bridge.proxyTestResult().isEmpty()) {
+        return fail("Off mode should not produce a proxy test result");
+    }
+
+    std::cout << "PASS: proxy-test-state (0 proxyStateChanged on Test, immediate+in-flight clear OK, Off mode empty)\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -287,5 +358,6 @@ int main(int argc, char* argv[]) {
     if (mode == QStringLiteral("toml-scoping")) return runTomlScopingTest(cfgPath);
     if (mode == QStringLiteral("load-no-rewrite")) return runLoadNoRewriteTest(cfgPath);
     if (mode == QStringLiteral("async-safety")) return runAsyncSafetyTest();
+    if (mode == QStringLiteral("proxy-test-state")) return runProxyTestStateTest();
     return fail("unknown mode");
 }

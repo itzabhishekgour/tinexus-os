@@ -114,6 +114,19 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(QString wifiMac READ wifiMac NOTIFY wifiDetailsChanged)
     Q_PROPERTY(QVariantMap wifiDetails READ wifiDetails NOTIFY wifiDetailsChanged)
     Q_PROPERTY(int askToJoinMode READ askToJoinMode WRITE setAskToJoinMode NOTIFY askToJoinModeChanged)
+    Q_PROPERTY(QString proxyMode READ proxyMode NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyHttpHost READ proxyHttpHost NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyHttpPort READ proxyHttpPort NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyHttpsHost READ proxyHttpsHost NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyHttpsPort READ proxyHttpsPort NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyBypass READ proxyBypass NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyTestHost READ proxyTestHost NOTIFY proxyTestHostChanged)
+    Q_PROPERTY(bool proxyTesting READ proxyTesting NOTIFY proxyTestChanged)
+    Q_PROPERTY(QString proxyTestResult READ proxyTestResult NOTIFY proxyTestChanged)
+    Q_PROPERTY(bool proxyTestOk READ proxyTestOk NOTIFY proxyTestChanged)
+    Q_PROPERTY(bool proxyApplying READ proxyApplying NOTIFY proxyApplyChanged)
+    Q_PROPERTY(QString proxyStatusMessage READ proxyStatusMessage NOTIFY proxyApplyChanged)
+    Q_PROPERTY(QString proxyValidationError READ proxyValidationError NOTIFY proxyApplyChanged)
 
     // ── Bluetooth ─────────────────────────────────────────────────────────
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY bluetoothStateChanged)
@@ -330,6 +343,19 @@ public:
     QString wifiMac() const { return m_network->wifiMac(); }
     QVariantMap wifiDetails() const { return m_network->wifiDetails(); }
     int askToJoinMode() const { return m_network->askToJoinMode(); }
+    QString proxyMode() const { return m_network->proxyMode(); }
+    QString proxyHttpHost() const { return m_network->proxyHttpHost(); }
+    QString proxyHttpPort() const { return m_network->proxyHttpPort(); }
+    QString proxyHttpsHost() const { return m_network->proxyHttpsHost(); }
+    QString proxyHttpsPort() const { return m_network->proxyHttpsPort(); }
+    QString proxyBypass() const { return m_network->proxyBypass(); }
+    QString proxyTestHost() const { return m_network->proxyTestHost(); }
+    bool proxyTesting() const { return m_network->proxyTesting(); }
+    QString proxyTestResult() const { return m_network->proxyTestResult(); }
+    bool proxyTestOk() const { return m_network->proxyTestOk(); }
+    bool proxyApplying() const { return m_network->proxyApplying(); }
+    QString proxyStatusMessage() const { return m_network->proxyStatusMessage(); }
+    QString proxyValidationError() const { return m_network->proxyValidationError(); }
 
     // Bluetooth
     bool bluetoothAvailable() const { return m_bluetooth->bluetoothAvailable(); }
@@ -530,6 +556,24 @@ public slots:
     void disconnectEthernet(const QString& device) { m_network->disconnectEthernet(device); }
     void refreshNetworkInterfaces() { m_network->refreshNetworkInterfaces(); }
     void pollWifiStatus() { m_network->pollWifiStatus(); }
+    void reloadProxyConfig() { m_network->reloadProxyConfig(); }
+    void clearProxyTestResult() { m_network->clearProxyTestResult(); }
+    void testProxyConnection(const QString& mode,
+                             const QString& httpHost,
+                             const QString& httpPort,
+                             const QString& httpsHost,
+                             const QString& httpsPort,
+                             const QString& bypass) {
+        m_network->testProxyConnection(mode, httpHost, httpPort, httpsHost, httpsPort, bypass);
+    }
+    void applyProxyConfig(const QString& mode,
+                          const QString& httpHost,
+                          const QString& httpPort,
+                          const QString& httpsHost,
+                          const QString& httpsPort,
+                          const QString& bypass) {
+        m_network->applyProxyConfig(mode, httpHost, httpPort, httpsHost, httpsPort, bypass);
+    }
 
     // Bluetooth
     void setBluetoothEnabled(bool enabled) { m_bluetooth->setBluetoothEnabled(enabled); }
@@ -691,6 +735,10 @@ signals:
     void savedWifiNetworksChanged();
     void wifiDetailsChanged();
     void askToJoinModeChanged();
+    void proxyStateChanged();
+    void proxyTestHostChanged();
+    void proxyTestChanged();
+    void proxyApplyChanged();
 
     void bluetoothStateChanged();
     void bluetoothDevicesChanged();
