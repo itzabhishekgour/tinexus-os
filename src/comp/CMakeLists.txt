@@ -14,6 +14,7 @@ add_executable(tinexus-comp
     server/global_registry.cpp
     server/surface_tree.cpp
     backend/wlroots_backend.cpp
+    backend/wlroots_placement.cpp
     backend/wlroots_gestures.cpp
     backend/wlroots_cursor_visuals.cpp
     backend/wlroots_dnd_clipboard.cpp
@@ -84,7 +85,8 @@ set_source_files_properties(backend/wlroots_backend.cpp
     backend/wlroots_cursor_helpers.cpp
     backend/wlroots_dnd_clipboard.cpp
     backend/wlroots_cursor_visuals.cpp
-    backend/wlroots_gestures.cpp PROPERTIES
+    backend/wlroots_gestures.cpp
+    backend/wlroots_placement.cpp PROPERTIES
     COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-double-promotion;-Wno-extra"
 )
 
