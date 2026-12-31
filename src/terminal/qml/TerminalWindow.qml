@@ -21,6 +21,7 @@ Window {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, activeBridge ? activeBridge.accentIndex : 0)
     readonly property bool shellExited: activeBridge ? !activeBridge.shellRunning : false
+    readonly property bool reduceMotion: (activeBridge && activeBridge.reducedMotion === true)
     readonly property int defaultFontPt: activeBridge ? activeBridge.defaultFontSize : 10
     readonly property bool isZoomed: activeBridge ? (activeBridge.fontSize !== root.defaultFontPt) : false
     readonly property bool multiTab: root.tabs.length > 1
@@ -33,6 +34,11 @@ Window {
     title: root.activeBridge ? root.activeBridge.windowTitle : "Terminal"
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
+
+    function alphaCol(hex, alpha) {
+        const c = Qt.color(hex);
+        return Qt.rgba(c.r, c.g, c.b, alpha);
+    }
 
     function syncFocusState() {
         const focused = root.active && root.visibility !== Window.Minimized;
@@ -293,18 +299,18 @@ Window {
 
     SequentialAnimation {
         id: bellAnim
-        NumberAnimation { target: root; property: "bellOpacity"; from: 0.0; to: 0.12; duration: 55; easing.type: Easing.OutQuad }
-        NumberAnimation { target: root; property: "bellOpacity"; from: 0.12; to: 0.0; duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "bellOpacity"; from: 0.0; to: 0.12; duration: root.reduceMotion ? 0 : 55; easing.type: Easing.OutQuad }
+        NumberAnimation { target: root; property: "bellOpacity"; from: 0.12; to: 0.0; duration: root.reduceMotion ? 160 : 220; easing.type: Easing.OutCubic }
     }
 
     RoundedWindowFrame {
         id: windowFrame
         cornerRadius: 12
         isSharp: root.visibility === Window.Maximized || root.visibility === Window.FullScreen
-        fillColor: Qt.rgba(root.pal.bgCanvas.r, root.pal.bgCanvas.g, root.pal.bgCanvas.b,
-                           root.activeBridge ? root.activeBridge.windowOpacity : 1.0)
+        fillColor: root.alphaCol(root.pal.bgCanvas,
+                                 root.activeBridge ? root.activeBridge.windowOpacity : 1.0)
         borderColor: root.active
-                     ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, root.isDark ? 0.55 : 0.45)
+                     ? root.alphaCol(root.acc.primary, root.isDark ? 0.55 : 0.45)
                      : root.pal.borderHairline
         borderWidth: windowFrame.isSharp ? 0 : 1
         Behavior on borderColor { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
@@ -314,7 +320,8 @@ Window {
             id: headerBar
             width: parent.width
             height: 40
-            color: root.pal.ssdTitleBg
+            color: root.alphaCol(root.pal.ssdTitleBg,
+                                 Math.max(0.88, root.activeBridge ? root.activeBridge.windowOpacity : 1.0))
             anchors.top: parent.top
 
             DragHandler {
@@ -338,7 +345,7 @@ Window {
                     anchors.fill: parent
                     radius: 6
                     color: root.acc.selected_tint
-                    border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.28)
+                    border.color: root.alphaCol(root.acc.primary, 0.28)
                     border.width: 1
                 }
 
@@ -619,7 +626,7 @@ Window {
                     height: 22
                     radius: 6
                     color: zoomHover.containsMouse ? root.pal.hoverFill : root.acc.selected_tint
-                    border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.30)
+                    border.color: root.alphaCol(root.acc.primary, 0.30)
                     border.width: 1
                     anchors.verticalCenter: parent.verticalCenter
                     Accessible.role: Accessible.Button
@@ -1226,7 +1233,7 @@ Window {
                 height: 36
                 radius: 18
                 color: root.isDark ? root.pal.bgCard : root.pal.bgSidebar
-                border.color: Qt.rgba(root.pal.error.r, root.pal.error.g, root.pal.error.b, 0.50)
+                border.color: root.alphaCol(root.pal.error, 0.50)
                 border.width: 1
                 opacity: (root.shellExited && root.activeBridge && root.activeBridge.exitCode > 0) ? 1.0 : 0.0
                 visible: opacity > 0.01
