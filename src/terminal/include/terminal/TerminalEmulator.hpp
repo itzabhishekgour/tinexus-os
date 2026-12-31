@@ -39,6 +39,12 @@ struct TerminalCell {
     }
 };
 
+struct SearchMatch {
+    int abs_row{0};
+    int start_col{0};
+    int end_col{0}; // inclusive
+};
+
 class TerminalEmulator {
 public:
     TerminalEmulator(int rows, int cols);
@@ -63,9 +69,16 @@ public:
     std::function<void(bool blink)> on_cursor_blink_change;
     std::function<void(int shape)> on_cursor_shape_change;
     std::function<void()> on_bell;
+    std::function<void(const std::string& cwd)> on_cwd_change;
+    std::function<void(const std::string& text, bool use_primary)> on_clipboard_set;
 
     TerminalCell get_cell(int row, int col) const;
     void get_cursor_pos(int& row, int& col) const;
+    std::vector<SearchMatch> find_text(const std::string& needle, bool case_sensitive) const;
+    int visual_row_to_abs_row(int visual_row) const noexcept;
+    void scroll_to_abs_row(int abs_row, int viewport_rows);
+    void set_max_scrollback(int max_lines);
+    [[nodiscard]] int max_scrollback_limit() const noexcept { return m_max_scrollback; }
 
     [[nodiscard]] bool cursor_visible() const noexcept { return m_cursor_visible; }
     [[nodiscard]] bool cursor_blink() const noexcept { return m_cursor_blink; }
@@ -133,7 +146,12 @@ private:
     static int sb_pushline_cb(int cols, const VTermScreenCell* cells, void* user);
     static int sb_popline_cb(int cols, VTermScreenCell* cells, void* user);
     static int sb_clear_cb(void* user);
+    static int osc_fallback_cb(int command, VTermStringFragment frag, void* user);
     static void output_cb(const char *s, size_t len, void *user);
+
+    int m_max_scrollback{MAX_SCROLLBACK};
+    std::string m_osc_buf;
+    int m_osc_cmd{-1};
 
     TerminalCell convert_vterm_cell(const VTermScreenCell& vcell) const;
     // Helper to read a cell from the scrollback deque (no libvterm involved)

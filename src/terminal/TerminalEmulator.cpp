@@ -1,10 +1,114 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "terminal/TerminalEmulator.hpp"
 #include "common/logger.hpp"
+#include <cctype>
 
 namespace tinexus::terminal {
 
 static VTermScreenCallbacks s_screen_callbacks = {};
+static VTermStateFallbacks s_state_fallbacks = {};
+
+namespace {
+std::string decode_percent_uri(const std::string& input) {
+    std::string out;
+    out.reserve(input.size());
+    for (size_t i = 0; i < input.size(); ++i) {
+        if (input[i] == '%' && i + 2 < input.size()) {
+            auto hex = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            const int hi = hex(input[i + 1]);
+            const int lo = hex(input[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(input[i]);
+    }
+    return out;
+}
+
+std::string decode_base64(const std::string& in) {
+    static constexpr int8_t kTable[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
+        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-2,-1,-1,
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    };
+    std::string out;
+    out.reserve((in.size() * 3) / 4);
+    int val = 0;
+    int bits = -8;
+    for (char ch : in) {
+        const auto c = static_cast<unsigned char>(ch);
+        if (std::isspace(c)) continue;
+        const int8_t d = kTable[c];
+        if (d == -2) break; // '=' padding
+        if (d < 0) return {};
+        val = (val << 6) + d;
+        bits += 6;
+        if (bits >= 0) {
+            out.push_back(static_cast<char>((val >> bits) & 0xFF));
+            bits -= 8;
+        }
+    }
+    return out;
+}
+
+uint32_t ascii_lower_cp(uint32_t cp) noexcept {
+    if (cp >= 'A' && cp <= 'Z') return cp + ('a' - 'A');
+    return cp;
+}
+
+void decode_utf8_to_cps(const std::string& s, std::vector<uint32_t>& out, bool lower) {
+    out.clear();
+    out.reserve(s.size());
+    size_t i = 0;
+    while (i < s.size()) {
+        const unsigned char b0 = static_cast<unsigned char>(s[i]);
+        uint32_t cp = 0;
+        if (b0 < 0x80) {
+            cp = b0;
+            ++i;
+        } else if ((b0 & 0xE0) == 0xC0 && i + 1 < s.size()) {
+            cp = ((b0 & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
+            i += 2;
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < s.size()) {
+            cp = ((b0 & 0x0F) << 12) |
+                 ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(s[i + 2]) & 0x3F);
+            i += 3;
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < s.size()) {
+            cp = ((b0 & 0x07) << 18) |
+                 ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 12) |
+                 ((static_cast<unsigned char>(s[i + 2]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(s[i + 3]) & 0x3F);
+            i += 4;
+        } else {
+            ++i;
+            continue;
+        }
+        out.push_back(lower ? ascii_lower_cp(cp) : cp);
+    }
+}
+} // namespace
 
 TerminalEmulator::TerminalEmulator(int rows, int cols) {
     m_vterm = vterm_new(rows, cols);
@@ -27,6 +131,8 @@ TerminalEmulator::TerminalEmulator(int rows, int cols) {
     s_screen_callbacks.sb_clear = sb_clear_cb;
     
     vterm_screen_set_callbacks(m_screen, &s_screen_callbacks, this);
+    s_state_fallbacks.osc = osc_fallback_cb;
+    vterm_screen_set_unrecognised_fallbacks(m_screen, &s_state_fallbacks, this);
     vterm_screen_reset(m_screen, 1);
 
     set_theme_colors(true);
@@ -276,6 +382,166 @@ void TerminalEmulator::clear_scrollback() {
     mark_all_dirty();
 }
 
+void TerminalEmulator::set_max_scrollback(int max_lines) {
+    m_max_scrollback = std::clamp(max_lines, 1000, 100000);
+    while (static_cast<int>(m_scrollback.size()) > m_max_scrollback) {
+        m_scrollback.pop_back();
+    }
+    if (m_scroll_offset > static_cast<int>(m_scrollback.size())) {
+        m_scroll_offset = static_cast<int>(m_scrollback.size());
+    }
+}
+
+int TerminalEmulator::visual_row_to_abs_row(int visual_row) const noexcept {
+    const int sbSize = static_cast<int>(m_scrollback.size());
+    return sbSize - m_scroll_offset + visual_row;
+}
+
+void TerminalEmulator::scroll_to_abs_row(int abs_row, int viewport_rows) {
+    const int sbSize = static_cast<int>(m_scrollback.size());
+    if (sbSize <= 0 || viewport_rows <= 0) {
+        reset_scroll();
+        return;
+    }
+    // Place matched row near vertical center of viewport.
+    const int topAbs = abs_row - (viewport_rows / 2);
+    const int targetOffset = std::clamp(sbSize - topAbs, 0, sbSize);
+    set_scroll_offset(targetOffset);
+}
+
+std::vector<SearchMatch> TerminalEmulator::find_text(const std::string& needle, bool case_sensitive) const {
+    std::vector<SearchMatch> matches;
+    if (needle.empty()) return matches;
+
+    std::vector<uint32_t> target;
+    decode_utf8_to_cps(needle, target, !case_sensitive);
+    if (target.empty()) return matches;
+
+    int vrows = 0;
+    int vcols = 0;
+    vterm_get_size(m_vterm, &vrows, &vcols);
+    const int sbSize = static_cast<int>(m_scrollback.size());
+    const int totalRows = sbSize + vrows;
+
+    std::vector<uint32_t> rowCps;
+    std::vector<int> rowCols;
+    rowCps.reserve(static_cast<size_t>(std::max(1, vcols)));
+    rowCols.reserve(static_cast<size_t>(std::max(1, vcols)));
+
+    auto scanRow = [&](int absRow, int colCount, auto&& getCell) {
+        rowCps.clear();
+        rowCols.clear();
+        for (int c = 0; c < colCount; ++c) {
+            const VTermScreenCell vc = getCell(c);
+            if (vc.chars[0] == static_cast<uint32_t>(-1)) continue;
+            if (vc.chars[0] == 0) {
+                rowCps.push_back(' ');
+                rowCols.push_back(c);
+            } else {
+                for (int k = 0; k < VTERM_MAX_CHARS_PER_CELL; ++k) {
+                    const uint32_t cp = vc.chars[k];
+                    if (cp == 0 || cp == static_cast<uint32_t>(-1)) break;
+                    rowCps.push_back(case_sensitive ? cp : ascii_lower_cp(cp));
+                    rowCols.push_back(c);
+                }
+            }
+        }
+        if (rowCps.size() < target.size()) return;
+        for (size_t i = 0; i + target.size() <= rowCps.size(); ++i) {
+            bool ok = true;
+            for (size_t j = 0; j < target.size(); ++j) {
+                if (rowCps[i + j] != target[j]) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                SearchMatch m;
+                m.abs_row = absRow;
+                m.start_col = rowCols[i];
+                m.end_col = rowCols[i + target.size() - 1];
+                matches.push_back(m);
+                if (matches.size() >= 2000) return;
+            }
+        }
+    };
+
+    // Oldest scrollback line (abs_row = 0) -> newest scrollback line (abs_row = sbSize - 1)
+    for (int absRow = 0; absRow < sbSize && matches.size() < 2000; ++absRow) {
+        const size_t dqIdx = static_cast<size_t>(sbSize - 1 - absRow);
+        const auto& line = m_scrollback[dqIdx];
+        scanRow(absRow, static_cast<int>(line.size()), [&](int c) -> VTermScreenCell {
+            return line[static_cast<size_t>(c)];
+        });
+    }
+    // Live screen rows (abs_row = sbSize .. sbSize + vrows - 1)
+    for (int r = 0; r < vrows && matches.size() < 2000; ++r) {
+        scanRow(sbSize + r, vcols, [&](int c) -> VTermScreenCell {
+            VTermScreenCell vc{};
+            vterm_screen_get_cell(m_screen, VTermPos{r, c}, &vc);
+            return vc;
+        });
+    }
+    (void)totalRows;
+    return matches;
+}
+
+int TerminalEmulator::osc_fallback_cb(int command, VTermStringFragment frag, void* user) {
+    auto* em = static_cast<TerminalEmulator*>(user);
+    if (!em) return 0;
+    if (command != 7 && command != 52) {
+        return 0;
+    }
+
+    constexpr size_t kMaxOscBytes = 1024 * 1024;
+    if (frag.initial) {
+        em->m_osc_cmd = command;
+        em->m_osc_buf.clear();
+    }
+    if (em->m_osc_cmd != command) return 0;
+    if (frag.str && frag.len > 0 && em->m_osc_buf.size() < kMaxOscBytes) {
+        const size_t take = std::min(frag.len, kMaxOscBytes - em->m_osc_buf.size());
+        em->m_osc_buf.append(frag.str, take);
+    }
+    if (!frag.final) return 1;
+
+    const std::string payload = std::move(em->m_osc_buf);
+    em->m_osc_buf.clear();
+    em->m_osc_cmd = -1;
+
+    if (command == 7) {
+        // Format: file://[host]/path/to/dir
+        constexpr std::string_view kPrefix = "file://";
+        if (payload.rfind(kPrefix, 0) == 0) {
+            const size_t slash = payload.find('/', kPrefix.size());
+            if (slash != std::string::npos) {
+                const std::string decoded = decode_percent_uri(payload.substr(slash));
+                if (!decoded.empty() && em->on_cwd_change) {
+                    em->on_cwd_change(decoded);
+                }
+            }
+        }
+        return 1;
+    }
+
+    if (command == 52) {
+        // Write-only OSC 52: <sel>;<base64>. Never answer '?' read queries.
+        const size_t semi = payload.find(';');
+        if (semi == std::string::npos) return 1;
+        const std::string_view sel = std::string_view(payload).substr(0, semi);
+        const std::string b64 = payload.substr(semi + 1);
+        if (b64.empty() || b64 == "?") return 1;
+        const std::string decoded = decode_base64(b64);
+        if (!decoded.empty() && em->on_clipboard_set) {
+            const bool usePrimary = (sel.find('p') != std::string_view::npos &&
+                                     sel.find('c') == std::string_view::npos);
+            em->on_clipboard_set(decoded, usePrimary);
+        }
+        return 1;
+    }
+    return 0;
+}
+
 int TerminalEmulator::damage_cb(VTermRect rect, void* user) {
     auto* emulator = static_cast<TerminalEmulator*>(user);
     if (emulator->m_dirty_rects.size() >= MAX_DIRTY_RECTS) {
@@ -398,10 +664,10 @@ int TerminalEmulator::sb_pushline_cb(int cols, const VTermScreenCell* cells, voi
     em->m_scrollback.push_front(std::move(line));
     em->m_cols_at_push = cols;
     // Keep the user's scrolled viewport anchored while new lines arrive.
-    if (em->m_scroll_offset > 0 && em->m_scroll_offset < MAX_SCROLLBACK) {
+    if (em->m_scroll_offset > 0 && em->m_scroll_offset < em->m_max_scrollback) {
         ++em->m_scroll_offset;
     }
-    if (static_cast<int>(em->m_scrollback.size()) > MAX_SCROLLBACK) {
+    if (static_cast<int>(em->m_scrollback.size()) > em->m_max_scrollback) {
         em->m_scrollback.pop_back();
         if (em->m_scroll_offset > static_cast<int>(em->m_scrollback.size())) {
             em->m_scroll_offset = static_cast<int>(em->m_scrollback.size());

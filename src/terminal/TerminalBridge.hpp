@@ -29,7 +29,14 @@ class TerminalBridge : public QObject {
     Q_PROPERTY(int scrollOffset READ scrollOffset NOTIFY scrollChanged)
     Q_PROPERTY(int scrollbackSize READ scrollbackSize NOTIFY scrollChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
+    Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY configChanged)
+    Q_PROPERTY(int paddingX READ paddingX NOTIFY configChanged)
+    Q_PROPERTY(int paddingY READ paddingY NOTIFY configChanged)
+    Q_PROPERTY(double windowOpacity READ windowOpacity NOTIFY configChanged)
+    Q_PROPERTY(QString currentDir READ currentDir NOTIFY currentDirChanged)
     Q_PROPERTY(QString windowTitle READ windowTitle NOTIFY windowTitleChanged)
+    Q_PROPERTY(int searchMatchCount READ searchMatchCount NOTIFY searchChanged)
+    Q_PROPERTY(int searchCurrentIndex READ searchCurrentIndex NOTIFY searchChanged)
     Q_PROPERTY(bool shellRunning READ shellRunning NOTIFY shellStateChanged)
     Q_PROPERTY(int exitCode READ exitCode NOTIFY shellStateChanged)
     Q_PROPERTY(bool activeFocus READ activeFocus WRITE setActiveFocus NOTIFY activeFocusChanged)
@@ -53,6 +60,13 @@ public:
     int scrollOffset() const noexcept { return m_emulator ? m_emulator->scroll_offset() : 0; }
     int scrollbackSize() const noexcept { return m_emulator ? m_emulator->scrollback_size() : 0; }
     int fontSize() const noexcept { return m_fontSize; }
+    QString fontFamily() const { return m_fontFamily; }
+    int paddingX() const noexcept { return m_paddingX; }
+    int paddingY() const noexcept { return m_paddingY; }
+    double windowOpacity() const noexcept { return m_windowOpacity; }
+    QString currentDir() const { return m_currentDir; }
+    int searchMatchCount() const noexcept { return static_cast<int>(m_searchMatches.size()); }
+    int searchCurrentIndex() const noexcept { return m_searchIndex; }
     QString windowTitle() const { return m_windowTitle; }
     bool shellRunning() const noexcept { return m_shellRunning; }
     int exitCode() const noexcept { return m_exitCode; }
@@ -78,6 +92,16 @@ public:
                                 const QString& workingDir = QString());
     Q_INVOKABLE void restartShell();
     Q_INVOKABLE void openNewWindow();
+    Q_INVOKABLE void setWorkingDirectory(const QString& dir);
+    Q_INVOKABLE void search(const QString& query, bool caseSensitive);
+    Q_INVOKABLE void nextSearchMatch();
+    Q_INVOKABLE void prevSearchMatch();
+    Q_INVOKABLE void clearSearch();
+    int searchMatchState(int visualRow, int col) const noexcept;
+    QString urlAt(int visualRow, int col) const;
+    bool openUrl(const QString& urlStr) const;
+    QString rowText(int visualRow) const;
+    void pasteDroppedPaths(const QStringList& localPaths);
     static void setDefaultWorkingDirectory(const QString& dir);
     static QString defaultWorkingDirectory();
     static void setInitialExecCommand(const QStringList& argv);
@@ -110,6 +134,9 @@ signals:
     void blinkStateChanged(bool state);
     void scrollChanged(int offset);
     void fontSizeChanged(int pt);
+    void configChanged();
+    void currentDirChanged();
+    void searchChanged();
     void windowTitleChanged();
     void shellStateChanged();
     void bellRang();
@@ -122,6 +149,7 @@ private slots:
 
 private:
     void updateBlinkTimer();
+    void reloadTerminalConfig();
     QString defaultShellPath() const;
 
     std::unique_ptr<TerminalEmulator> m_emulator;
@@ -134,6 +162,16 @@ private:
     int  m_cursor_row{0};
     int  m_cursor_col{0};
     int  m_fontSize{10};
+    int  m_defaultFontSize{10};
+    QString m_fontFamily{QStringLiteral("JetBrains Mono")};
+    int  m_paddingX{10};
+    int  m_paddingY{8};
+    double m_windowOpacity{1.0};
+    QString m_currentDir;
+    std::vector<SearchMatch> m_searchMatches;
+    int  m_searchIndex{-1};
+    QString m_searchQuery;
+    bool m_searchCaseSensitive{false};
     bool m_blink_state{true};
     bool m_active_focus{false};
     bool m_darkMode{true};

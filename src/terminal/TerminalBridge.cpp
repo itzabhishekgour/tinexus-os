@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "TerminalBridge.hpp"
+#include "TerminalConfig.hpp"
 #include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
 #include <common/logger.hpp>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QUrl>
 #include <QtDBus/QDBusConnection>
 #include <algorithm>
 #include <unistd.h>
@@ -117,12 +121,30 @@ TerminalBridge::TerminalBridge(QObject* parent)
         emit bellRang();
     };
 
+    m_emulator->on_cwd_change = [this](const std::string& cwd) {
+        const QString qcwd = QString::fromUtf8(cwd.data(), static_cast<qsizetype>(cwd.size()));
+        if (!qcwd.isEmpty() && QFileInfo(qcwd).isDir() && m_currentDir != qcwd) {
+            m_currentDir = qcwd;
+            emit currentDirChanged();
+        }
+    };
+
+    m_emulator->on_clipboard_set = [this](const std::string& text, bool usePrimary) {
+        const QString qtext = QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+        if (qtext.isEmpty()) return;
+        if (QClipboard* cb = QGuiApplication::clipboard()) {
+            cb->setText(qtext, usePrimary ? QClipboard::Selection : QClipboard::Clipboard);
+        }
+    };
+
     m_blink_timer = new QTimer(this);
     connect(m_blink_timer, &QTimer::timeout, this, &TerminalBridge::onBlinkTimerTimeout);
     m_blink_state = true;
 
+    reloadTerminalConfig();
     reloadAppearance();
     m_emulator->set_theme_colors(m_darkMode);
+    m_currentDir = defaultWorkingDirectory().isEmpty() ? QDir::homePath() : defaultWorkingDirectory();
 
     const QStringList initArgv = initialExecCommand();
     if (!initArgv.isEmpty()) {
@@ -150,6 +172,7 @@ TerminalBridge::TerminalBridge(QObject* parent)
     }
 
     const QString settingsFile = QString::fromStdString(tinexus::common::settings_toml_path());
+    const QString termCfgFile = QString::fromStdString(terminal_config_path().string());
     const QString settingsDir = QFileInfo(settingsFile).absolutePath();
     if (QDir(settingsDir).exists()) {
         m_settingsWatcher.addPath(settingsDir);
@@ -157,16 +180,27 @@ TerminalBridge::TerminalBridge(QObject* parent)
     if (QFile::exists(settingsFile)) {
         m_settingsWatcher.addPath(settingsFile);
     }
-    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged, this, [this, settingsFile](const QString&) {
+    if (QFile::exists(termCfgFile)) {
+        m_settingsWatcher.addPath(termCfgFile);
+    }
+    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged, this, [this, settingsFile, termCfgFile](const QString&) {
         reloadAppearance();
+        reloadTerminalConfig();
         if (QFile::exists(settingsFile) && !m_settingsWatcher.files().contains(settingsFile)) {
             m_settingsWatcher.addPath(settingsFile);
         }
+        if (QFile::exists(termCfgFile) && !m_settingsWatcher.files().contains(termCfgFile)) {
+            m_settingsWatcher.addPath(termCfgFile);
+        }
     });
-    connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged, this, [this, settingsFile](const QString&) {
+    connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged, this, [this, settingsFile, termCfgFile](const QString&) {
         reloadAppearance();
+        reloadTerminalConfig();
         if (QFile::exists(settingsFile) && !m_settingsWatcher.files().contains(settingsFile)) {
             m_settingsWatcher.addPath(settingsFile);
+        }
+        if (QFile::exists(termCfgFile) && !m_settingsWatcher.files().contains(termCfgFile)) {
+            m_settingsWatcher.addPath(termCfgFile);
         }
     });
 
@@ -261,8 +295,175 @@ void TerminalBridge::restartShell() {
     emit screenDamaged();
 }
 
+void TerminalBridge::reloadTerminalConfig() {
+    const auto cfg = load_terminal_config();
+    const QString nextFamily = QString::fromStdString(cfg.font_family);
+    const bool fontSizeUpdated = (m_defaultFontSize != cfg.font_size);
+    const bool changed = (m_fontFamily != nextFamily ||
+                          m_paddingX != cfg.padding_x ||
+                          m_paddingY != cfg.padding_y ||
+                          std::abs(m_windowOpacity - cfg.opacity) > 0.001 ||
+                          fontSizeUpdated);
+    m_fontFamily = nextFamily;
+    m_paddingX = cfg.padding_x;
+    m_paddingY = cfg.padding_y;
+    m_windowOpacity = cfg.opacity;
+    m_defaultFontSize = cfg.font_size;
+    if (m_emulator) {
+        m_emulator->set_max_scrollback(cfg.scrollback);
+    }
+    if (fontSizeUpdated) {
+        m_fontSize = cfg.font_size;
+        emit fontSizeChanged(m_fontSize);
+    }
+    if (changed) {
+        emit configChanged();
+    }
+}
+
 void TerminalBridge::openNewWindow() {
-    QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
+    QStringList args;
+    if (!m_currentDir.isEmpty() && QFileInfo(m_currentDir).isDir()) {
+        args << QStringLiteral("--working-directory") << m_currentDir;
+    }
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+}
+
+void TerminalBridge::setWorkingDirectory(const QString& dir) {
+    if (dir.isEmpty() || !QFileInfo(dir).isDir()) return;
+    m_currentDir = dir;
+    emit currentDirChanged();
+    startShell(defaultShellPath(), dir);
+}
+
+void TerminalBridge::search(const QString& query, bool caseSensitive) {
+    m_searchQuery = query;
+    m_searchCaseSensitive = caseSensitive;
+    if (!m_emulator || query.isEmpty()) {
+        clearSearch();
+        return;
+    }
+    m_searchMatches = m_emulator->find_text(query.toUtf8().toStdString(), caseSensitive);
+    if (m_searchMatches.empty()) {
+        m_searchIndex = -1;
+    } else {
+        // Default to the newest match (bottom of scrollback/screen).
+        m_searchIndex = static_cast<int>(m_searchMatches.size()) - 1;
+        m_emulator->scroll_to_abs_row(m_searchMatches[static_cast<size_t>(m_searchIndex)].abs_row, m_rows);
+        m_lastScrollOffset = m_emulator->scroll_offset();
+        emit scrollChanged(m_lastScrollOffset);
+    }
+    emit searchChanged();
+    emit screenDamaged();
+}
+
+void TerminalBridge::nextSearchMatch() {
+    if (!m_emulator || m_searchMatches.empty()) return;
+    m_searchIndex = (m_searchIndex + 1) % static_cast<int>(m_searchMatches.size());
+    m_emulator->scroll_to_abs_row(m_searchMatches[static_cast<size_t>(m_searchIndex)].abs_row, m_rows);
+    m_lastScrollOffset = m_emulator->scroll_offset();
+    emit scrollChanged(m_lastScrollOffset);
+    emit searchChanged();
+    emit screenDamaged();
+}
+
+void TerminalBridge::prevSearchMatch() {
+    if (!m_emulator || m_searchMatches.empty()) return;
+    const int n = static_cast<int>(m_searchMatches.size());
+    m_searchIndex = (m_searchIndex - 1 + n) % n;
+    m_emulator->scroll_to_abs_row(m_searchMatches[static_cast<size_t>(m_searchIndex)].abs_row, m_rows);
+    m_lastScrollOffset = m_emulator->scroll_offset();
+    emit scrollChanged(m_lastScrollOffset);
+    emit searchChanged();
+    emit screenDamaged();
+}
+
+void TerminalBridge::clearSearch() {
+    if (m_searchMatches.empty() && m_searchIndex == -1 && m_searchQuery.isEmpty()) return;
+    m_searchMatches.clear();
+    m_searchIndex = -1;
+    m_searchQuery.clear();
+    emit searchChanged();
+    emit screenDamaged();
+}
+
+int TerminalBridge::searchMatchState(int visualRow, int col) const noexcept {
+    if (!m_emulator || m_searchMatches.empty()) return 0;
+    const int absRow = m_emulator->visual_row_to_abs_row(visualRow);
+    int state = 0;
+    for (size_t i = 0; i < m_searchMatches.size(); ++i) {
+        const auto& m = m_searchMatches[i];
+        if (m.abs_row == absRow && col >= m.start_col && col <= m.end_col) {
+            if (static_cast<int>(i) == m_searchIndex) return 2;
+            state = 1;
+        }
+    }
+    return state;
+}
+
+QString TerminalBridge::rowText(int visualRow) const {
+    if (!m_emulator || m_cols <= 0) return {};
+    QString line;
+    line.reserve(m_cols);
+    for (int c = 0; c < m_cols; ++c) {
+        const auto cell = m_emulator->get_cell(visualRow, c);
+        if (cell.is_continuation()) continue;
+        if (cell.codepoint != 0) {
+            for (uint32_t cp : cell.chars) {
+                if (cp == 0 || cp == static_cast<uint32_t>(-1)) break;
+                const char32_t u = static_cast<char32_t>(cp);
+                line.append(QString::fromUcs4(&u, 1));
+            }
+        } else {
+            line.append(QLatin1Char(' '));
+        }
+    }
+    return line;
+}
+
+QString TerminalBridge::urlAt(int visualRow, int col) const {
+    const QString line = rowText(visualRow);
+    if (line.isEmpty() || col < 0) return {};
+    static const QRegularExpression re(
+        QStringLiteral(R"((https?://[^\s<>"'\)\]]+|mailto:[^\s<>"'\)\]]+))"));
+    auto it = re.globalMatch(line);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        if (col >= m.capturedStart(1) && col < m.capturedEnd(1)) {
+            QString u = m.captured(1);
+            while (u.endsWith(QLatin1Char('.')) || u.endsWith(QLatin1Char(',')) || u.endsWith(QLatin1Char(';'))) {
+                u.chop(1);
+            }
+            return u;
+        }
+    }
+    return {};
+}
+
+bool TerminalBridge::openUrl(const QString& urlStr) const {
+    const QUrl url(urlStr);
+    const QString scheme = url.scheme().toLower();
+    if (!url.isValid() || (scheme != QStringLiteral("http") &&
+                           scheme != QStringLiteral("https") &&
+                           scheme != QStringLiteral("mailto"))) {
+        return false;
+    }
+    return QDesktopServices::openUrl(url);
+}
+
+void TerminalBridge::pasteDroppedPaths(const QStringList& localPaths) {
+    if (!m_emulator || !m_shellRunning || localPaths.isEmpty()) return;
+    QStringList quoted;
+    quoted.reserve(localPaths.size());
+    for (const QString& p : localPaths) {
+        if (p.isEmpty()) continue;
+        QString esc = p;
+        esc.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+        quoted.append(QLatin1Char('\'') + esc + QLatin1Char('\''));
+    }
+    if (quoted.isEmpty()) return;
+    const QByteArray payload = (quoted.join(QLatin1Char(' ')) + QLatin1Char(' ')).toUtf8();
+    m_emulator->paste_text(payload.constData(), static_cast<size_t>(payload.size()));
 }
 
 void TerminalBridge::onPtyReadActivated() {
@@ -384,7 +585,7 @@ void TerminalBridge::zoomOut() {
 }
 
 void TerminalBridge::zoomReset() {
-    setFontSize(kDefaultFontPt);
+    setFontSize(m_defaultFontSize);
 }
 
 void TerminalBridge::resizeTerminal(int rows, int cols, int xpixel, int ypixel) {

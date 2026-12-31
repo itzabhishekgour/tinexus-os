@@ -2,10 +2,16 @@
 #include "TerminalCanvas.hpp"
 #include <QPainter>
 #include <QPainterPath>
+#include <QCursor>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QHoverEvent>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <cmath>
@@ -26,7 +32,9 @@ TerminalCanvas::TerminalCanvas(QQuickItem* parent)
     : QQuickPaintedItem(parent) {
     setFlag(ItemHasContents, true);
     setFlag(ItemAcceptsInputMethod, true);
+    setFlag(ItemAcceptsDrops, true);
     setAcceptedMouseButtons(Qt::AllButtons);
+    setAcceptHoverEvents(true);
     setActiveFocusOnTab(true);
 
     m_font = QFont(QStringLiteral("JetBrains Mono"));
@@ -56,6 +64,21 @@ void TerminalCanvas::setBridge(TerminalBridge* bridge) {
         connect(m_bridge, &TerminalBridge::scrollChanged, this, [this](int) { update(); });
         connect(m_bridge, &TerminalBridge::appearanceChanged, this, [this]() { update(); });
         connect(m_bridge, &TerminalBridge::activeFocusChanged, this, [this](bool) { update(); });
+        connect(m_bridge, &TerminalBridge::searchChanged, this, [this]() { update(); });
+        connect(m_bridge, &TerminalBridge::configChanged, this, [this]() {
+            m_pad_x = m_bridge->paddingX();
+            m_pad_y = m_bridge->paddingY();
+            QFont f(m_bridge->fontFamily());
+            if (!QFontInfo(f).exactMatch()) {
+                f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+            }
+            f.setPointSize(m_bridge->fontSize());
+            f.setStyleHint(QFont::Monospace);
+            m_font = f;
+            updateFontMetrics();
+            notifyResize();
+            update();
+        });
         connect(m_bridge, &TerminalBridge::fontSizeChanged, this, [this](int pt) {
             m_font.setPointSize(pt);
             updateFontMetrics();
@@ -63,7 +86,15 @@ void TerminalCanvas::setBridge(TerminalBridge* bridge) {
             update();
         });
 
-        m_font.setPointSize(m_bridge->fontSize());
+        m_pad_x = m_bridge->paddingX();
+        m_pad_y = m_bridge->paddingY();
+        QFont f(m_bridge->fontFamily());
+        if (!QFontInfo(f).exactMatch()) {
+            f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        }
+        f.setPointSize(m_bridge->fontSize());
+        f.setStyleHint(QFont::Monospace);
+        m_font = f;
         updateFontMetrics();
         notifyResize();
     }
@@ -202,13 +233,56 @@ void TerminalCanvas::paint(QPainter* painter) {
 
     painter->setRenderHint(QPainter::TextAntialiasing, true);
 
+    const QColor matchBg = dark ? QColor(0xFA, 0xCC, 0x15, 76) : QColor(0xCA, 0x8A, 0x04, 70);
+    const QColor activeMatchBg = QColor(accent.red(), accent.green(), accent.blue(), dark ? 140 : 115);
+
+    auto drawRun = [&](int runStartCol, int runCells, const QString& runText,
+                       const QColor& runFg, bool bold, bool italic,
+                       uint8_t underlineStyle, bool strike, qreal cellY) {
+        if (runText.isEmpty() || runCells <= 0) return;
+        const QFont& f = (bold && italic) ? m_fontBoldItalic
+                       : bold             ? m_fontBold
+                       : italic           ? m_fontItalic
+                                          : m_font;
+        const qreal x0 = m_pad_x + runStartCol * m_cell_width;
+        const qreal w = runCells * m_cell_width;
+        painter->setFont(f);
+        painter->setPen(runFg);
+        painter->drawText(QPointF(x0, cellY + m_font_ascent), runText);
+
+        if (strike) {
+            const qreal strikeY = cellY + m_font_ascent * 0.65;
+            painter->drawLine(QPointF(x0, strikeY), QPointF(x0 + w, strikeY));
+        }
+        if (underlineStyle == VTERM_UNDERLINE_SINGLE) {
+            const qreal uy = cellY + m_font_ascent + 2.0;
+            painter->drawLine(QPointF(x0, uy), QPointF(x0 + w, uy));
+        } else if (underlineStyle == VTERM_UNDERLINE_DOUBLE) {
+            const qreal uy = cellY + m_font_ascent + 1.5;
+            painter->drawLine(QPointF(x0, uy), QPointF(x0 + w, uy));
+            painter->drawLine(QPointF(x0, uy + 2.0), QPointF(x0 + w, uy + 2.0));
+        } else if (underlineStyle == VTERM_UNDERLINE_CURLY) {
+            const qreal uy = cellY + m_font_ascent + 2.0;
+            QPainterPath wave;
+            wave.moveTo(x0, uy);
+            for (int k = 0; k < runCells; ++k) {
+                const qreal lx = x0 + k * m_cell_width;
+                const qreal rx = lx + m_cell_width;
+                const qreal midX = (lx + rx) * 0.5;
+                wave.quadTo(lx + m_cell_width * 0.25, uy - 1.5, midX, uy);
+                wave.quadTo(lx + m_cell_width * 0.75, uy + 1.5, rx, uy);
+            }
+            painter->drawPath(wave);
+        }
+    };
+
     for (int r = 0; r < rows; ++r) {
         const qreal cellY = m_pad_y + r * m_cell_height;
+
+        // Pass 1: backgrounds, selection, and search highlights
         for (int c = 0; c < cols; ++c) {
             const auto cell = emu->get_cell(r, c);
-            if (cell.is_continuation()) {
-                continue;
-            }
+            if (cell.is_continuation()) continue;
             const int cellSpan = (cell.width == 2 && c + 1 < cols) ? 2 : 1;
             const QRectF cellRect(m_pad_x + c * m_cell_width, cellY, cellSpan * m_cell_width, m_cell_height);
 
@@ -218,13 +292,18 @@ void TerminalCanvas::paint(QPainter* painter) {
             QColor bg = cell.attrs.default_bg
                             ? defaultBg
                             : QColor(cell.attrs.bg_red, cell.attrs.bg_green, cell.attrs.bg_blue);
-
-            if (cell.attrs.reverse) {
-                std::swap(fg, bg);
-            }
+            if (cell.attrs.reverse) std::swap(fg, bg);
+            (void)fg;
 
             if (bg != defaultBg) {
                 painter->fillRect(cellRect, bg);
+            }
+
+            const int mState = m_bridge->searchMatchState(r, c);
+            if (mState == 2) {
+                painter->fillRect(cellRect, activeMatchBg);
+            } else if (mState == 1) {
+                painter->fillRect(cellRect, matchBg);
             }
 
             const bool selected = isCellSelected(r, c) || (cellSpan == 2 && isCellSelected(r, c + 1));
@@ -233,41 +312,79 @@ void TerminalCanvas::paint(QPainter* painter) {
                 sel.setAlpha(dark ? 88 : 64);
                 painter->fillRect(cellRect, sel);
             }
+        }
 
-            if (cell.codepoint != 0 && cell.codepoint != ' ') {
-                const bool hideGlyph = cell.attrs.conceal || (cell.attrs.blink && !blinkOn);
-                if (!hideGlyph) {
-                    const QFont& f = (cell.attrs.bold && cell.attrs.italic) ? m_fontBoldItalic
-                                   : cell.attrs.bold                       ? m_fontBold
-                                   : cell.attrs.italic                     ? m_fontItalic
-                                                                           : m_font;
-                    painter->setFont(f);
-                    painter->setPen(fg);
-                    painter->drawText(QPointF(cellRect.left(), cellRect.top() + m_font_ascent), cellGrapheme(cell));
+        // Pass 2: batched glyph runs (enables JetBrains Mono ligatures + HarfBuzz Indic shaping)
+        bool inRun = false;
+        int runStart = 0;
+        int runCells = 0;
+        QString runText;
+        QColor runFg;
+        bool runBold = false;
+        bool runItalic = false;
+        uint8_t runUnderline = 0;
+        bool runStrike = false;
 
-                    if (cell.attrs.strike) {
-                        const qreal strikeY = cellRect.top() + m_font_ascent * 0.65;
-                        painter->drawLine(QPointF(cellRect.left(), strikeY), QPointF(cellRect.right(), strikeY));
-                    }
-                    if (cell.attrs.underline_style == VTERM_UNDERLINE_SINGLE) {
-                        const qreal uy = cellRect.top() + m_font_ascent + 2.0;
-                        painter->drawLine(QPointF(cellRect.left(), uy), QPointF(cellRect.right(), uy));
-                    } else if (cell.attrs.underline_style == VTERM_UNDERLINE_DOUBLE) {
-                        const qreal uy = cellRect.top() + m_font_ascent + 1.5;
-                        painter->drawLine(QPointF(cellRect.left(), uy), QPointF(cellRect.right(), uy));
-                        painter->drawLine(QPointF(cellRect.left(), uy + 2.0), QPointF(cellRect.right(), uy + 2.0));
-                    } else if (cell.attrs.underline_style == VTERM_UNDERLINE_CURLY) {
-                        const qreal uy = cellRect.top() + m_font_ascent + 2.0;
-                        QPainterPath wave;
-                        wave.moveTo(cellRect.left(), uy);
-                        const qreal midX = (cellRect.left() + cellRect.right()) * 0.5;
-                        wave.quadTo(cellRect.left() + cellRect.width() * 0.25, uy - 1.5, midX, uy);
-                        wave.quadTo(cellRect.left() + cellRect.width() * 0.75, uy + 1.5, cellRect.right(), uy);
-                        painter->drawPath(wave);
-                    }
-                }
+        auto flush = [&]() {
+            if (inRun) {
+                drawRun(runStart, runCells, runText, runFg, runBold, runItalic, runUnderline, runStrike, cellY);
+                inRun = false;
+                runText.clear();
+                runCells = 0;
+            }
+        };
+
+        for (int c = 0; c < cols; ++c) {
+            const auto cell = emu->get_cell(r, c);
+            if (cell.is_continuation()) continue;
+            const int cellSpan = (cell.width == 2 && c + 1 < cols) ? 2 : 1;
+            const bool hideGlyph = cell.attrs.conceal || (cell.attrs.blink && !blinkOn);
+            if (cell.codepoint == 0 || cell.codepoint == ' ' || hideGlyph) {
+                flush();
+                continue;
+            }
+
+            QColor fg = cell.attrs.default_fg
+                            ? defaultFg
+                            : QColor(cell.attrs.fg_red, cell.attrs.fg_green, cell.attrs.fg_blue);
+            QColor bg = cell.attrs.default_bg
+                            ? defaultBg
+                            : QColor(cell.attrs.bg_red, cell.attrs.bg_green, cell.attrs.bg_blue);
+            if (cell.attrs.reverse) std::swap(fg, bg);
+
+            const bool isWide = (cellSpan == 2);
+            const bool sameStyle = inRun && !isWide &&
+                                   runFg == fg &&
+                                   runBold == cell.attrs.bold &&
+                                   runItalic == cell.attrs.italic &&
+                                   runUnderline == cell.attrs.underline_style &&
+                                   runStrike == cell.attrs.strike &&
+                                   (runStart + runCells == c);
+
+            if (isWide) {
+                flush();
+                drawRun(c, 2, cellGrapheme(cell), fg, cell.attrs.bold, cell.attrs.italic,
+                        cell.attrs.underline_style, cell.attrs.strike, cellY);
+                continue;
+            }
+
+            if (!sameStyle) {
+                flush();
+                inRun = true;
+                runStart = c;
+                runCells = 1;
+                runFg = fg;
+                runBold = cell.attrs.bold;
+                runItalic = cell.attrs.italic;
+                runUnderline = cell.attrs.underline_style;
+                runStrike = cell.attrs.strike;
+                runText = cellGrapheme(cell);
+            } else {
+                runText.append(cellGrapheme(cell));
+                ++runCells;
             }
         }
+        flush();
     }
 
     // Cursor (block, underline, or bar; hollow outline when unfocused)
@@ -353,6 +470,35 @@ void TerminalCanvas::keyPressEvent(QKeyEvent* event) {
     // Ctrl+Shift+N -> New terminal window
     if (ctrl && shift && key == Qt::Key_N) {
         m_bridge->openNewWindow();
+        event->accept();
+        return;
+    }
+
+    // Ctrl+Shift+F -> Scrollback search
+    if (ctrl && shift && key == Qt::Key_F) {
+        emit searchRequested();
+        event->accept();
+        return;
+    }
+
+    // Tab shortcuts: Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+Tab, Ctrl+Shift+Tab
+    if (ctrl && shift && key == Qt::Key_T) {
+        emit newTabRequested();
+        event->accept();
+        return;
+    }
+    if (ctrl && shift && key == Qt::Key_W) {
+        emit closeTabRequested();
+        event->accept();
+        return;
+    }
+    if (ctrl && key == Qt::Key_Tab) {
+        emit nextTabRequested();
+        event->accept();
+        return;
+    }
+    if (ctrl && key == Qt::Key_Backtab) {
+        emit prevTabRequested();
         event->accept();
         return;
     }
@@ -460,6 +606,14 @@ void TerminalCanvas::mousePressEvent(QMouseEvent* event) {
     }
 
     if (event->button() == Qt::LeftButton) {
+        if ((event->modifiers() & Qt::ControlModifier) != 0) {
+            const QString url = m_bridge->urlAt(row, col);
+            if (!url.isEmpty()) {
+                m_bridge->openUrl(url);
+                event->accept();
+                return;
+            }
+        }
         const qint64 elapsed = m_click_timer.restart();
         if (elapsed < 400 && row == m_last_click_row && col == m_last_click_col) {
             m_click_count = (m_click_count % 3) + 1;
@@ -583,6 +737,24 @@ void TerminalCanvas::mouseReleaseEvent(QMouseEvent* event) {
     }
 }
 
+void TerminalCanvas::hoverMoveEvent(QHoverEvent* event) {
+    if (!m_bridge) {
+        QQuickPaintedItem::hoverMoveEvent(event);
+        return;
+    }
+    int row = 0, col = 0;
+    cellFromPos(event->position(), row, col);
+    m_hover_row = row;
+    m_hover_col = col;
+    const bool ctrlHeld = (event->modifiers() & Qt::ControlModifier) != 0;
+    const QString url = ctrlHeld ? m_bridge->urlAt(row, col) : QString();
+    if (url != m_hover_url) {
+        m_hover_url = url;
+        setCursor(QCursor(url.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor));
+    }
+    event->accept();
+}
+
 void TerminalCanvas::wheelEvent(QWheelEvent* event) {
     if (!m_bridge) {
         QQuickPaintedItem::wheelEvent(event);
@@ -620,6 +792,42 @@ void TerminalCanvas::wheelEvent(QWheelEvent* event) {
         }
     }
     event->accept();
+}
+
+void TerminalCanvas::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->mimeData() && event->mimeData()->hasUrls()) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
+
+void TerminalCanvas::dragMoveEvent(QDragMoveEvent* event) {
+    if (event->mimeData() && event->mimeData()->hasUrls()) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
+
+void TerminalCanvas::dropEvent(QDropEvent* event) {
+    if (!m_bridge || !event->mimeData() || !event->mimeData()->hasUrls()) {
+        event->ignore();
+        return;
+    }
+    QStringList paths;
+    for (const QUrl& u : event->mimeData()->urls()) {
+        if (u.isLocalFile()) {
+            paths.append(u.toLocalFile());
+        }
+    }
+    if (!paths.isEmpty()) {
+        m_bridge->pasteDroppedPaths(paths);
+        event->acceptProposedAction();
+        forceActiveFocus();
+    } else {
+        event->ignore();
+    }
 }
 
 } // namespace tinexus::terminal

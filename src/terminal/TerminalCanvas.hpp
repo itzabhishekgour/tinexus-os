@@ -33,6 +33,11 @@ signals:
     void bridgeChanged();
     void selectionChanged();
     void contextMenuRequested(qreal x, qreal y);
+    void searchRequested();
+    void newTabRequested();
+    void closeTabRequested();
+    void nextTabRequested();
+    void prevTabRequested();
 
 protected:
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
@@ -42,7 +47,11 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void hoverMoveEvent(QHoverEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dragMoveEvent(QDragMoveEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
 
 private:
     void updateFontMetrics();
@@ -78,6 +87,9 @@ private:
     int  m_sel_start_col{-1};
     int  m_sel_end_row{-1};
     int  m_sel_end_col{-1};
+    int  m_hover_row{-1};
+    int  m_hover_col{-1};
+    QString m_hover_url;
     QString m_preedit_text;
 };
 
