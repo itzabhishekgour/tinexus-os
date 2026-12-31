@@ -1191,13 +1191,27 @@ Window {
                         Item { Layout.preferredHeight: 10 }
 
                         SectionHeader {
-                            title: qsTr("Supervised Services (%1 / %2 active)")
-                                .arg((typeof bridge !== "undefined") ? bridge.activeServicesCount : 0)
-                                .arg((typeof bridge !== "undefined") ? bridge.totalServicesCount : 0)
+                            title: qsTr("Platform Services")
                             actionText: qsTr("Refresh")
                             actionIcon: "view-refresh-symbolic"
                             actionObjectName: "servicesRefreshBtn"
                             onActionClicked: if (typeof bridge !== "undefined") bridge.refreshDynamic()
+                        }
+
+                        Text {
+                            readonly property int activeCnt: (typeof bridge !== "undefined") ? bridge.activeServicesCount : 0
+                            readonly property int totalCnt: (typeof bridge !== "undefined") ? bridge.totalServicesCount : 0
+                            readonly property int standbyCnt: Math.max(0, totalCnt - activeCnt)
+                            text: standbyCnt > 0
+                                  ? qsTr("%1 running, %2 standby").arg(activeCnt).arg(standbyCnt)
+                                  : qsTr("%1 running").arg(activeCnt)
+                            textFormat: Text.PlainText
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 2
+                            Layout.topMargin: -4
+                            Layout.bottomMargin: 2
                         }
 
                         AboutCard {
@@ -1208,6 +1222,66 @@ Window {
                                 id: svcCol
                                 anchors.fill: parent
                                 spacing: 0
+
+                                // Quiet table header row
+                                Item {
+                                    visible: (typeof bridge !== "undefined") && bridge.services.length > 0
+                                    implicitHeight: 30
+                                    Layout.fillWidth: true
+
+                                    RowLayout {
+                                        anchors {
+                                            left: parent.left
+                                            right: parent.right
+                                            verticalCenter: parent.verticalCenter
+                                            leftMargin: 16
+                                            rightMargin: 16
+                                        }
+                                        spacing: 12
+
+                                        Text {
+                                            text: qsTr("Service")
+                                            textFormat: Text.PlainText
+                                            color: root.pal.textSecondary
+                                            font.pixelSize: Theme.sp(11)
+                                            font.weight: Font.Medium
+                                            Layout.fillWidth: true
+                                            Layout.leftMargin: 18
+                                        }
+
+                                        Text {
+                                            text: qsTr("PID")
+                                            textFormat: Text.PlainText
+                                            color: root.pal.textSecondary
+                                            font.pixelSize: Theme.sp(11)
+                                            font.weight: Font.Medium
+                                            horizontalAlignment: Text.AlignRight
+                                            Layout.preferredWidth: 64
+                                        }
+
+                                        Text {
+                                            text: qsTr("Status")
+                                            textFormat: Text.PlainText
+                                            color: root.pal.textSecondary
+                                            font.pixelSize: Theme.sp(11)
+                                            font.weight: Font.Medium
+                                            horizontalAlignment: Text.AlignRight
+                                            Layout.preferredWidth: 62
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors {
+                                            left: parent.left
+                                            leftMargin: 16
+                                            right: parent.right
+                                            rightMargin: 16
+                                            bottom: parent.bottom
+                                        }
+                                        height: 1
+                                        color: root.pal.borderHairline
+                                    }
+                                }
 
                                 Text {
                                     visible: (typeof bridge === "undefined") || bridge.services.length === 0
@@ -1227,7 +1301,7 @@ Window {
                                         id: svcRow
                                         required property var modelData
                                         required property int index
-                                        implicitHeight: Math.max(Math.round(52 * Math.max(1.0, Theme.fontScale * 0.94)), svcRowLayout.implicitHeight + 16)
+                                        implicitHeight: Math.max(Math.round(48 * Math.max(1.0, Theme.fontScale * 0.94)), svcRowLayout.implicitHeight + 16)
                                         Layout.fillWidth: true
 
                                         RowLayout {
@@ -1242,23 +1316,29 @@ Window {
                                             spacing: 12
 
                                             Rectangle {
-                                                radius: 4.5
-                                                color: svcRow.modelData.active ? root.pal.success : root.pal.textDisabled
-                                                Layout.preferredWidth: 9
-                                                Layout.preferredHeight: 9
+                                                radius: 3.5
+                                                color: svcRow.modelData.active
+                                                       ? (root.isDark ? "#5CA978" : "#2F7D4E")
+                                                       : "transparent"
+                                                border.color: svcRow.modelData.active
+                                                              ? "transparent"
+                                                              : root.pal.textDisabled
+                                                border.width: svcRow.modelData.active ? 0 : 1.25
+                                                Layout.preferredWidth: 7
+                                                Layout.preferredHeight: 7
                                                 Layout.alignment: Qt.AlignVCenter
                                             }
 
                                             ColumnLayout {
-                                                spacing: 1
+                                                spacing: 2
                                                 Layout.fillWidth: true
 
                                                 Text {
                                                     text: svcRow.modelData.name
                                                     textFormat: Text.PlainText
-                                                    color: root.pal.textPrimary
+                                                    color: svcRow.modelData.active ? root.pal.textPrimary : root.pal.textSecondary
                                                     font.pixelSize: Theme.sp(12)
-                                                    font.weight: Font.DemiBold
+                                                    font.weight: Font.Medium
                                                     Layout.fillWidth: true
                                                     elide: Text.ElideRight
                                                 }
@@ -1279,23 +1359,29 @@ Window {
                                                 color: root.pal.textSecondary
                                                 font.pixelSize: Theme.sp(11)
                                                 font.family: "monospace"
+                                                horizontalAlignment: Text.AlignRight
+                                                Layout.preferredWidth: 64
+                                                Layout.alignment: Qt.AlignVCenter
                                             }
 
                                             Text {
                                                 text: svcRow.modelData.status
                                                 textFormat: Text.PlainText
-                                                color: svcRow.modelData.active ? root.pal.success : root.pal.textSecondary
+                                                color: svcRow.modelData.active
+                                                       ? (root.isDark ? "#7AC093" : "#2F7D4E")
+                                                       : root.pal.textDisabled
                                                 font.pixelSize: Theme.sp(11)
-                                                font.weight: Font.DemiBold
-                                                Layout.preferredWidth: 68
+                                                font.weight: Font.Medium
                                                 horizontalAlignment: Text.AlignRight
+                                                Layout.preferredWidth: 62
+                                                Layout.alignment: Qt.AlignVCenter
                                             }
                                         }
 
                                         Rectangle {
                                             anchors {
                                                 left: parent.left
-                                                leftMargin: 37
+                                                leftMargin: 35
                                                 right: parent.right
                                                 rightMargin: 16
                                                 bottom: parent.bottom
@@ -1445,7 +1531,7 @@ Window {
                 Text {
                     anchors.centerIn: parent
                     text: (typeof bridge !== "undefined" && bridge.baseSystem.toLowerCase().indexOf("ubuntu") !== -1)
-                          ? qsTr("Tinexus OS (Aura) • Independent project — not affiliated with or endorsed by Canonical Ltd.")
+                          ? qsTr("Tinexus OS (Aura) • Independent project, not affiliated with or endorsed by Canonical Ltd.")
                           : qsTr("Tinexus OS (Aura) • Independent Linux Desktop Platform")
                     textFormat: Text.PlainText
                     color: root.pal.textSecondary

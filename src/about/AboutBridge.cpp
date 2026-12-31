@@ -252,16 +252,24 @@ ProbeSnapshot collect_snapshot(bool include_static) {
 
     const auto svcs = tinexus::platform::PlatformServices::query_supervised_services();
     snap.total_services = static_cast<int>(svcs.size());
+    QVariantList runningList;
+    QVariantList standbyList;
     for (const auto& s : svcs) {
         if (s.active) ++snap.active_services;
         QVariantMap map;
         map[QStringLiteral("name")] = QString::fromStdString(s.name);
         map[QStringLiteral("role")] = QString::fromStdString(s.role);
         map[QStringLiteral("active")] = s.active;
-        map[QStringLiteral("status")] = s.active ? QStringLiteral("ACTIVE") : QStringLiteral("STANDBY");
-        map[QStringLiteral("pidText")] = s.active ? QStringLiteral("PID %1").arg(s.pid) : QStringLiteral("Supervised");
-        snap.services.append(map);
+        map[QStringLiteral("status")] = s.active ? QStringLiteral("Running") : QStringLiteral("Standby");
+        map[QStringLiteral("pidText")] = s.active ? QString::number(s.pid) : QStringLiteral("-");
+        if (s.active) {
+            runningList.append(map);
+        } else {
+            standbyList.append(map);
+        }
     }
+    snap.services = runningList;
+    snap.services.append(standbyList);
 
     return snap;
 }

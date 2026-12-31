@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
-// main.cpp — tinexus-about (Qt6)
+// main.cpp - tinexus-about (Qt6)
 // ============================================================================
 #include "AboutBridge.hpp"
 #include <common/logger.hpp>
