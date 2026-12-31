@@ -97,6 +97,14 @@ int main(int argc, char* argv[]) {
     assert(QGuiApplication::clipboard()->text().contains(bridge.releaseSummary()));
     std::cout << "[PASS] All copy actions verified.\n";
 
+    // Security check: openSupportLink must reject arbitrary/unlisted targets
+    assert(!bridge.openSupportLink(QStringLiteral("file:///etc/passwd")));
+    assert(!bridge.openSupportLink(QStringLiteral("https://example.invalid/phish")));
+    assert(!bridge.openSupportLink(QStringLiteral("../CMakeLists.txt")));
+    assert(!bridge.baseSystem().isEmpty());
+    std::cout << "[PASS] Support link allowlist verified (Base: "
+              << bridge.baseSystem().toStdString() << ").\n";
+
     // Load QML and exercise tabs & buttons
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());

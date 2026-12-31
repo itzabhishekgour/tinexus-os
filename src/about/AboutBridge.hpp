@@ -15,6 +15,7 @@ class AboutBridge : public QObject {
 
     // Overview / Software / System properties
     Q_PROPERTY(QString osTitle READ osTitle NOTIFY systemInfoChanged)
+    Q_PROPERTY(QString baseSystem READ baseSystem NOTIFY systemInfoChanged)
     Q_PROPERTY(QString releaseVersion READ releaseVersion NOTIFY systemInfoChanged)
     Q_PROPERTY(QString releaseCodename READ releaseCodename NOTIFY systemInfoChanged)
     Q_PROPERTY(QString releaseChannel READ releaseChannel NOTIFY systemInfoChanged)
@@ -89,6 +90,7 @@ public:
     ~AboutBridge() override;
 
     QString osTitle() const { return m_osTitle; }
+    QString baseSystem() const { return m_baseSystem; }
     QString releaseVersion() const { return m_releaseVersion; }
     QString releaseCodename() const { return m_releaseCodename; }
     QString releaseChannel() const { return m_releaseChannel; }
@@ -161,6 +163,7 @@ public:
     Q_INVOKABLE void copySystemReport();
     Q_INVOKABLE void launchSystemReport();
     Q_INVOKABLE void launchSoftwareUpdate();
+    Q_INVOKABLE bool openSupportLink(const QString& target);
     Q_INVOKABLE void setThemeOverrideForTest(bool dark);
 
     Q_INVOKABLE QString buildSystemReportText() const;
@@ -188,6 +191,7 @@ private:
     bool m_isRefreshing{false};
 
     QString m_osTitle{QStringLiteral("Unknown")};
+    QString m_baseSystem{QStringLiteral("Unknown")};
     QString m_releaseVersion{QStringLiteral("Unknown")};
     QString m_releaseCodename;
     QString m_releaseChannel;

@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
 import "../../common/qml"
 
 Window {
@@ -157,6 +158,157 @@ Window {
             maximumLineCount: 2
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignTop
+        }
+    }
+
+    component ExternalLinkIcon: Shape {
+        id: extIcon
+        property color strokeColor: root.pal.textSecondary
+        width: 13
+        height: 13
+        preferredRendererType: Shape.CurveRenderer
+        Accessible.ignored: true
+
+        ShapePath {
+            strokeColor: extIcon.strokeColor
+            strokeWidth: 1.35
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+
+            // Open rounded square (bottom-left box)
+            startX: 5.5; startY: 3.0
+            PathLine { x: 2.5; y: 3.0 }
+            PathLine { x: 2.5; y: 10.5 }
+            PathLine { x: 10.0; y: 10.5 }
+            PathLine { x: 10.0; y: 7.5 }
+        }
+
+        ShapePath {
+            strokeColor: extIcon.strokeColor
+            strokeWidth: 1.35
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+
+            // Diagonal arrow out to top-right
+            startX: 6.2; startY: 6.8
+            PathLine { x: 11.0; y: 2.0 }
+        }
+
+        ShapePath {
+            strokeColor: extIcon.strokeColor
+            strokeWidth: 1.35
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+
+            startX: 7.6; startY: 2.0
+            PathLine { x: 11.0; y: 2.0 }
+            PathLine { x: 11.0; y: 5.4 }
+        }
+    }
+
+    component SupportLinkRow: Rectangle {
+        id: linkRowRoot
+        property string label: ""
+        property string subtitle: ""
+        property string target: ""
+        property bool isFirst: false
+        property bool isLast: false
+        property bool showDivider: true
+
+        readonly property bool isClickable: linkRowRoot.target.length > 0
+        implicitHeight: Math.max(46, linkContent.implicitHeight + 16)
+        radius: 0
+        color: (linkRowRoot.isClickable && (linkMouse.pressed || linkMouse.containsMouse))
+               ? (linkMouse.pressed ? root.pal.pressedFill : root.pal.hoverFill)
+               : "transparent"
+        activeFocusOnTab: linkRowRoot.isClickable
+        Accessible.role: linkRowRoot.isClickable ? Accessible.Link : Accessible.StaticText
+        Accessible.name: linkRowRoot.label + (linkRowRoot.subtitle.length > 0 ? (", " + linkRowRoot.subtitle) : "")
+
+        Keys.onReturnPressed: (event) => {
+            if (linkRowRoot.isClickable && typeof bridge !== "undefined") bridge.openSupportLink(linkRowRoot.target)
+            event.accepted = true
+        }
+        Keys.onEnterPressed: (event) => {
+            if (linkRowRoot.isClickable && typeof bridge !== "undefined") bridge.openSupportLink(linkRowRoot.target)
+            event.accepted = true
+        }
+        Keys.onSpacePressed: (event) => {
+            if (linkRowRoot.isClickable && typeof bridge !== "undefined") bridge.openSupportLink(linkRowRoot.target)
+            event.accepted = true
+        }
+
+        RowLayout {
+            id: linkContent
+            anchors {
+                fill: parent
+                leftMargin: 16
+                rightMargin: 14
+                topMargin: 7
+                bottomMargin: 7
+            }
+            spacing: 12
+
+            ColumnLayout {
+                spacing: 2
+                Layout.fillWidth: true
+
+                Text {
+                    text: linkRowRoot.label
+                    textFormat: Text.PlainText
+                    color: root.pal.textPrimary
+                    font.pixelSize: Theme.sp(12)
+                    font.weight: Font.Medium
+                    Layout.fillWidth: true
+                }
+
+                Text {
+                    visible: linkRowRoot.subtitle.length > 0
+                    text: linkRowRoot.subtitle
+                    textFormat: Text.PlainText
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(11)
+                    font.family: linkRowRoot.isClickable ? "monospace" : "Inter"
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
+            }
+
+            ExternalLinkIcon {
+                visible: linkRowRoot.isClickable
+                strokeColor: (linkMouse.containsMouse || linkRowRoot.activeFocus)
+                             ? root.accentPrimary
+                             : root.pal.textSecondary
+                Layout.alignment: Qt.AlignVCenter
+            }
+        }
+
+        Rectangle {
+            anchors {
+                left: parent.left
+                leftMargin: 16
+                right: parent.right
+                bottom: parent.bottom
+            }
+            height: 1
+            color: root.pal.borderSubtle
+            visible: linkRowRoot.showDivider
+        }
+
+        MouseArea {
+            id: linkMouse
+            anchors.fill: parent
+            enabled: linkRowRoot.isClickable
+            hoverEnabled: linkRowRoot.isClickable
+            cursorShape: linkRowRoot.isClickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: {
+                if (typeof bridge !== "undefined") {
+                    bridge.openSupportLink(linkRowRoot.target)
+                }
+            }
         }
     }
 
@@ -560,6 +712,17 @@ Window {
 
                         Text {
                             width: parent.width
+                            visible: (typeof bridge !== "undefined") && bridge.baseSystem.length > 0 && bridge.baseSystem !== "Unknown"
+                            text: (typeof bridge !== "undefined") ? qsTr("Built on %1").arg(bridge.baseSystem) : ""
+                            textFormat: Text.PlainText
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(10)
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                        }
+
+                        Text {
+                            width: parent.width
                             text: (typeof bridge !== "undefined") ? bridge.releaseSummary : qsTr("Unknown")
                             textFormat: Text.PlainText
                             color: root.pal.textSecondary
@@ -626,6 +789,11 @@ Window {
                                     Layout.fillWidth: true
 
                                     CompactSpecRow { label: qsTr("OS"); value: (typeof bridge !== "undefined") ? bridge.osTitle : "" }
+                                    CompactSpecRow {
+                                        visible: (typeof bridge !== "undefined") && bridge.baseSystem.length > 0 && bridge.baseSystem !== "Unknown"
+                                        label: qsTr("Base")
+                                        value: (typeof bridge !== "undefined") ? bridge.baseSystem : ""
+                                    }
                                     CompactSpecRow { label: qsTr("Kernel"); value: (typeof bridge !== "undefined") ? bridge.kernelVersion : ""; mono: true }
                                     CompactSpecRow { label: qsTr("Processor"); value: (typeof bridge !== "undefined") ? bridge.cpuDisplayName : "" }
                                     CompactSpecRow { label: qsTr("Memory"); value: (typeof bridge !== "undefined") ? bridge.memInfo : "" }
@@ -684,6 +852,7 @@ Window {
 
                                 SpecRow { Layout.fillWidth: true; label: qsTr("Device Name"); value: (typeof bridge !== "undefined") ? bridge.deviceHostname : "" }
                                 SpecRow { Layout.fillWidth: true; label: qsTr("Operating System"); value: (typeof bridge !== "undefined") ? bridge.osTitle : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Base System"); value: (typeof bridge !== "undefined") ? bridge.baseSystem : "" }
                                 SpecRow { Layout.fillWidth: true; label: qsTr("OS Type"); value: (typeof bridge !== "undefined") ? (bridge.osType + " (" + bridge.osArch + ")") : "" }
                                 SpecRow { Layout.fillWidth: true; label: qsTr("Kernel"); value: (typeof bridge !== "undefined") ? bridge.kernelVersion : ""; mono: true }
                                 SpecRow { Layout.fillWidth: true; label: qsTr("Windowing System"); value: (typeof bridge !== "undefined") ? bridge.windowingSystem : "" }
@@ -1174,24 +1343,25 @@ Window {
                                 spacing: 0
 
                                 readonly property var supportItems: [
-                                    { label: qsTr("System Architecture"), value: "docs/ARCHITECTURE.md" },
-                                    { label: qsTr("Component Inventory"), value: "docs/COMPONENTS.md" },
-                                    { label: qsTr("Building & Packaging"), value: "docs/BUILDING.md" },
-                                    { label: qsTr("Third-Party Licenses"), value: "docs/THIRD_PARTY_LICENSES.md" },
-                                    { label: qsTr("Known Issues"), value: "docs/KNOWN_ISSUES.md" },
-                                    { label: qsTr("Source Repository"), value: "github.com/itzabhishekgour/tinexus-os" },
-                                    { label: qsTr("Project Licenses"), value: "GPL-2.0-or-later (Core & Apps) • Apache-2.0 (Common & SDK)" }
+                                    { label: qsTr("System Architecture"), value: "docs/ARCHITECTURE.md", target: "docs/ARCHITECTURE.md" },
+                                    { label: qsTr("Component Inventory"), value: "docs/COMPONENTS.md", target: "docs/COMPONENTS.md" },
+                                    { label: qsTr("Building & Packaging"), value: "docs/BUILDING.md", target: "docs/BUILDING.md" },
+                                    { label: qsTr("Third-Party Licenses"), value: "docs/THIRD_PARTY_LICENSES.md", target: "docs/THIRD_PARTY_LICENSES.md" },
+                                    { label: qsTr("Known Issues"), value: "docs/KNOWN_ISSUES.md", target: "docs/KNOWN_ISSUES.md" },
+                                    { label: qsTr("Source Repository"), value: "github.com/itzabhishekgour/tinexus-os", target: "https://github.com/itzabhishekgour/tinexus-os" },
+                                    { label: qsTr("Project Licenses"), value: qsTr("GPL-2.0-or-later (Core & Apps) • Apache-2.0 (Common & SDK)"), target: "" }
                                 ]
 
                                 Repeater {
                                     model: supCol.supportItems
 
-                                    SpecRow {
+                                    SupportLinkRow {
                                         required property var modelData
                                         required property int index
+                                        objectName: "supportLink" + index
                                         label: modelData.label
-                                        value: modelData.value
-                                        mono: modelData.value.indexOf("docs/") === 0 || modelData.value.indexOf("github.com/") === 0
+                                        subtitle: modelData.value
+                                        target: modelData.target
                                         showDivider: index < supCol.supportItems.length - 1
                                         Layout.fillWidth: true
                                     }
@@ -1254,7 +1424,7 @@ Window {
                 }
             }
 
-            // ── Bottom Footer (zero third-party trademarks) ───────────────
+            // ── Bottom Footer (factual attribution & non-affiliation) ─────
             Rectangle {
                 color: root.isDark ? "#131210" : root.pal.bgSidebar
                 Layout.fillWidth: true
@@ -1272,10 +1442,12 @@ Window {
 
                 Text {
                     anchors.centerIn: parent
-                    text: qsTr("Tinexus OS (Aura) • Independent Linux Desktop Platform")
+                    text: (typeof bridge !== "undefined" && bridge.baseSystem.toLowerCase().indexOf("ubuntu") !== -1)
+                          ? qsTr("Tinexus OS (Aura) • Independent project — not affiliated with or endorsed by Canonical Ltd.")
+                          : qsTr("Tinexus OS (Aura) • Independent Linux Desktop Platform")
                     textFormat: Text.PlainText
                     color: root.pal.textSecondary
-                    font.pixelSize: Theme.sp(11)
+                    font.pixelSize: Theme.sp(10)
                 }
             }
         }

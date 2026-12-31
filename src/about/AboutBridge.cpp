@@ -14,8 +14,10 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
 #include <QtCore/QProcess>
+#include <QtCore/QUrl>
 #include <QtDBus/QDBusConnection>
 #include <QtGui/QClipboard>
+#include <QtGui/QDesktopServices>
 #include <QtGui/QGuiApplication>
 #include <algorithm>
 #include <cmath>
@@ -90,6 +92,7 @@ std::string read_first_cache_size(const std::string& level_want) {
 struct ProbeSnapshot {
     bool has_static{false};
     QString os_title;
+    QString base_system;
     QString release_version;
     QString release_codename;
     QString release_channel;
@@ -128,6 +131,14 @@ ProbeSnapshot collect_snapshot(bool include_static) {
     if (include_static) {
         const std::string pretty = hardware::DisplayUtils::get_os_pretty_name();
         snap.os_title = pretty.empty() ? QStringLiteral("Unknown") : QString::fromStdString(pretty);
+
+        std::string base = probe::parse_lsb_release_description(
+            probe::read_text_file("/etc/upstream-release/lsb-release"));
+        if (base.empty()) {
+            base = probe::parse_lsb_release_description(
+                probe::read_text_file("/etc/lsb-release"));
+        }
+        snap.base_system = base.empty() ? QStringLiteral("Unknown") : QString::fromStdString(base);
 
         const std::string fallback_ver(tinexus::VERSION_STRING.data(), tinexus::VERSION_STRING.size());
         const auto rel = probe::parse_release_text(
@@ -376,6 +387,7 @@ void AboutBridge::startBackgroundProbe(bool includeStaticHardware) {
 
             if (snap.has_static) {
                 m_osTitle = snap.os_title;
+                m_baseSystem = snap.base_system;
                 m_releaseVersion = snap.release_version;
                 m_releaseCodename = snap.release_codename;
                 m_releaseChannel = snap.release_channel;
@@ -511,6 +523,7 @@ QString AboutBridge::buildSystemReportText() const {
     out += QStringLiteral("==================================================\n");
     out += QStringLiteral("Device Name      : %1\n").arg(m_deviceHostname);
     out += QStringLiteral("Operating System : %1\n").arg(m_osTitle);
+    out += QStringLiteral("Base System      : %1\n").arg(m_baseSystem);
     out += QStringLiteral("Release          : %1\n").arg(m_releaseSummary);
     out += QStringLiteral("OS Type          : %1 (%2)\n").arg(m_osType, m_osArch);
     out += QStringLiteral("Kernel           : %1\n").arg(m_kernelVersion);
@@ -563,6 +576,49 @@ void AboutBridge::launchSoftwareUpdate() {
     if (!QProcess::startDetached(QStringLiteral("tinexus-settings-ui"), args)) {
         emit toastRequested(QStringLiteral("Could not launch Settings"));
     }
+}
+
+bool AboutBridge::openSupportLink(const QString& target) {
+    static const QString kRepoBase = QStringLiteral("https://github.com/itzabhishekgour/tinexus-os");
+    static const QStringList kAllowedDocs = {
+        QStringLiteral("docs/ARCHITECTURE.md"),
+        QStringLiteral("docs/COMPONENTS.md"),
+        QStringLiteral("docs/BUILDING.md"),
+        QStringLiteral("docs/THIRD_PARTY_LICENSES.md"),
+        QStringLiteral("docs/KNOWN_ISSUES.md"),
+    };
+
+    const QString trimmed = target.trimmed();
+    QUrl url;
+
+    if (trimmed == kRepoBase || trimmed.startsWith(kRepoBase + QLatin1Char('/'))) {
+        url = QUrl(trimmed);
+    } else if (kAllowedDocs.contains(trimmed)) {
+        const QString fileName = QFileInfo(trimmed).fileName();
+        const QStringList localCandidates = {
+            QDir::current().filePath(trimmed),
+            QStringLiteral("/usr/share/doc/tinexus/") + fileName,
+            QStringLiteral("/usr/share/tinexus/docs/") + fileName,
+        };
+        for (const QString& cand : localCandidates) {
+            if (QFileInfo::exists(cand) && QFileInfo(cand).isFile()) {
+                url = QUrl::fromLocalFile(cand);
+                break;
+            }
+        }
+        if (!url.isValid()) {
+            url = QUrl(kRepoBase + QStringLiteral("/blob/main/") + trimmed);
+        }
+    } else {
+        log::warn("[About] Rejected unsupported link target");
+        return false;
+    }
+
+    if (!QDesktopServices::openUrl(url)) {
+        emit toastRequested(QStringLiteral("Could not open link"));
+        return false;
+    }
+    return true;
 }
 
 } // namespace tinexus::about

@@ -106,6 +106,29 @@ inline ReleaseInfo parse_release_text(const std::string& release_text,
     return info;
 }
 
+inline std::string parse_lsb_release_description(const std::string& lsb_text) {
+    std::string desc;
+    std::string dist_id;
+    std::string dist_rel;
+    std::istringstream in(lsb_text);
+    std::string line;
+    while (std::getline(in, line)) {
+        const std::string t = trim_copy(line);
+        if (t.empty() || t.front() == '#') continue;
+        if (t.rfind("DISTRIB_DESCRIPTION=", 0) == 0) {
+            desc = strip_quotes(t.substr(20));
+        } else if (t.rfind("DISTRIB_ID=", 0) == 0) {
+            dist_id = strip_quotes(t.substr(11));
+        } else if (t.rfind("DISTRIB_RELEASE=", 0) == 0) {
+            dist_rel = strip_quotes(t.substr(16));
+        }
+    }
+    if (!desc.empty()) return desc;
+    if (!dist_id.empty() && !dist_rel.empty()) return dist_id + " " + dist_rel;
+    if (!dist_id.empty()) return dist_id;
+    return {};
+}
+
 inline std::string clean_hardware_model(const std::string& vendor_raw, const std::string& product_raw) {
     const auto is_placeholder = [](const std::string& s) {
         const std::string low = to_lower_copy(trim_copy(s));

@@ -28,6 +28,19 @@ void test_release_parsing() {
 
     const auto empty = parse_release_text("", "", "");
     check(empty.formatted_summary() == "Unknown", "missing release yields Unknown");
+
+    const std::string lsb_full =
+        "DISTRIB_ID=BaseLinux\n"
+        "DISTRIB_RELEASE=26.04\n"
+        "DISTRIB_DESCRIPTION=\"BaseLinux 26.04.1 LTS\"\n";
+    check(parse_lsb_release_description(lsb_full) == "BaseLinux 26.04.1 LTS", "lsb description parsed");
+
+    const std::string lsb_partial =
+        "# comment\n"
+        "DISTRIB_ID=BaseLinux\n"
+        "DISTRIB_RELEASE=26.04\n";
+    check(parse_lsb_release_description(lsb_partial) == "BaseLinux 26.04", "lsb id+release fallback");
+    check(parse_lsb_release_description("# only comment\n").empty(), "empty lsb returns empty");
 }
 
 void test_hardware_model_cleaning() {
