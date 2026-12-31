@@ -4574,214 +4574,24 @@ private:
                                                          int32_t win_w,
                                                          int32_t win_h,
                                                          uint32_t ws_id,
-                                                         const void* self_ptr) {
-        WorkArea wa = get_output_work_area(out);
-        if (wa.width <= 0 || wa.height <= 0) {
-            wa = WorkArea{0, 32, 1920, 1048};
-        }
-        const int32_t eff_w = std::max<int32_t>(120, win_w);
-        const int32_t eff_h = std::max<int32_t>(100, win_h);
-        const int32_t min_x = wa.x;
-        const int32_t min_y = wa.y;
-        const int32_t max_x = wa.x + std::max<int32_t>(0, wa.width - eff_w);
-        const int32_t max_y = wa.y + std::max<int32_t>(0, wa.height - eff_h);
+                                                         const void* self_ptr);
 
-        auto collides_existing = [this, ws_id, self_ptr](int32_t px, int32_t py) -> bool {
-            for (const auto& t : m_toplevels) {
-                if (!t || t.get() == self_ptr || !t->scene_tree || !t->toplevel || !t->toplevel->base || !t->toplevel->base->surface) continue;
-                if (!t->toplevel->base->surface->mapped || t->is_closing || t->is_maximized || t->is_fullscreen) continue;
-                if (t->workspace_id != ws_id || t->state_machine.state() == WindowState::Minimized) continue;
-                if (std::abs(t->scene_tree->node.x - px) < 28 && std::abs(t->scene_tree->node.y - py) < 28) {
-                    return true;
-                }
-            }
-            for (const auto& xw : m_xwayland_surfaces) {
-                if (!xw || xw.get() == self_ptr || !xw->scene_tree || !xw->xsurface || !xw->xsurface->surface) continue;
-                if (!xw->xsurface->surface->mapped || xw->is_closing || xw->is_maximized || xw->is_fullscreen) continue;
-                if (xw->workspace_id != ws_id || xw->state_machine.state() == WindowState::Minimized) continue;
-                if (std::abs(xw->scene_tree->node.x - px) < 28 && std::abs(xw->scene_tree->node.y - py) < 28) {
-                    return true;
-                }
-            }
-            return false;
-        };
-
-        int visible_floating = 0;
-        for (const auto& t : m_toplevels) {
-            if (!t || t.get() == self_ptr || !t->toplevel || !t->toplevel->base || !t->toplevel->base->surface) continue;
-            if (!t->toplevel->base->surface->mapped || t->is_closing || t->is_maximized || t->is_fullscreen) continue;
-            if (t->workspace_id == ws_id && t->state_machine.state() != WindowState::Minimized) {
-                ++visible_floating;
-            }
-        }
-        for (const auto& xw : m_xwayland_surfaces) {
-            if (!xw || xw.get() == self_ptr || !xw->xsurface || !xw->xsurface->surface) continue;
-            if (!xw->xsurface->surface->mapped || xw->is_closing || xw->is_maximized || xw->is_fullscreen) continue;
-            if (xw->workspace_id == ws_id && xw->state_machine.state() != WindowState::Minimized) {
-                ++visible_floating;
-            }
-        }
-        if (visible_floating == 0) {
-            m_cascade_index = 0;
-        }
-
-        const int32_t mx = std::min<int32_t>(24, std::max<int32_t>(0, (max_x - min_x) / 8));
-        const int32_t my = std::min<int32_t>(20, std::max<int32_t>(0, (max_y - min_y) / 8));
-        const int32_t left_x   = std::clamp(wa.x + mx, min_x, max_x);
-        const int32_t right_x  = std::clamp(max_x - mx, min_x, max_x);
-        const int32_t top_y    = std::clamp(wa.y + my, min_y, max_y);
-        const int32_t bottom_y = std::clamp(max_y - my, min_y, max_y);
-        const int32_t center_x = std::clamp(wa.x + std::max<int32_t>(0, (wa.width - eff_w) / 2), min_x, max_x);
-        const int32_t center_y = std::clamp(wa.y + std::max<int32_t>(0, (wa.height - eff_h) / 2), min_y, max_y);
-
-        // 5-zone smart desktop placement: Top-Left -> Bottom-Left -> Top-Right -> Bottom-Right -> Center
-        const std::array<std::pair<int32_t, int32_t>, 5> zones = {{
-            {left_x,   top_y},
-            {left_x,   bottom_y},
-            {right_x,  top_y},
-            {right_x,  bottom_y},
-            {center_x, center_y}
-        }};
-
-        const uint32_t seq = m_cascade_index++;
-        const uint32_t start_slot = seq % 5;
-        for (uint32_t offset = 0; offset < 5; ++offset) {
-            const auto [zx, zy] = zones[(start_slot + offset) % 5];
-            if (!collides_existing(zx, zy)) {
-                return {zx, zy};
-            }
-        }
-
-        // All 5 primary zones are occupied: cascade cleanly from Center with bounded collision nudges
-        constexpr int32_t kStepX = 36;
-        constexpr int32_t kStepY = 32;
-        const int32_t ring = static_cast<int32_t>((seq / 5) + 1);
-        int32_t cand_x = std::clamp(center_x + ((ring % 3) - 1) * kStepX, min_x, max_x);
-        int32_t cand_y = std::clamp(center_y + ((ring % 4) - 1) * kStepY, min_y, max_y);
-        const int32_t span_x = std::max<int32_t>(1, right_x - left_x);
-        const int32_t span_y = std::max<int32_t>(1, bottom_y - top_y);
-        for (int nudge = 0; nudge < 8 && collides_existing(cand_x, cand_y); ++nudge) {
-            cand_x = left_x + ((cand_x - left_x + kStepX) % span_x);
-            cand_y = top_y + ((cand_y - top_y + kStepY) % span_y);
-            cand_x = std::clamp(cand_x, min_x, max_x);
-            cand_y = std::clamp(cand_y, min_y, max_y);
-        }
-        return {cand_x, cand_y};
-    }
-
-    static void scale_client_tree_recursive(struct wlr_scene_tree* tree, double scale_x, double scale_y, double opacity) {
-        if (!tree) return;
-        struct wlr_scene_node* node = nullptr;
-        wl_list_for_each(node, &tree->children, link) {
-            if (node->type == WLR_SCENE_NODE_TREE) {
-                struct wlr_scene_tree* sub_tree = wlr_scene_tree_from_node(node);
-                scale_client_tree_recursive(sub_tree, scale_x, scale_y, opacity);
-            } else if (node->type == WLR_SCENE_NODE_BUFFER) {
-                struct wlr_scene_buffer* buf = wlr_scene_buffer_from_node(node);
-                wlr_scene_buffer_set_opacity(buf, static_cast<float>(std::clamp(opacity, 0.0, 1.0)));
-                struct wlr_scene_surface* ssurf = wlr_scene_surface_try_from_buffer(buf);
-                if (ssurf && ssurf->surface && ssurf->surface->mapped) {
-                    int ow = ssurf->surface->current.width;
-                    int oh = ssurf->surface->current.height;
-                    if (ow <= 0 || oh <= 0) {
-                        struct wlr_xdg_surface* xdg_surf = wlr_xdg_surface_try_from_wlr_surface(ssurf->surface);
-                        if (xdg_surf && xdg_surf->current.geometry.width > 0 && xdg_surf->current.geometry.height > 0) {
-                            ow = xdg_surf->current.geometry.width;
-                            oh = xdg_surf->current.geometry.height;
-                        }
-                    }
-                    struct wlr_subsurface* sub = wlr_subsurface_try_from_wlr_surface(ssurf->surface);
-                    if (scale_x >= 0.9999 && scale_x <= 1.0001 &&
-                        scale_y >= 0.9999 && scale_y <= 1.0001) {
-                        wlr_scene_buffer_set_dest_size(buf, 0, 0);
-                        if (sub) {
-                            wlr_scene_node_set_position(node, sub->current.x, sub->current.y);
-                        }
-                    } else {
-                        const double sx = std::clamp(scale_x, 0.05, 4.0);
-                        const double sy = std::clamp(scale_y, 0.05, 4.0);
-                        if (ow > 0 && oh > 0) {
-                            wlr_scene_buffer_set_dest_size(
-                                buf,
-                                std::max(1, static_cast<int>(std::lround(ow * sx))),
-                                std::max(1, static_cast<int>(std::lround(oh * sy))));
-                        }
-                        if (sub) {
-                            wlr_scene_node_set_position(
-                                node,
-                                static_cast<int>(std::lround(sub->current.x * sx)),
-                                static_cast<int>(std::lround(sub->current.y * sy)));
-                        }
-                    }
-                }
-            }
-        }
-    }
+    static void scale_client_tree_recursive(struct wlr_scene_tree* tree, double scale_x, double scale_y, double opacity);
 
     static void apply_window_visual_transform_xy(struct wlr_scene_tree* scene_tree,
                                                TinexusWindowFrame* frame,
                                                double scale_x,
                                                double scale_y,
-                                               double opacity) {
-        if (!scene_tree) return;
-        const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
-        if (frame) {
-            frame->set_visual_transform_xy(scale_x, scale_y, op);
-        }
-        struct wlr_scene_tree* client_root = (frame && frame->client_tree) ? frame->client_tree : scene_tree;
-        scale_client_tree_recursive(client_root, scale_x, scale_y, op);
-    }
+                                               double opacity);
 
     static void apply_window_visual_transform(struct wlr_scene_tree* scene_tree,
                                             TinexusWindowFrame* frame,
                                             double scale,
-                                            double opacity) {
-        apply_window_visual_transform_xy(scene_tree, frame, scale, scale, opacity);
-    }
+                                            double opacity);
 
-    static void apply_geom_morph_visual(ToplevelWrapper* wrapper, const WindowBox& box, double opacity) {
-        if (!wrapper || !wrapper->scene_tree) return;
-        wlr_scene_node_set_position(&wrapper->scene_tree->node, box.x, box.y);
-        int32_t comm_w = (wrapper->toplevel && wrapper->toplevel->base) ? wrapper->toplevel->base->current.geometry.width : 0;
-        int32_t comm_h = (wrapper->toplevel && wrapper->toplevel->base) ? wrapper->toplevel->base->current.geometry.height : 0;
-        if (comm_w <= 0) comm_w = wrapper->saved_width > 0 ? wrapper->saved_width : 800;
-        if (comm_h <= 0) comm_h = wrapper->saved_height > 0 ? wrapper->saved_height : 600;
-        const int32_t frame_dw = (wrapper->frame && !wrapper->is_fullscreen) ? 2 : 0;
-        const int32_t frame_dh = (wrapper->frame && !wrapper->is_fullscreen) ? 30 : 0;
-        const int32_t target_cw = std::max(1, box.width - frame_dw);
-        const int32_t target_ch = std::max(1, box.height - frame_dh);
-        const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
-        if (wrapper->frame) {
-            wrapper->frame->set_morph_size(target_cw, target_ch, op);
-        }
-        const double sx = static_cast<double>(target_cw) / static_cast<double>(std::max(1, comm_w));
-        const double sy = static_cast<double>(target_ch) / static_cast<double>(std::max(1, comm_h));
-        struct wlr_scene_tree* client_root = (wrapper->frame && wrapper->frame->client_tree)
-            ? wrapper->frame->client_tree : wrapper->scene_tree;
-        scale_client_tree_recursive(client_root, sx, sy, opacity);
-    }
+    static void apply_geom_morph_visual(ToplevelWrapper* wrapper, const WindowBox& box, double opacity);
 
-    static void apply_geom_morph_visual(XwaylandWrapper* wrapper, const WindowBox& box, double opacity) {
-        if (!wrapper || !wrapper->scene_tree) return;
-        wlr_scene_node_set_position(&wrapper->scene_tree->node, box.x, box.y);
-        int32_t comm_w = (wrapper->xsurface && wrapper->xsurface->width > 0) ? wrapper->xsurface->width : 0;
-        int32_t comm_h = (wrapper->xsurface && wrapper->xsurface->height > 0) ? wrapper->xsurface->height : 0;
-        if (comm_w <= 0) comm_w = wrapper->saved_width > 0 ? wrapper->saved_width : 800;
-        if (comm_h <= 0) comm_h = wrapper->saved_height > 0 ? wrapper->saved_height : 600;
-        const int32_t frame_dw = (wrapper->frame && !wrapper->is_fullscreen) ? 2 : 0;
-        const int32_t frame_dh = (wrapper->frame && !wrapper->is_fullscreen) ? 30 : 0;
-        const int32_t target_cw = std::max(1, box.width - frame_dw);
-        const int32_t target_ch = std::max(1, box.height - frame_dh);
-        const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
-        if (wrapper->frame) {
-            wrapper->frame->set_morph_size(target_cw, target_ch, op);
-        }
-        const double sx = static_cast<double>(target_cw) / static_cast<double>(std::max(1, comm_w));
-        const double sy = static_cast<double>(target_ch) / static_cast<double>(std::max(1, comm_h));
-        struct wlr_scene_tree* client_root = (wrapper->frame && wrapper->frame->client_tree)
-            ? wrapper->frame->client_tree : wrapper->scene_tree;
-        scale_client_tree_recursive(client_root, sx, sy, opacity);
-    }
+    static void apply_geom_morph_visual(XwaylandWrapper* wrapper, const WindowBox& box, double opacity);
 
     struct LayerSurfaceWrapper {
         struct wlr_layer_surface_v1* layer_surface{nullptr};
@@ -7757,447 +7567,27 @@ private:
         }
     }
 
-    static std::vector<uint8_t> extract_unpremultiplied_logo_rgba(int& out_w, int& out_h) {
-        out_w = 0;
-        out_h = 0;
-        const auto logo = tinexus::logo::get_logo(256);
-        if (!logo.is_valid()) {
-            return {};
-        }
-        out_w = static_cast<int>(logo.width);
-        out_h = static_cast<int>(logo.height);
-        std::vector<uint8_t> rgba(logo.pixels->size() * 4u, 0);
-        for (size_t i = 0; i < logo.pixels->size(); ++i) {
-            const uint32_t px = (*logo.pixels)[i];
-            const uint8_t a = static_cast<uint8_t>((px >> 24) & 0xFFu);
-            uint8_t r = static_cast<uint8_t>((px >> 16) & 0xFFu);
-            uint8_t g = static_cast<uint8_t>((px >> 8) & 0xFFu);
-            uint8_t b = static_cast<uint8_t>(px & 0xFFu);
-            if (a > 0 && a < 255) {
-                r = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(r) * 255u) / a));
-                g = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(g) * 255u) / a));
-                b = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(b) * 255u) / a));
-            }
-            rgba[i * 4u + 0] = r;
-            rgba[i * 4u + 1] = g;
-            rgba[i * 4u + 2] = b;
-            rgba[i * 4u + 3] = a;
-        }
-        return rgba;
-    }
+    static std::vector<uint8_t> extract_unpremultiplied_logo_rgba(int& out_w, int& out_h);
 
-    static void signal_boot_splash_handover() noexcept {
-        for (const char* pid_path : {"/run/tinexus-splash.pid", "/run/tinexus-splash/splash.pid"}) {
-            std::ifstream pf(pid_path);
-            if (!pf.is_open()) continue;
-            pid_t pid = 0;
-            if (!(pf >> pid) || pid <= 1) continue;
-            std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
-            std::string comm_name;
-            if (comm.is_open() && std::getline(comm, comm_name)) {
-                if (comm_name.rfind("tinexus-splash", 0) == 0) {
-                    if (::kill(pid, SIGTERM) == 0) {
-                        log::info("[Splash] Sent SIGTERM handover to early boot splash (pid={})", pid);
-                    }
-                }
-            }
-        }
-    }
+    static void signal_boot_splash_handover() noexcept;
 
-    int compute_splash_frame_interval_ms() const noexcept {
-        int32_t max_refresh_mhz = 0;
-        for (const auto& [wlr_out, entry] : m_splash_curtains) {
-            (void)entry;
-            if (wlr_out && wlr_out->enabled && wlr_out->refresh > max_refresh_mhz) {
-                max_refresh_mhz = wlr_out->refresh;
-            }
-        }
-        if (max_refresh_mhz <= 0) {
-            max_refresh_mhz = 60000; // Default 60 Hz when driver reports unknown refresh
-        }
-        const int interval = static_cast<int>(std::ceil(1000000.0 / static_cast<double>(max_refresh_mhz)));
-        return std::clamp(interval, 4, 50);
-    }
+    int compute_splash_frame_interval_ms() const noexcept;
 
-    static int handle_splash_anim_timer(void* data) {
-        auto* self = static_cast<WlrootsBackend*>(data);
-        if (!self || self->m_shutting_down || self->m_splash_curtain_dismissed || self->m_splash_curtains.empty()) {
-            return 0;
-        }
-        const uint64_t now_ms = tinexus::common::splash::monotonic_ms();
-        if (self->m_splash_curtain_start_ms == 0) {
-            self->m_splash_curtain_start_ms = now_ms;
-        }
-        uint64_t delta_ms = 0;
-        if (self->m_splash_curtain_last_step_ms != 0 && now_ms > self->m_splash_curtain_last_step_ms) {
-            delta_ms = now_ms - self->m_splash_curtain_last_step_ms;
-            if (delta_ms <= 500u) {
-                self->m_splash_curtain_frame_count++;
-                self->m_splash_curtain_sum_dt_ms += delta_ms;
-                if (delta_ms > self->m_splash_curtain_max_dt_ms) {
-                    self->m_splash_curtain_max_dt_ms = delta_ms;
-                }
-                if (self->m_splash_curtain_min_dt_ms == 0 || delta_ms < self->m_splash_curtain_min_dt_ms) {
-                    self->m_splash_curtain_min_dt_ms = delta_ms;
-                }
-            }
-        }
-        self->m_splash_curtain_last_step_ms = now_ms;
+    static int handle_splash_anim_timer(void* data);
 
-        if (self->m_splash_curtain_fading) {
-            const double step_dt = std::clamp(static_cast<double>(delta_ms) / 1000.0, 0.0, 0.05);
-            self->m_splash_curtain_opacity = std::max(
-                0.0, self->m_splash_curtain_opacity - (step_dt / tinexus::common::splash::kFadeOutSeconds));
-            if (self->m_splash_curtain_opacity <= 0.01) {
-                const uint64_t avg_ms = self->m_splash_curtain_frame_count > 0
-                    ? (self->m_splash_curtain_sum_dt_ms / self->m_splash_curtain_frame_count)
-                    : 0;
-                log::info("[Splash] Per-output boot curtain fade complete (frames={}, dt_ms min/avg/max={}/{}/{})",
-                          self->m_splash_curtain_frame_count,
-                          self->m_splash_curtain_min_dt_ms,
-                          avg_ms,
-                          self->m_splash_curtain_max_dt_ms);
-                self->destroy_splash_curtains();
-                self->m_splash_curtain_dismissed = true;
-                self->schedule_all_outputs_frame();
-                return 0;
-            }
-        }
+    void ensure_splash_anim_timer() noexcept;
 
-        const float elapsed_s = static_cast<float>(now_ms - self->m_splash_curtain_start_ms) / 1000.0f;
-        const float fade_in = tinexus::common::splash::fade_in_alpha(elapsed_s);
-        const float cur_opacity = static_cast<float>(std::clamp(self->m_splash_curtain_opacity, 0.0, 1.0));
-        const float spinner_opacity = fade_in * cur_opacity;
-        const int frame_idx = tinexus::common::splash::spinner_frame_index_from_mono_ms(now_ms);
-        const float bg_rgba[4] = {
-            tinexus::common::splash::kBgRf * cur_opacity,
-            tinexus::common::splash::kBgGf * cur_opacity,
-            tinexus::common::splash::kBgBf * cur_opacity,
-            cur_opacity,
-        };
+    static int handle_splash_failsafe_timeout(void* data);
 
-        bool visual_changed = self->m_splash_curtain_fading ||
-                              (std::fabs(spinner_opacity - self->m_splash_last_spinner_opacity) > 0.001f);
-        self->m_splash_last_spinner_opacity = spinner_opacity;
+    void remove_splash_curtain_for_output(struct wlr_output* wlr_out) noexcept;
 
-        for (auto& [wlr_out, entry] : self->m_splash_curtains) {
-            (void)wlr_out;
-            if (entry.bg_rect && self->m_splash_curtain_fading) {
-                wlr_scene_rect_set_color(entry.bg_rect, bg_rgba);
-            }
-            if (entry.logo_node && self->m_splash_curtain_fading) {
-                wlr_scene_buffer_set_opacity(entry.logo_node, cur_opacity);
-            }
-            if (entry.spinner_node) {
-                if (entry.last_frame_idx != frame_idx) {
-                    const auto it = self->m_splash_spinner_cache.find(entry.spinner_size);
-                    if (it != self->m_splash_spinner_cache.end() &&
-                        frame_idx >= 0 &&
-                        static_cast<size_t>(frame_idx) < it->second.size() &&
-                        it->second[static_cast<size_t>(frame_idx)]) {
-                        wlr_scene_buffer_set_buffer(entry.spinner_node, it->second[static_cast<size_t>(frame_idx)]);
-                        entry.last_frame_idx = frame_idx;
-                        visual_changed = true;
-                    }
-                }
-                wlr_scene_buffer_set_opacity(entry.spinner_node, spinner_opacity);
-            }
-        }
+    void destroy_splash_curtains() noexcept;
 
-        if (visual_changed) {
-            self->schedule_all_outputs_frame();
-        }
+    std::vector<struct wlr_buffer*>* ensure_spinner_cache(int spinner_size);
 
-        if (self->m_splash_anim_timer) {
-            wl_event_source_timer_update(self->m_splash_anim_timer, self->compute_splash_frame_interval_ms());
-        }
-        return 0;
-    }
+    void ensure_splash_curtains();
 
-    void ensure_splash_anim_timer() noexcept {
-        if (!m_display || m_splash_curtain_dismissed || m_splash_curtains.empty()) {
-            return;
-        }
-        if (!m_splash_anim_timer) {
-            if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
-                m_splash_anim_timer = wl_event_loop_add_timer(loop, handle_splash_anim_timer, this);
-            }
-        }
-        if (m_splash_anim_timer) {
-            wl_event_source_timer_update(m_splash_anim_timer, compute_splash_frame_interval_ms());
-        }
-    }
-
-    static int handle_splash_failsafe_timeout(void* data) {
-        auto* self = static_cast<WlrootsBackend*>(data);
-        if (self) {
-            self->dismiss_splash_curtain("failsafe-timer");
-        }
-        return 0;
-    }
-
-    void remove_splash_curtain_for_output(struct wlr_output* wlr_out) noexcept {
-        auto it = m_splash_curtains.find(wlr_out);
-        if (it == m_splash_curtains.end()) return;
-        if (it->second.tree) {
-            wlr_scene_node_destroy(&it->second.tree->node);
-        }
-        if (it->second.logo_buf) {
-            wlr_buffer_drop(it->second.logo_buf);
-        }
-        m_splash_curtains.erase(it);
-    }
-
-    void destroy_splash_curtains() noexcept {
-        m_splash_curtain_fading = false;
-        m_splash_last_spinner_opacity = -1.0f;
-        if (m_splash_anim_timer) {
-            wl_event_source_remove(m_splash_anim_timer);
-            m_splash_anim_timer = nullptr;
-        }
-        if (m_splash_curtain_timer) {
-            wl_event_source_remove(m_splash_curtain_timer);
-            m_splash_curtain_timer = nullptr;
-        }
-        for (auto& [wlr_out, entry] : m_splash_curtains) {
-            (void)wlr_out;
-            if (entry.tree) {
-                wlr_scene_node_destroy(&entry.tree->node);
-            }
-            if (entry.logo_buf) {
-                wlr_buffer_drop(entry.logo_buf);
-            }
-        }
-        m_splash_curtains.clear();
-        for (auto& [sz, frames] : m_splash_spinner_cache) {
-            (void)sz;
-            for (struct wlr_buffer* b : frames) {
-                if (b) wlr_buffer_drop(b);
-            }
-        }
-        m_splash_spinner_cache.clear();
-    }
-
-    std::vector<struct wlr_buffer*>* ensure_spinner_cache(int spinner_size) {
-        auto it = m_splash_spinner_cache.find(spinner_size);
-        if (it != m_splash_spinner_cache.end() &&
-            it->second.size() == static_cast<size_t>(tinexus::common::splash::kSpinnerFrameCount)) {
-            return &it->second;
-        }
-        std::vector<struct wlr_buffer*> frames;
-        frames.reserve(static_cast<size_t>(tinexus::common::splash::kSpinnerFrameCount));
-        for (int f = 0; f < tinexus::common::splash::kSpinnerFrameCount; ++f) {
-            auto argb = tinexus::common::splash::render_spinner_frame_argb(spinner_size, f);
-            struct wlr_buffer* buf = create_argb_buffer(spinner_size, spinner_size, std::move(argb));
-            if (!buf) {
-                for (struct wlr_buffer* b : frames) {
-                    if (b) wlr_buffer_drop(b);
-                }
-                return nullptr;
-            }
-            frames.push_back(buf);
-        }
-        auto [ins_it, ok] = m_splash_spinner_cache.emplace(spinner_size, std::move(frames));
-        (void)ok;
-        return &ins_it->second;
-    }
-
-    void ensure_splash_curtains() {
-        if (m_shutting_down || m_splash_curtain_dismissed || !m_scene || !m_output_layout) {
-            return;
-        }
-
-        // Remove curtains for any disconnected outputs first.
-        for (auto it = m_splash_curtains.begin(); it != m_splash_curtains.end(); ) {
-            bool alive = false;
-            for (const auto& out : m_outputs) {
-                if (out && out->get_wlr_output() == it->first) {
-                    alive = true;
-                    break;
-                }
-            }
-            if (!alive) {
-                if (it->second.tree) wlr_scene_node_destroy(&it->second.tree->node);
-                if (it->second.logo_buf) wlr_buffer_drop(it->second.logo_buf);
-                it = m_splash_curtains.erase(it);
-            } else {
-                ++it;
-            }
-        }
-
-        const uint64_t now_ms = tinexus::common::splash::monotonic_ms();
-        if (m_splash_curtain_start_ms == 0) {
-            m_splash_curtain_start_ms = now_ms;
-        }
-        const int cur_frame = tinexus::common::splash::spinner_frame_index_from_mono_ms(now_ms);
-        const float cur_opacity = static_cast<float>(std::clamp(m_splash_curtain_opacity, 0.0, 1.0));
-        const float spin_opacity = tinexus::common::splash::fade_in_alpha(
-            static_cast<float>(now_ms - m_splash_curtain_start_ms) / 1000.0f) * cur_opacity;
-
-        int logo_raw_w = 0, logo_raw_h = 0;
-        std::vector<uint8_t> logo_rgba;
-        bool logo_loaded = false;
-        bool any_created = false;
-
-        for (const auto& out : m_outputs) {
-            if (!out) continue;
-            struct wlr_output* wlr_out = out->get_wlr_output();
-            if (!wlr_out || !wlr_out->enabled) continue;
-
-            struct wlr_box box{};
-            wlr_output_layout_get_box(m_output_layout, wlr_out, &box);
-            if (box.width <= 0 || box.height <= 0) continue;
-
-            int phys_w = 0, phys_h = 0;
-            wlr_output_transformed_resolution(wlr_out, &phys_w, &phys_h);
-            if (phys_w <= 0 || phys_h <= 0) {
-                phys_w = box.width;
-                phys_h = box.height;
-            }
-
-            auto existing = m_splash_curtains.find(wlr_out);
-            if (existing != m_splash_curtains.end() &&
-                existing->second.phys_w == phys_w &&
-                existing->second.phys_h == phys_h &&
-                existing->second.log_w == box.width &&
-                existing->second.log_h == box.height) {
-                if (existing->second.log_x != box.x || existing->second.log_y != box.y) {
-                    existing->second.log_x = box.x;
-                    existing->second.log_y = box.y;
-                    wlr_scene_node_set_position(&existing->second.tree->node, box.x, box.y);
-                }
-                wlr_scene_node_raise_to_top(&existing->second.tree->node);
-                continue;
-            }
-
-            remove_splash_curtain_for_output(wlr_out);
-
-            const auto m = tinexus::common::splash::compute_splash_metrics(phys_w, phys_h);
-            const double sx = static_cast<double>(box.width) / static_cast<double>(phys_w);
-            const double sy = static_cast<double>(box.height) / static_cast<double>(phys_h);
-
-            struct wlr_scene_tree* tree = wlr_scene_tree_create(&m_scene->tree);
-            if (!tree) continue;
-
-            const float bg_rgba[4] = {
-                tinexus::common::splash::kBgRf * cur_opacity,
-                tinexus::common::splash::kBgGf * cur_opacity,
-                tinexus::common::splash::kBgBf * cur_opacity,
-                cur_opacity,
-            };
-            struct wlr_scene_rect* bg_rect = wlr_scene_rect_create(tree, box.width, box.height, bg_rgba);
-            if (!bg_rect) {
-                wlr_scene_node_destroy(&tree->node);
-                continue;
-            }
-            wlr_scene_node_set_position(&bg_rect->node, 0, 0);
-
-            if (!logo_loaded) {
-                logo_rgba = extract_unpremultiplied_logo_rgba(logo_raw_w, logo_raw_h);
-                logo_loaded = true;
-            }
-
-            struct wlr_buffer* logo_buf = nullptr;
-            struct wlr_scene_buffer* logo_node = nullptr;
-            if (!logo_rgba.empty() && logo_raw_w > 0 && logo_raw_h > 0) {
-                auto logo_argb = tinexus::common::splash::render_logo_premultiplied_argb(
-                    logo_rgba.data(), logo_raw_w, logo_raw_h, m.logo_size);
-                logo_buf = create_argb_buffer(m.logo_size, m.logo_size, std::move(logo_argb));
-                if (logo_buf) {
-                    logo_node = wlr_scene_buffer_create(tree, logo_buf);
-                    if (logo_node) {
-                        const int logo_lw = std::max(1, static_cast<int>(std::lround(m.logo_size * sx)));
-                        const int logo_lh = std::max(1, static_cast<int>(std::lround(m.logo_size * sy)));
-                        const int logo_lx = static_cast<int>(std::lround(m.logo_x * sx));
-                        const int logo_ly = static_cast<int>(std::lround(m.logo_y * sy));
-                        wlr_scene_buffer_set_dest_size(logo_node, logo_lw, logo_lh);
-                        wlr_scene_node_set_position(&logo_node->node, logo_lx, logo_ly);
-                        wlr_scene_buffer_set_opacity(logo_node, cur_opacity);
-                    } else {
-                        wlr_buffer_drop(logo_buf);
-                        logo_buf = nullptr;
-                    }
-                }
-            }
-
-            struct wlr_scene_buffer* spinner_node = nullptr;
-            if (auto* frames = ensure_spinner_cache(m.spinner_size); frames && !frames->empty()) {
-                spinner_node = wlr_scene_buffer_create(tree, (*frames)[static_cast<size_t>(cur_frame)]);
-                if (spinner_node) {
-                    const int spin_lw = std::max(1, static_cast<int>(std::lround(m.spinner_size * sx)));
-                    const int spin_lh = std::max(1, static_cast<int>(std::lround(m.spinner_size * sy)));
-                    const int spin_lx = static_cast<int>(std::lround(m.spinner_x * sx));
-                    const int spin_ly = static_cast<int>(std::lround(m.spinner_y * sy));
-                    wlr_scene_buffer_set_dest_size(spinner_node, spin_lw, spin_lh);
-                    wlr_scene_node_set_position(&spinner_node->node, spin_lx, spin_ly);
-                    wlr_scene_buffer_set_opacity(spinner_node, spin_opacity);
-                }
-            }
-
-            wlr_scene_node_set_position(&tree->node, box.x, box.y);
-            wlr_scene_node_raise_to_top(&tree->node);
-
-            SplashCurtainEntry entry;
-            entry.tree = tree;
-            entry.bg_rect = bg_rect;
-            entry.logo_node = logo_node;
-            entry.logo_buf = logo_buf;
-            entry.spinner_node = spinner_node;
-            entry.phys_w = phys_w;
-            entry.phys_h = phys_h;
-            entry.log_x = box.x;
-            entry.log_y = box.y;
-            entry.log_w = box.width;
-            entry.log_h = box.height;
-            entry.spinner_size = m.spinner_size;
-            entry.last_frame_idx = spinner_node ? cur_frame : -1;
-            m_splash_curtains.emplace(wlr_out, entry);
-            any_created = true;
-
-            log::info("[Splash] Per-output curtain ready for '{}' phys={}x{} log={}x{}@({},{}) scale={:.2f} logo={} spin={}",
-                      wlr_out->name ? wlr_out->name : "unknown",
-                      phys_w, phys_h, box.width, box.height, box.x, box.y,
-                      m.scale, m.logo_size, m.spinner_size);
-        }
-
-        if (m_splash_curtains.empty()) {
-            return;
-        }
-
-        if (!m_splash_curtain_timer && m_display) {
-            if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
-                m_splash_curtain_timer = wl_event_loop_add_timer(loop, handle_splash_failsafe_timeout, this);
-                if (m_splash_curtain_timer) {
-                    wl_event_source_timer_update(m_splash_curtain_timer, 5000);
-                }
-            }
-        }
-
-        ensure_splash_anim_timer();
-        if (any_created) {
-            schedule_all_outputs_frame();
-        }
-        if (!m_splash_process_signaled) {
-            m_splash_process_signaled = true;
-            signal_boot_splash_handover();
-        }
-    }
-
-    void dismiss_splash_curtain(const char* reason) noexcept {
-        if (m_splash_curtain_dismissed || m_splash_curtain_fading) {
-            return;
-        }
-        if (m_splash_curtains.empty()) {
-            m_splash_curtain_dismissed = true;
-            return;
-        }
-        log::info("[Splash] Dismissing per-output boot curtain (reason='{}')", reason ? reason : "unknown");
-        m_splash_curtain_fading = true;
-        m_splash_curtain_opacity = 1.0;
-        m_splash_curtain_last_step_ms = tinexus::common::splash::monotonic_ms();
-        ensure_splash_anim_timer();
-        schedule_all_outputs_frame();
-    }
+    void dismiss_splash_curtain(const char* reason) noexcept;
 
     void reload_runtime_settings() noexcept override {
         try {
@@ -9593,105 +8983,11 @@ private:
         return true;
     }
 
-    void position_launcher_toplevel(ToplevelWrapper* wrapper, int32_t width_hint = 640) {
-        if (!wrapper || !wrapper->scene_tree) return;
-        struct wlr_output* out = get_preferred_spawn_output();
-        OutputGeometry out_geom = get_output_geometry(out);
-        int32_t lw = width_hint > 0 ? width_hint : 640;
-        int32_t logical_w = out_geom.logical_width > 0 ? out_geom.logical_width : 1920;
-        int32_t cx = out_geom.global_x + std::max(0, (logical_w - lw) / 2);
-        int32_t cy = out_geom.work_y + 32;
-        wlr_scene_node_set_position(&wrapper->scene_tree->node, cx, cy);
-        wlr_scene_node_raise_to_top(&wrapper->scene_tree->node);
-        if (out) {
-            set_wrapper_assigned_output(wrapper, out);
-            if (wrapper->toplevel && wrapper->toplevel->base && wrapper->toplevel->base->surface) {
-                wlr_fractional_scale_v1_notify_scale(wrapper->toplevel->base->surface, out->scale);
-            }
-        }
-    }
+    void position_launcher_toplevel(ToplevelWrapper* wrapper, int32_t width_hint = 640);
 
-    void unconstrain_popup(struct wlr_xdg_popup* popup) const {
-        if (!popup || !is_xdg_surface_initialized(popup->base)) return;
-        struct wlr_surface* cur_parent = popup->parent;
-        struct wlr_xdg_surface* root_xdg = nullptr;
-        while (cur_parent) {
-            if (struct wlr_xdg_surface* xdg = wlr_xdg_surface_try_from_wlr_surface(cur_parent)) {
-                root_xdg = xdg;
-                if (xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && xdg->popup) {
-                    cur_parent = xdg->popup->parent;
-                    continue;
-                }
-                break;
-            }
-            break;
-        }
+    void unconstrain_popup(struct wlr_xdg_popup* popup) const;
 
-        struct wlr_scene_node* root_node = (root_xdg && root_xdg->data)
-            ? &static_cast<struct wlr_scene_tree*>(root_xdg->data)->node : nullptr;
-        int root_x = 0, root_y = 0;
-        if (!root_node || !wlr_scene_node_coords(root_node, &root_x, &root_y)) {
-            if (struct wlr_layer_surface_v1* ls = popup->parent ? wlr_layer_surface_v1_try_from_wlr_surface(popup->parent) : nullptr) {
-                if (ls->data) {
-                    wlr_scene_node_coords(&static_cast<struct wlr_scene_tree*>(ls->data)->node, &root_x, &root_y);
-                }
-            }
-        }
-
-        struct wlr_output* out = m_output_layout
-            ? wlr_output_layout_output_at(m_output_layout, root_x + 1, root_y + 1) : nullptr;
-        if (!out) out = get_preferred_spawn_output();
-        WorkArea wa = get_output_work_area(out);
-        if (wa.width > 0 && wa.height > 0) {
-            struct wlr_box constraint_box{
-                wa.x - root_x,
-                wa.y - root_y,
-                wa.width,
-                wa.height
-            };
-            wlr_xdg_popup_unconstrain_from_box(popup, &constraint_box);
-        }
-    }
-
-    void restore_top_window_focus() {
-        const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
-        if (m_active_toplevel != nullptr && !m_active_toplevel->is_closing &&
-            m_active_toplevel->workspace_id == active_ws &&
-            m_active_toplevel->state_machine.state() != WindowState::Minimized) {
-            if (m_active_toplevel->toplevel && m_active_toplevel->toplevel->base &&
-                m_active_toplevel->toplevel->base->surface) {
-                FocusManager::instance().set_keyboard_focus(m_active_toplevel->toplevel->base->surface);
-                return;
-            }
-        }
-        if (m_active_xwayland != nullptr && !m_active_xwayland->is_closing &&
-            m_active_xwayland->workspace_id == active_ws &&
-            m_active_xwayland->state_machine.state() != WindowState::Minimized) {
-            if (m_active_xwayland->xsurface && m_active_xwayland->xsurface->surface) {
-                FocusManager::instance().set_keyboard_focus(m_active_xwayland->xsurface->surface);
-                return;
-            }
-        }
-        for (auto it = m_toplevels.rbegin(); it != m_toplevels.rend(); ++it) {
-            if ((*it) && !(*it)->is_closing &&
-                (*it)->workspace_id == active_ws &&
-                (*it)->state_machine.state() != WindowState::Minimized &&
-                (*it)->state_machine.state() != WindowState::Closing) {
-                focus_toplevel(it->get());
-                return;
-            }
-        }
-        for (auto it = m_xwayland_surfaces.rbegin(); it != m_xwayland_surfaces.rend(); ++it) {
-            if ((*it) && !(*it)->is_closing &&
-                (*it)->workspace_id == active_ws &&
-                (*it)->state_machine.state() != WindowState::Minimized &&
-                (*it)->state_machine.state() != WindowState::Closing) {
-                focus_xwayland(it->get());
-                return;
-            }
-        }
-        FocusManager::instance().set_keyboard_focus(nullptr);
-    }
+    void restore_top_window_focus();
 
     void on_output_destroyed(TinexusOutput* dead_out) {
         if (m_shutting_down || !dead_out) return;
@@ -17502,74 +16798,13 @@ private:
         }
     }
 
-    static void handle_request_set_selection(struct wl_listener* listener, void* data) {
-        WlrootsBackend* self = wl_container_of(listener, self, m_request_set_selection_listener);
-        auto* event = static_cast<struct wlr_seat_request_set_selection_event*>(data);
-        wlr_seat_set_selection(self->m_seat, event->source, event->serial);
-        log::info("[Clipboard] Selection set on seat0 (source={}, serial={})",
-                  static_cast<void*>(event->source), event->serial);
-    }
+    static void handle_request_set_selection(struct wl_listener* listener, void* data);
 
-    static void handle_request_set_primary_selection(struct wl_listener* listener, void* data) {
-        WlrootsBackend* self = wl_container_of(listener, self, m_request_set_primary_selection_listener);
-        auto* event = static_cast<struct wlr_seat_request_set_primary_selection_event*>(data);
-        wlr_seat_set_primary_selection(self->m_seat, event->source, event->serial);
-        log::info("[Clipboard] Primary selection set on seat0 (source={}, serial={})",
-                  static_cast<void*>(event->source), event->serial);
-    }
+    static void handle_request_set_primary_selection(struct wl_listener* listener, void* data);
 
-    static void handle_request_start_drag(struct wl_listener* listener, void* data) {
-        WlrootsBackend* self = wl_container_of(listener, self, m_request_start_drag_listener);
-        auto* event = static_cast<struct wlr_seat_request_start_drag_event*>(data);
-        if (!self || !self->m_seat || !event || !event->drag) return;
+    static void handle_request_start_drag(struct wl_listener* listener, void* data);
 
-        if (wlr_seat_validate_pointer_grab_serial(self->m_seat, event->origin, event->serial)) {
-            log::info("[DnD] Starting pointer drag (origin={}, serial={})",
-                      static_cast<void*>(event->origin), event->serial);
-            wlr_seat_start_pointer_drag(self->m_seat, event->drag, event->serial);
-        } else {
-            log::warn("[DnD] Ignoring request_start_drag: invalid pointer grab serial {} (origin={})",
-                      event->serial, static_cast<void*>(event->origin));
-            if (event->drag->source) {
-                wlr_data_source_destroy(event->drag->source);
-            }
-        }
-    }
-
-    static void handle_start_drag(struct wl_listener* listener, void* data) {
-        WlrootsBackend* self = wl_container_of(listener, self, m_start_drag_listener);
-        auto* drag = static_cast<struct wlr_drag*>(data);
-        if (!self || !drag) return;
-        self->m_drag_source_set_cursor = false;
-        if (self->m_drag_destroy_listener.link.next) {
-            wl_list_remove(&self->m_drag_destroy_listener.link);
-            self->m_drag_destroy_listener.link.next = nullptr;
-        }
-        self->m_drag_destroy_listener.notify = [](struct wl_listener* l, void*) {
-            WlrootsBackend* b = wl_container_of(l, b, m_drag_destroy_listener);
-            if (b->m_drag_destroy_listener.link.next) {
-                wl_list_remove(&b->m_drag_destroy_listener.link);
-                b->m_drag_destroy_listener.link.next = nullptr;
-            }
-            b->m_drag_source_set_cursor = false;
-            b->m_current_cursor_name = "default";
-            b->apply_active_cursor_visual();
-        };
-        wl_signal_add(&drag->events.destroy, &self->m_drag_destroy_listener);
-        if (drag->icon && self->m_drag_icons_tree) {
-            wlr_scene_drag_icon_create(self->m_drag_icons_tree, drag->icon);
-            wlr_scene_node_set_position(&self->m_drag_icons_tree->node,
-                                        static_cast<int>(std::lround(self->m_cursor->x)),
-                                        static_cast<int>(std::lround(self->m_cursor->y)));
-            for (auto& out : self->m_outputs) {
-                if (out && out->get_wlr_output()) {
-                    wlr_output_schedule_frame(out->get_wlr_output());
-                }
-            }
-            log::info("[DnD] Mounted drag icon at ({:.1f}, {:.1f})",
-                      self->m_cursor->x, self->m_cursor->y);
-        }
-    }
+    static void handle_start_drag(struct wl_listener* listener, void* data);
 };
 
 
@@ -18092,6 +17327,831 @@ void WlrootsBackend::cleanup_foreign_toplevel_xwayland(XwaylandWrapper* wrapper)
         if (wrapper->foreign_request_close.link.next) { wl_list_remove(&wrapper->foreign_request_close.link); wrapper->foreign_request_close.link.next = nullptr; }
         wlr_foreign_toplevel_handle_v1_destroy(wrapper->foreign_handle);
         wrapper->foreign_handle = nullptr;
+    }
+
+
+std::pair<int32_t, int32_t> WlrootsBackend::compute_cascade_position(struct wlr_output* out,
+                                                         int32_t win_w,
+                                                         int32_t win_h,
+                                                         uint32_t ws_id,
+                                                         const void* self_ptr) {
+        WorkArea wa = get_output_work_area(out);
+        if (wa.width <= 0 || wa.height <= 0) {
+            wa = WorkArea{0, 32, 1920, 1048};
+        }
+        const int32_t eff_w = std::max<int32_t>(120, win_w);
+        const int32_t eff_h = std::max<int32_t>(100, win_h);
+        const int32_t min_x = wa.x;
+        const int32_t min_y = wa.y;
+        const int32_t max_x = wa.x + std::max<int32_t>(0, wa.width - eff_w);
+        const int32_t max_y = wa.y + std::max<int32_t>(0, wa.height - eff_h);
+
+        auto collides_existing = [this, ws_id, self_ptr](int32_t px, int32_t py) -> bool {
+            for (const auto& t : m_toplevels) {
+                if (!t || t.get() == self_ptr || !t->scene_tree || !t->toplevel || !t->toplevel->base || !t->toplevel->base->surface) continue;
+                if (!t->toplevel->base->surface->mapped || t->is_closing || t->is_maximized || t->is_fullscreen) continue;
+                if (t->workspace_id != ws_id || t->state_machine.state() == WindowState::Minimized) continue;
+                if (std::abs(t->scene_tree->node.x - px) < 28 && std::abs(t->scene_tree->node.y - py) < 28) {
+                    return true;
+                }
+            }
+            for (const auto& xw : m_xwayland_surfaces) {
+                if (!xw || xw.get() == self_ptr || !xw->scene_tree || !xw->xsurface || !xw->xsurface->surface) continue;
+                if (!xw->xsurface->surface->mapped || xw->is_closing || xw->is_maximized || xw->is_fullscreen) continue;
+                if (xw->workspace_id != ws_id || xw->state_machine.state() == WindowState::Minimized) continue;
+                if (std::abs(xw->scene_tree->node.x - px) < 28 && std::abs(xw->scene_tree->node.y - py) < 28) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        int visible_floating = 0;
+        for (const auto& t : m_toplevels) {
+            if (!t || t.get() == self_ptr || !t->toplevel || !t->toplevel->base || !t->toplevel->base->surface) continue;
+            if (!t->toplevel->base->surface->mapped || t->is_closing || t->is_maximized || t->is_fullscreen) continue;
+            if (t->workspace_id == ws_id && t->state_machine.state() != WindowState::Minimized) {
+                ++visible_floating;
+            }
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (!xw || xw.get() == self_ptr || !xw->xsurface || !xw->xsurface->surface) continue;
+            if (!xw->xsurface->surface->mapped || xw->is_closing || xw->is_maximized || xw->is_fullscreen) continue;
+            if (xw->workspace_id == ws_id && xw->state_machine.state() != WindowState::Minimized) {
+                ++visible_floating;
+            }
+        }
+        if (visible_floating == 0) {
+            m_cascade_index = 0;
+        }
+
+        const int32_t mx = std::min<int32_t>(24, std::max<int32_t>(0, (max_x - min_x) / 8));
+        const int32_t my = std::min<int32_t>(20, std::max<int32_t>(0, (max_y - min_y) / 8));
+        const int32_t left_x   = std::clamp(wa.x + mx, min_x, max_x);
+        const int32_t right_x  = std::clamp(max_x - mx, min_x, max_x);
+        const int32_t top_y    = std::clamp(wa.y + my, min_y, max_y);
+        const int32_t bottom_y = std::clamp(max_y - my, min_y, max_y);
+        const int32_t center_x = std::clamp(wa.x + std::max<int32_t>(0, (wa.width - eff_w) / 2), min_x, max_x);
+        const int32_t center_y = std::clamp(wa.y + std::max<int32_t>(0, (wa.height - eff_h) / 2), min_y, max_y);
+
+        // 5-zone smart desktop placement: Top-Left -> Bottom-Left -> Top-Right -> Bottom-Right -> Center
+        const std::array<std::pair<int32_t, int32_t>, 5> zones = {{
+            {left_x,   top_y},
+            {left_x,   bottom_y},
+            {right_x,  top_y},
+            {right_x,  bottom_y},
+            {center_x, center_y}
+        }};
+
+        const uint32_t seq = m_cascade_index++;
+        const uint32_t start_slot = seq % 5;
+        for (uint32_t offset = 0; offset < 5; ++offset) {
+            const auto [zx, zy] = zones[(start_slot + offset) % 5];
+            if (!collides_existing(zx, zy)) {
+                return {zx, zy};
+            }
+        }
+
+        // All 5 primary zones are occupied: cascade cleanly from Center with bounded collision nudges
+        constexpr int32_t kStepX = 36;
+        constexpr int32_t kStepY = 32;
+        const int32_t ring = static_cast<int32_t>((seq / 5) + 1);
+        int32_t cand_x = std::clamp(center_x + ((ring % 3) - 1) * kStepX, min_x, max_x);
+        int32_t cand_y = std::clamp(center_y + ((ring % 4) - 1) * kStepY, min_y, max_y);
+        const int32_t span_x = std::max<int32_t>(1, right_x - left_x);
+        const int32_t span_y = std::max<int32_t>(1, bottom_y - top_y);
+        for (int nudge = 0; nudge < 8 && collides_existing(cand_x, cand_y); ++nudge) {
+            cand_x = left_x + ((cand_x - left_x + kStepX) % span_x);
+            cand_y = top_y + ((cand_y - top_y + kStepY) % span_y);
+            cand_x = std::clamp(cand_x, min_x, max_x);
+            cand_y = std::clamp(cand_y, min_y, max_y);
+        }
+        return {cand_x, cand_y};
+    }
+
+void WlrootsBackend::scale_client_tree_recursive(struct wlr_scene_tree* tree, double scale_x, double scale_y, double opacity) {
+        if (!tree) return;
+        struct wlr_scene_node* node = nullptr;
+        wl_list_for_each(node, &tree->children, link) {
+            if (node->type == WLR_SCENE_NODE_TREE) {
+                struct wlr_scene_tree* sub_tree = wlr_scene_tree_from_node(node);
+                scale_client_tree_recursive(sub_tree, scale_x, scale_y, opacity);
+            } else if (node->type == WLR_SCENE_NODE_BUFFER) {
+                struct wlr_scene_buffer* buf = wlr_scene_buffer_from_node(node);
+                wlr_scene_buffer_set_opacity(buf, static_cast<float>(std::clamp(opacity, 0.0, 1.0)));
+                struct wlr_scene_surface* ssurf = wlr_scene_surface_try_from_buffer(buf);
+                if (ssurf && ssurf->surface && ssurf->surface->mapped) {
+                    int ow = ssurf->surface->current.width;
+                    int oh = ssurf->surface->current.height;
+                    if (ow <= 0 || oh <= 0) {
+                        struct wlr_xdg_surface* xdg_surf = wlr_xdg_surface_try_from_wlr_surface(ssurf->surface);
+                        if (xdg_surf && xdg_surf->current.geometry.width > 0 && xdg_surf->current.geometry.height > 0) {
+                            ow = xdg_surf->current.geometry.width;
+                            oh = xdg_surf->current.geometry.height;
+                        }
+                    }
+                    struct wlr_subsurface* sub = wlr_subsurface_try_from_wlr_surface(ssurf->surface);
+                    if (scale_x >= 0.9999 && scale_x <= 1.0001 &&
+                        scale_y >= 0.9999 && scale_y <= 1.0001) {
+                        wlr_scene_buffer_set_dest_size(buf, 0, 0);
+                        if (sub) {
+                            wlr_scene_node_set_position(node, sub->current.x, sub->current.y);
+                        }
+                    } else {
+                        const double sx = std::clamp(scale_x, 0.05, 4.0);
+                        const double sy = std::clamp(scale_y, 0.05, 4.0);
+                        if (ow > 0 && oh > 0) {
+                            wlr_scene_buffer_set_dest_size(
+                                buf,
+                                std::max(1, static_cast<int>(std::lround(ow * sx))),
+                                std::max(1, static_cast<int>(std::lround(oh * sy))));
+                        }
+                        if (sub) {
+                            wlr_scene_node_set_position(
+                                node,
+                                static_cast<int>(std::lround(sub->current.x * sx)),
+                                static_cast<int>(std::lround(sub->current.y * sy)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+void WlrootsBackend::apply_window_visual_transform_xy(struct wlr_scene_tree* scene_tree,
+                                               TinexusWindowFrame* frame,
+                                               double scale_x,
+                                               double scale_y,
+                                               double opacity) {
+        if (!scene_tree) return;
+        const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+        if (frame) {
+            frame->set_visual_transform_xy(scale_x, scale_y, op);
+        }
+        struct wlr_scene_tree* client_root = (frame && frame->client_tree) ? frame->client_tree : scene_tree;
+        scale_client_tree_recursive(client_root, scale_x, scale_y, op);
+    }
+
+void WlrootsBackend::apply_window_visual_transform(struct wlr_scene_tree* scene_tree,
+                                            TinexusWindowFrame* frame,
+                                            double scale,
+                                            double opacity) {
+        apply_window_visual_transform_xy(scene_tree, frame, scale, scale, opacity);
+    }
+
+void WlrootsBackend::apply_geom_morph_visual(ToplevelWrapper* wrapper, const WindowBox& box, double opacity) {
+        if (!wrapper || !wrapper->scene_tree) return;
+        wlr_scene_node_set_position(&wrapper->scene_tree->node, box.x, box.y);
+        int32_t comm_w = (wrapper->toplevel && wrapper->toplevel->base) ? wrapper->toplevel->base->current.geometry.width : 0;
+        int32_t comm_h = (wrapper->toplevel && wrapper->toplevel->base) ? wrapper->toplevel->base->current.geometry.height : 0;
+        if (comm_w <= 0) comm_w = wrapper->saved_width > 0 ? wrapper->saved_width : 800;
+        if (comm_h <= 0) comm_h = wrapper->saved_height > 0 ? wrapper->saved_height : 600;
+        const int32_t frame_dw = (wrapper->frame && !wrapper->is_fullscreen) ? 2 : 0;
+        const int32_t frame_dh = (wrapper->frame && !wrapper->is_fullscreen) ? 30 : 0;
+        const int32_t target_cw = std::max(1, box.width - frame_dw);
+        const int32_t target_ch = std::max(1, box.height - frame_dh);
+        const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+        if (wrapper->frame) {
+            wrapper->frame->set_morph_size(target_cw, target_ch, op);
+        }
+        const double sx = static_cast<double>(target_cw) / static_cast<double>(std::max(1, comm_w));
+        const double sy = static_cast<double>(target_ch) / static_cast<double>(std::max(1, comm_h));
+        struct wlr_scene_tree* client_root = (wrapper->frame && wrapper->frame->client_tree)
+            ? wrapper->frame->client_tree : wrapper->scene_tree;
+        scale_client_tree_recursive(client_root, sx, sy, opacity);
+    }
+
+void WlrootsBackend::apply_geom_morph_visual(XwaylandWrapper* wrapper, const WindowBox& box, double opacity) {
+        if (!wrapper || !wrapper->scene_tree) return;
+        wlr_scene_node_set_position(&wrapper->scene_tree->node, box.x, box.y);
+        int32_t comm_w = (wrapper->xsurface && wrapper->xsurface->width > 0) ? wrapper->xsurface->width : 0;
+        int32_t comm_h = (wrapper->xsurface && wrapper->xsurface->height > 0) ? wrapper->xsurface->height : 0;
+        if (comm_w <= 0) comm_w = wrapper->saved_width > 0 ? wrapper->saved_width : 800;
+        if (comm_h <= 0) comm_h = wrapper->saved_height > 0 ? wrapper->saved_height : 600;
+        const int32_t frame_dw = (wrapper->frame && !wrapper->is_fullscreen) ? 2 : 0;
+        const int32_t frame_dh = (wrapper->frame && !wrapper->is_fullscreen) ? 30 : 0;
+        const int32_t target_cw = std::max(1, box.width - frame_dw);
+        const int32_t target_ch = std::max(1, box.height - frame_dh);
+        const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+        if (wrapper->frame) {
+            wrapper->frame->set_morph_size(target_cw, target_ch, op);
+        }
+        const double sx = static_cast<double>(target_cw) / static_cast<double>(std::max(1, comm_w));
+        const double sy = static_cast<double>(target_ch) / static_cast<double>(std::max(1, comm_h));
+        struct wlr_scene_tree* client_root = (wrapper->frame && wrapper->frame->client_tree)
+            ? wrapper->frame->client_tree : wrapper->scene_tree;
+        scale_client_tree_recursive(client_root, sx, sy, opacity);
+    }
+
+std::vector<uint8_t> WlrootsBackend::extract_unpremultiplied_logo_rgba(int& out_w, int& out_h) {
+        out_w = 0;
+        out_h = 0;
+        const auto logo = tinexus::logo::get_logo(256);
+        if (!logo.is_valid()) {
+            return {};
+        }
+        out_w = static_cast<int>(logo.width);
+        out_h = static_cast<int>(logo.height);
+        std::vector<uint8_t> rgba(logo.pixels->size() * 4u, 0);
+        for (size_t i = 0; i < logo.pixels->size(); ++i) {
+            const uint32_t px = (*logo.pixels)[i];
+            const uint8_t a = static_cast<uint8_t>((px >> 24) & 0xFFu);
+            uint8_t r = static_cast<uint8_t>((px >> 16) & 0xFFu);
+            uint8_t g = static_cast<uint8_t>((px >> 8) & 0xFFu);
+            uint8_t b = static_cast<uint8_t>(px & 0xFFu);
+            if (a > 0 && a < 255) {
+                r = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(r) * 255u) / a));
+                g = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(g) * 255u) / a));
+                b = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(b) * 255u) / a));
+            }
+            rgba[i * 4u + 0] = r;
+            rgba[i * 4u + 1] = g;
+            rgba[i * 4u + 2] = b;
+            rgba[i * 4u + 3] = a;
+        }
+        return rgba;
+    }
+
+void WlrootsBackend::signal_boot_splash_handover() noexcept {
+        for (const char* pid_path : {"/run/tinexus-splash.pid", "/run/tinexus-splash/splash.pid"}) {
+            std::ifstream pf(pid_path);
+            if (!pf.is_open()) continue;
+            pid_t pid = 0;
+            if (!(pf >> pid) || pid <= 1) continue;
+            std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+            std::string comm_name;
+            if (comm.is_open() && std::getline(comm, comm_name)) {
+                if (comm_name.rfind("tinexus-splash", 0) == 0) {
+                    if (::kill(pid, SIGTERM) == 0) {
+                        log::info("[Splash] Sent SIGTERM handover to early boot splash (pid={})", pid);
+                    }
+                }
+            }
+        }
+    }
+
+int WlrootsBackend::compute_splash_frame_interval_ms() const noexcept {
+        int32_t max_refresh_mhz = 0;
+        for (const auto& [wlr_out, entry] : m_splash_curtains) {
+            (void)entry;
+            if (wlr_out && wlr_out->enabled && wlr_out->refresh > max_refresh_mhz) {
+                max_refresh_mhz = wlr_out->refresh;
+            }
+        }
+        if (max_refresh_mhz <= 0) {
+            max_refresh_mhz = 60000; // Default 60 Hz when driver reports unknown refresh
+        }
+        const int interval = static_cast<int>(std::ceil(1000000.0 / static_cast<double>(max_refresh_mhz)));
+        return std::clamp(interval, 4, 50);
+    }
+
+int WlrootsBackend::handle_splash_anim_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down || self->m_splash_curtain_dismissed || self->m_splash_curtains.empty()) {
+            return 0;
+        }
+        const uint64_t now_ms = tinexus::common::splash::monotonic_ms();
+        if (self->m_splash_curtain_start_ms == 0) {
+            self->m_splash_curtain_start_ms = now_ms;
+        }
+        uint64_t delta_ms = 0;
+        if (self->m_splash_curtain_last_step_ms != 0 && now_ms > self->m_splash_curtain_last_step_ms) {
+            delta_ms = now_ms - self->m_splash_curtain_last_step_ms;
+            if (delta_ms <= 500u) {
+                self->m_splash_curtain_frame_count++;
+                self->m_splash_curtain_sum_dt_ms += delta_ms;
+                if (delta_ms > self->m_splash_curtain_max_dt_ms) {
+                    self->m_splash_curtain_max_dt_ms = delta_ms;
+                }
+                if (self->m_splash_curtain_min_dt_ms == 0 || delta_ms < self->m_splash_curtain_min_dt_ms) {
+                    self->m_splash_curtain_min_dt_ms = delta_ms;
+                }
+            }
+        }
+        self->m_splash_curtain_last_step_ms = now_ms;
+
+        if (self->m_splash_curtain_fading) {
+            const double step_dt = std::clamp(static_cast<double>(delta_ms) / 1000.0, 0.0, 0.05);
+            self->m_splash_curtain_opacity = std::max(
+                0.0, self->m_splash_curtain_opacity - (step_dt / tinexus::common::splash::kFadeOutSeconds));
+            if (self->m_splash_curtain_opacity <= 0.01) {
+                const uint64_t avg_ms = self->m_splash_curtain_frame_count > 0
+                    ? (self->m_splash_curtain_sum_dt_ms / self->m_splash_curtain_frame_count)
+                    : 0;
+                log::info("[Splash] Per-output boot curtain fade complete (frames={}, dt_ms min/avg/max={}/{}/{})",
+                          self->m_splash_curtain_frame_count,
+                          self->m_splash_curtain_min_dt_ms,
+                          avg_ms,
+                          self->m_splash_curtain_max_dt_ms);
+                self->destroy_splash_curtains();
+                self->m_splash_curtain_dismissed = true;
+                self->schedule_all_outputs_frame();
+                return 0;
+            }
+        }
+
+        const float elapsed_s = static_cast<float>(now_ms - self->m_splash_curtain_start_ms) / 1000.0f;
+        const float fade_in = tinexus::common::splash::fade_in_alpha(elapsed_s);
+        const float cur_opacity = static_cast<float>(std::clamp(self->m_splash_curtain_opacity, 0.0, 1.0));
+        const float spinner_opacity = fade_in * cur_opacity;
+        const int frame_idx = tinexus::common::splash::spinner_frame_index_from_mono_ms(now_ms);
+        const float bg_rgba[4] = {
+            tinexus::common::splash::kBgRf * cur_opacity,
+            tinexus::common::splash::kBgGf * cur_opacity,
+            tinexus::common::splash::kBgBf * cur_opacity,
+            cur_opacity,
+        };
+
+        bool visual_changed = self->m_splash_curtain_fading ||
+                              (std::fabs(spinner_opacity - self->m_splash_last_spinner_opacity) > 0.001f);
+        self->m_splash_last_spinner_opacity = spinner_opacity;
+
+        for (auto& [wlr_out, entry] : self->m_splash_curtains) {
+            (void)wlr_out;
+            if (entry.bg_rect && self->m_splash_curtain_fading) {
+                wlr_scene_rect_set_color(entry.bg_rect, bg_rgba);
+            }
+            if (entry.logo_node && self->m_splash_curtain_fading) {
+                wlr_scene_buffer_set_opacity(entry.logo_node, cur_opacity);
+            }
+            if (entry.spinner_node) {
+                if (entry.last_frame_idx != frame_idx) {
+                    const auto it = self->m_splash_spinner_cache.find(entry.spinner_size);
+                    if (it != self->m_splash_spinner_cache.end() &&
+                        frame_idx >= 0 &&
+                        static_cast<size_t>(frame_idx) < it->second.size() &&
+                        it->second[static_cast<size_t>(frame_idx)]) {
+                        wlr_scene_buffer_set_buffer(entry.spinner_node, it->second[static_cast<size_t>(frame_idx)]);
+                        entry.last_frame_idx = frame_idx;
+                        visual_changed = true;
+                    }
+                }
+                wlr_scene_buffer_set_opacity(entry.spinner_node, spinner_opacity);
+            }
+        }
+
+        if (visual_changed) {
+            self->schedule_all_outputs_frame();
+        }
+
+        if (self->m_splash_anim_timer) {
+            wl_event_source_timer_update(self->m_splash_anim_timer, self->compute_splash_frame_interval_ms());
+        }
+        return 0;
+    }
+
+void WlrootsBackend::ensure_splash_anim_timer() noexcept {
+        if (!m_display || m_splash_curtain_dismissed || m_splash_curtains.empty()) {
+            return;
+        }
+        if (!m_splash_anim_timer) {
+            if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
+                m_splash_anim_timer = wl_event_loop_add_timer(loop, handle_splash_anim_timer, this);
+            }
+        }
+        if (m_splash_anim_timer) {
+            wl_event_source_timer_update(m_splash_anim_timer, compute_splash_frame_interval_ms());
+        }
+    }
+
+int WlrootsBackend::handle_splash_failsafe_timeout(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (self) {
+            self->dismiss_splash_curtain("failsafe-timer");
+        }
+        return 0;
+    }
+
+void WlrootsBackend::remove_splash_curtain_for_output(struct wlr_output* wlr_out) noexcept {
+        auto it = m_splash_curtains.find(wlr_out);
+        if (it == m_splash_curtains.end()) return;
+        if (it->second.tree) {
+            wlr_scene_node_destroy(&it->second.tree->node);
+        }
+        if (it->second.logo_buf) {
+            wlr_buffer_drop(it->second.logo_buf);
+        }
+        m_splash_curtains.erase(it);
+    }
+
+void WlrootsBackend::destroy_splash_curtains() noexcept {
+        m_splash_curtain_fading = false;
+        m_splash_last_spinner_opacity = -1.0f;
+        if (m_splash_anim_timer) {
+            wl_event_source_remove(m_splash_anim_timer);
+            m_splash_anim_timer = nullptr;
+        }
+        if (m_splash_curtain_timer) {
+            wl_event_source_remove(m_splash_curtain_timer);
+            m_splash_curtain_timer = nullptr;
+        }
+        for (auto& [wlr_out, entry] : m_splash_curtains) {
+            (void)wlr_out;
+            if (entry.tree) {
+                wlr_scene_node_destroy(&entry.tree->node);
+            }
+            if (entry.logo_buf) {
+                wlr_buffer_drop(entry.logo_buf);
+            }
+        }
+        m_splash_curtains.clear();
+        for (auto& [sz, frames] : m_splash_spinner_cache) {
+            (void)sz;
+            for (struct wlr_buffer* b : frames) {
+                if (b) wlr_buffer_drop(b);
+            }
+        }
+        m_splash_spinner_cache.clear();
+    }
+
+std::vector<struct wlr_buffer*>* WlrootsBackend::ensure_spinner_cache(int spinner_size) {
+        auto it = m_splash_spinner_cache.find(spinner_size);
+        if (it != m_splash_spinner_cache.end() &&
+            it->second.size() == static_cast<size_t>(tinexus::common::splash::kSpinnerFrameCount)) {
+            return &it->second;
+        }
+        std::vector<struct wlr_buffer*> frames;
+        frames.reserve(static_cast<size_t>(tinexus::common::splash::kSpinnerFrameCount));
+        for (int f = 0; f < tinexus::common::splash::kSpinnerFrameCount; ++f) {
+            auto argb = tinexus::common::splash::render_spinner_frame_argb(spinner_size, f);
+            struct wlr_buffer* buf = create_argb_buffer(spinner_size, spinner_size, std::move(argb));
+            if (!buf) {
+                for (struct wlr_buffer* b : frames) {
+                    if (b) wlr_buffer_drop(b);
+                }
+                return nullptr;
+            }
+            frames.push_back(buf);
+        }
+        auto [ins_it, ok] = m_splash_spinner_cache.emplace(spinner_size, std::move(frames));
+        (void)ok;
+        return &ins_it->second;
+    }
+
+void WlrootsBackend::ensure_splash_curtains() {
+        if (m_shutting_down || m_splash_curtain_dismissed || !m_scene || !m_output_layout) {
+            return;
+        }
+
+        // Remove curtains for any disconnected outputs first.
+        for (auto it = m_splash_curtains.begin(); it != m_splash_curtains.end(); ) {
+            bool alive = false;
+            for (const auto& out : m_outputs) {
+                if (out && out->get_wlr_output() == it->first) {
+                    alive = true;
+                    break;
+                }
+            }
+            if (!alive) {
+                if (it->second.tree) wlr_scene_node_destroy(&it->second.tree->node);
+                if (it->second.logo_buf) wlr_buffer_drop(it->second.logo_buf);
+                it = m_splash_curtains.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        const uint64_t now_ms = tinexus::common::splash::monotonic_ms();
+        if (m_splash_curtain_start_ms == 0) {
+            m_splash_curtain_start_ms = now_ms;
+        }
+        const int cur_frame = tinexus::common::splash::spinner_frame_index_from_mono_ms(now_ms);
+        const float cur_opacity = static_cast<float>(std::clamp(m_splash_curtain_opacity, 0.0, 1.0));
+        const float spin_opacity = tinexus::common::splash::fade_in_alpha(
+            static_cast<float>(now_ms - m_splash_curtain_start_ms) / 1000.0f) * cur_opacity;
+
+        int logo_raw_w = 0, logo_raw_h = 0;
+        std::vector<uint8_t> logo_rgba;
+        bool logo_loaded = false;
+        bool any_created = false;
+
+        for (const auto& out : m_outputs) {
+            if (!out) continue;
+            struct wlr_output* wlr_out = out->get_wlr_output();
+            if (!wlr_out || !wlr_out->enabled) continue;
+
+            struct wlr_box box{};
+            wlr_output_layout_get_box(m_output_layout, wlr_out, &box);
+            if (box.width <= 0 || box.height <= 0) continue;
+
+            int phys_w = 0, phys_h = 0;
+            wlr_output_transformed_resolution(wlr_out, &phys_w, &phys_h);
+            if (phys_w <= 0 || phys_h <= 0) {
+                phys_w = box.width;
+                phys_h = box.height;
+            }
+
+            auto existing = m_splash_curtains.find(wlr_out);
+            if (existing != m_splash_curtains.end() &&
+                existing->second.phys_w == phys_w &&
+                existing->second.phys_h == phys_h &&
+                existing->second.log_w == box.width &&
+                existing->second.log_h == box.height) {
+                if (existing->second.log_x != box.x || existing->second.log_y != box.y) {
+                    existing->second.log_x = box.x;
+                    existing->second.log_y = box.y;
+                    wlr_scene_node_set_position(&existing->second.tree->node, box.x, box.y);
+                }
+                wlr_scene_node_raise_to_top(&existing->second.tree->node);
+                continue;
+            }
+
+            remove_splash_curtain_for_output(wlr_out);
+
+            const auto m = tinexus::common::splash::compute_splash_metrics(phys_w, phys_h);
+            const double sx = static_cast<double>(box.width) / static_cast<double>(phys_w);
+            const double sy = static_cast<double>(box.height) / static_cast<double>(phys_h);
+
+            struct wlr_scene_tree* tree = wlr_scene_tree_create(&m_scene->tree);
+            if (!tree) continue;
+
+            const float bg_rgba[4] = {
+                tinexus::common::splash::kBgRf * cur_opacity,
+                tinexus::common::splash::kBgGf * cur_opacity,
+                tinexus::common::splash::kBgBf * cur_opacity,
+                cur_opacity,
+            };
+            struct wlr_scene_rect* bg_rect = wlr_scene_rect_create(tree, box.width, box.height, bg_rgba);
+            if (!bg_rect) {
+                wlr_scene_node_destroy(&tree->node);
+                continue;
+            }
+            wlr_scene_node_set_position(&bg_rect->node, 0, 0);
+
+            if (!logo_loaded) {
+                logo_rgba = extract_unpremultiplied_logo_rgba(logo_raw_w, logo_raw_h);
+                logo_loaded = true;
+            }
+
+            struct wlr_buffer* logo_buf = nullptr;
+            struct wlr_scene_buffer* logo_node = nullptr;
+            if (!logo_rgba.empty() && logo_raw_w > 0 && logo_raw_h > 0) {
+                auto logo_argb = tinexus::common::splash::render_logo_premultiplied_argb(
+                    logo_rgba.data(), logo_raw_w, logo_raw_h, m.logo_size);
+                logo_buf = create_argb_buffer(m.logo_size, m.logo_size, std::move(logo_argb));
+                if (logo_buf) {
+                    logo_node = wlr_scene_buffer_create(tree, logo_buf);
+                    if (logo_node) {
+                        const int logo_lw = std::max(1, static_cast<int>(std::lround(m.logo_size * sx)));
+                        const int logo_lh = std::max(1, static_cast<int>(std::lround(m.logo_size * sy)));
+                        const int logo_lx = static_cast<int>(std::lround(m.logo_x * sx));
+                        const int logo_ly = static_cast<int>(std::lround(m.logo_y * sy));
+                        wlr_scene_buffer_set_dest_size(logo_node, logo_lw, logo_lh);
+                        wlr_scene_node_set_position(&logo_node->node, logo_lx, logo_ly);
+                        wlr_scene_buffer_set_opacity(logo_node, cur_opacity);
+                    } else {
+                        wlr_buffer_drop(logo_buf);
+                        logo_buf = nullptr;
+                    }
+                }
+            }
+
+            struct wlr_scene_buffer* spinner_node = nullptr;
+            if (auto* frames = ensure_spinner_cache(m.spinner_size); frames && !frames->empty()) {
+                spinner_node = wlr_scene_buffer_create(tree, (*frames)[static_cast<size_t>(cur_frame)]);
+                if (spinner_node) {
+                    const int spin_lw = std::max(1, static_cast<int>(std::lround(m.spinner_size * sx)));
+                    const int spin_lh = std::max(1, static_cast<int>(std::lround(m.spinner_size * sy)));
+                    const int spin_lx = static_cast<int>(std::lround(m.spinner_x * sx));
+                    const int spin_ly = static_cast<int>(std::lround(m.spinner_y * sy));
+                    wlr_scene_buffer_set_dest_size(spinner_node, spin_lw, spin_lh);
+                    wlr_scene_node_set_position(&spinner_node->node, spin_lx, spin_ly);
+                    wlr_scene_buffer_set_opacity(spinner_node, spin_opacity);
+                }
+            }
+
+            wlr_scene_node_set_position(&tree->node, box.x, box.y);
+            wlr_scene_node_raise_to_top(&tree->node);
+
+            SplashCurtainEntry entry;
+            entry.tree = tree;
+            entry.bg_rect = bg_rect;
+            entry.logo_node = logo_node;
+            entry.logo_buf = logo_buf;
+            entry.spinner_node = spinner_node;
+            entry.phys_w = phys_w;
+            entry.phys_h = phys_h;
+            entry.log_x = box.x;
+            entry.log_y = box.y;
+            entry.log_w = box.width;
+            entry.log_h = box.height;
+            entry.spinner_size = m.spinner_size;
+            entry.last_frame_idx = spinner_node ? cur_frame : -1;
+            m_splash_curtains.emplace(wlr_out, entry);
+            any_created = true;
+
+            log::info("[Splash] Per-output curtain ready for '{}' phys={}x{} log={}x{}@({},{}) scale={:.2f} logo={} spin={}",
+                      wlr_out->name ? wlr_out->name : "unknown",
+                      phys_w, phys_h, box.width, box.height, box.x, box.y,
+                      m.scale, m.logo_size, m.spinner_size);
+        }
+
+        if (m_splash_curtains.empty()) {
+            return;
+        }
+
+        if (!m_splash_curtain_timer && m_display) {
+            if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
+                m_splash_curtain_timer = wl_event_loop_add_timer(loop, handle_splash_failsafe_timeout, this);
+                if (m_splash_curtain_timer) {
+                    wl_event_source_timer_update(m_splash_curtain_timer, 5000);
+                }
+            }
+        }
+
+        ensure_splash_anim_timer();
+        if (any_created) {
+            schedule_all_outputs_frame();
+        }
+        if (!m_splash_process_signaled) {
+            m_splash_process_signaled = true;
+            signal_boot_splash_handover();
+        }
+    }
+
+void WlrootsBackend::dismiss_splash_curtain(const char* reason) noexcept {
+        if (m_splash_curtain_dismissed || m_splash_curtain_fading) {
+            return;
+        }
+        if (m_splash_curtains.empty()) {
+            m_splash_curtain_dismissed = true;
+            return;
+        }
+        log::info("[Splash] Dismissing per-output boot curtain (reason='{}')", reason ? reason : "unknown");
+        m_splash_curtain_fading = true;
+        m_splash_curtain_opacity = 1.0;
+        m_splash_curtain_last_step_ms = tinexus::common::splash::monotonic_ms();
+        ensure_splash_anim_timer();
+        schedule_all_outputs_frame();
+    }
+
+void WlrootsBackend::position_launcher_toplevel(ToplevelWrapper* wrapper, int32_t width_hint) {
+        if (!wrapper || !wrapper->scene_tree) return;
+        struct wlr_output* out = get_preferred_spawn_output();
+        OutputGeometry out_geom = get_output_geometry(out);
+        int32_t lw = width_hint > 0 ? width_hint : 640;
+        int32_t logical_w = out_geom.logical_width > 0 ? out_geom.logical_width : 1920;
+        int32_t cx = out_geom.global_x + std::max(0, (logical_w - lw) / 2);
+        int32_t cy = out_geom.work_y + 32;
+        wlr_scene_node_set_position(&wrapper->scene_tree->node, cx, cy);
+        wlr_scene_node_raise_to_top(&wrapper->scene_tree->node);
+        if (out) {
+            set_wrapper_assigned_output(wrapper, out);
+            if (wrapper->toplevel && wrapper->toplevel->base && wrapper->toplevel->base->surface) {
+                wlr_fractional_scale_v1_notify_scale(wrapper->toplevel->base->surface, out->scale);
+            }
+        }
+    }
+
+void WlrootsBackend::unconstrain_popup(struct wlr_xdg_popup* popup) const {
+        if (!popup || !is_xdg_surface_initialized(popup->base)) return;
+        struct wlr_surface* cur_parent = popup->parent;
+        struct wlr_xdg_surface* root_xdg = nullptr;
+        while (cur_parent) {
+            if (struct wlr_xdg_surface* xdg = wlr_xdg_surface_try_from_wlr_surface(cur_parent)) {
+                root_xdg = xdg;
+                if (xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && xdg->popup) {
+                    cur_parent = xdg->popup->parent;
+                    continue;
+                }
+                break;
+            }
+            break;
+        }
+
+        struct wlr_scene_node* root_node = (root_xdg && root_xdg->data)
+            ? &static_cast<struct wlr_scene_tree*>(root_xdg->data)->node : nullptr;
+        int root_x = 0, root_y = 0;
+        if (!root_node || !wlr_scene_node_coords(root_node, &root_x, &root_y)) {
+            if (struct wlr_layer_surface_v1* ls = popup->parent ? wlr_layer_surface_v1_try_from_wlr_surface(popup->parent) : nullptr) {
+                if (ls->data) {
+                    wlr_scene_node_coords(&static_cast<struct wlr_scene_tree*>(ls->data)->node, &root_x, &root_y);
+                }
+            }
+        }
+
+        struct wlr_output* out = m_output_layout
+            ? wlr_output_layout_output_at(m_output_layout, root_x + 1, root_y + 1) : nullptr;
+        if (!out) out = get_preferred_spawn_output();
+        WorkArea wa = get_output_work_area(out);
+        if (wa.width > 0 && wa.height > 0) {
+            struct wlr_box constraint_box{
+                wa.x - root_x,
+                wa.y - root_y,
+                wa.width,
+                wa.height
+            };
+            wlr_xdg_popup_unconstrain_from_box(popup, &constraint_box);
+        }
+    }
+
+void WlrootsBackend::restore_top_window_focus() {
+        const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
+        if (m_active_toplevel != nullptr && !m_active_toplevel->is_closing &&
+            m_active_toplevel->workspace_id == active_ws &&
+            m_active_toplevel->state_machine.state() != WindowState::Minimized) {
+            if (m_active_toplevel->toplevel && m_active_toplevel->toplevel->base &&
+                m_active_toplevel->toplevel->base->surface) {
+                FocusManager::instance().set_keyboard_focus(m_active_toplevel->toplevel->base->surface);
+                return;
+            }
+        }
+        if (m_active_xwayland != nullptr && !m_active_xwayland->is_closing &&
+            m_active_xwayland->workspace_id == active_ws &&
+            m_active_xwayland->state_machine.state() != WindowState::Minimized) {
+            if (m_active_xwayland->xsurface && m_active_xwayland->xsurface->surface) {
+                FocusManager::instance().set_keyboard_focus(m_active_xwayland->xsurface->surface);
+                return;
+            }
+        }
+        for (auto it = m_toplevels.rbegin(); it != m_toplevels.rend(); ++it) {
+            if ((*it) && !(*it)->is_closing &&
+                (*it)->workspace_id == active_ws &&
+                (*it)->state_machine.state() != WindowState::Minimized &&
+                (*it)->state_machine.state() != WindowState::Closing) {
+                focus_toplevel(it->get());
+                return;
+            }
+        }
+        for (auto it = m_xwayland_surfaces.rbegin(); it != m_xwayland_surfaces.rend(); ++it) {
+            if ((*it) && !(*it)->is_closing &&
+                (*it)->workspace_id == active_ws &&
+                (*it)->state_machine.state() != WindowState::Minimized &&
+                (*it)->state_machine.state() != WindowState::Closing) {
+                focus_xwayland(it->get());
+                return;
+            }
+        }
+        FocusManager::instance().set_keyboard_focus(nullptr);
+    }
+
+void WlrootsBackend::handle_request_set_selection(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_request_set_selection_listener);
+        auto* event = static_cast<struct wlr_seat_request_set_selection_event*>(data);
+        wlr_seat_set_selection(self->m_seat, event->source, event->serial);
+        log::info("[Clipboard] Selection set on seat0 (source={}, serial={})",
+                  static_cast<void*>(event->source), event->serial);
+    }
+
+void WlrootsBackend::handle_request_set_primary_selection(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_request_set_primary_selection_listener);
+        auto* event = static_cast<struct wlr_seat_request_set_primary_selection_event*>(data);
+        wlr_seat_set_primary_selection(self->m_seat, event->source, event->serial);
+        log::info("[Clipboard] Primary selection set on seat0 (source={}, serial={})",
+                  static_cast<void*>(event->source), event->serial);
+    }
+
+void WlrootsBackend::handle_request_start_drag(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_request_start_drag_listener);
+        auto* event = static_cast<struct wlr_seat_request_start_drag_event*>(data);
+        if (!self || !self->m_seat || !event || !event->drag) return;
+
+        if (wlr_seat_validate_pointer_grab_serial(self->m_seat, event->origin, event->serial)) {
+            log::info("[DnD] Starting pointer drag (origin={}, serial={})",
+                      static_cast<void*>(event->origin), event->serial);
+            wlr_seat_start_pointer_drag(self->m_seat, event->drag, event->serial);
+        } else {
+            log::warn("[DnD] Ignoring request_start_drag: invalid pointer grab serial {} (origin={})",
+                      event->serial, static_cast<void*>(event->origin));
+            if (event->drag->source) {
+                wlr_data_source_destroy(event->drag->source);
+            }
+        }
+    }
+
+void WlrootsBackend::handle_start_drag(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_start_drag_listener);
+        auto* drag = static_cast<struct wlr_drag*>(data);
+        if (!self || !drag) return;
+        self->m_drag_source_set_cursor = false;
+        if (self->m_drag_destroy_listener.link.next) {
+            wl_list_remove(&self->m_drag_destroy_listener.link);
+            self->m_drag_destroy_listener.link.next = nullptr;
+        }
+        self->m_drag_destroy_listener.notify = [](struct wl_listener* l, void*) {
+            WlrootsBackend* b = wl_container_of(l, b, m_drag_destroy_listener);
+            if (b->m_drag_destroy_listener.link.next) {
+                wl_list_remove(&b->m_drag_destroy_listener.link);
+                b->m_drag_destroy_listener.link.next = nullptr;
+            }
+            b->m_drag_source_set_cursor = false;
+            b->m_current_cursor_name = "default";
+            b->apply_active_cursor_visual();
+        };
+        wl_signal_add(&drag->events.destroy, &self->m_drag_destroy_listener);
+        if (drag->icon && self->m_drag_icons_tree) {
+            wlr_scene_drag_icon_create(self->m_drag_icons_tree, drag->icon);
+            wlr_scene_node_set_position(&self->m_drag_icons_tree->node,
+                                        static_cast<int>(std::lround(self->m_cursor->x)),
+                                        static_cast<int>(std::lround(self->m_cursor->y)));
+            for (auto& out : self->m_outputs) {
+                if (out && out->get_wlr_output()) {
+                    wlr_output_schedule_frame(out->get_wlr_output());
+                }
+            }
+            log::info("[DnD] Mounted drag icon at ({:.1f}, {:.1f})",
+                      self->m_cursor->x, self->m_cursor->y);
+        }
     }
 
 std::unique_ptr<Backend> create_wlroots_backend(struct wl_display* display) {
