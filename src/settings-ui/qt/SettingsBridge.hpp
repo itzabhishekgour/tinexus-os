@@ -120,7 +120,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(QString proxyHttpsHost READ proxyHttpsHost NOTIFY proxyStateChanged)
     Q_PROPERTY(QString proxyHttpsPort READ proxyHttpsPort NOTIFY proxyStateChanged)
     Q_PROPERTY(QString proxyBypass READ proxyBypass NOTIFY proxyStateChanged)
-    Q_PROPERTY(QString proxyTestHost READ proxyTestHost NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyTestHost READ proxyTestHost NOTIFY proxyTestHostChanged)
     Q_PROPERTY(bool proxyTesting READ proxyTesting NOTIFY proxyTestChanged)
     Q_PROPERTY(QString proxyTestResult READ proxyTestResult NOTIFY proxyTestChanged)
     Q_PROPERTY(bool proxyTestOk READ proxyTestOk NOTIFY proxyTestChanged)
@@ -557,6 +557,7 @@ public slots:
     void refreshNetworkInterfaces() { m_network->refreshNetworkInterfaces(); }
     void pollWifiStatus() { m_network->pollWifiStatus(); }
     void reloadProxyConfig() { m_network->reloadProxyConfig(); }
+    void clearProxyTestResult() { m_network->clearProxyTestResult(); }
     void testProxyConnection(const QString& mode,
                              const QString& httpHost,
                              const QString& httpPort,
@@ -735,6 +736,7 @@ signals:
     void wifiDetailsChanged();
     void askToJoinModeChanged();
     void proxyStateChanged();
+    void proxyTestHostChanged();
     void proxyTestChanged();
     void proxyApplyChanged();
 

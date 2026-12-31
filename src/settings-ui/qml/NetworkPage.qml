@@ -108,7 +108,10 @@ Item {
     }
 
     function openProxySubPage() {
-        if (typeof bridge !== "undefined") bridge.reloadProxyConfig()
+        if (typeof bridge !== "undefined") {
+            bridge.clearProxyTestResult()
+            bridge.reloadProxyConfig()
+        }
         pageStack.pushSubPage(proxySubPage)
     }
 
@@ -1157,10 +1160,24 @@ Item {
             property string draftHttpsHost: root.curProxyHttpsHost
             property string draftHttpsPort: root.curProxyHttpsPort
             property string draftBypass: root.curProxyBypass
+            property bool _syncingDraft: false
 
             readonly property bool isManual: draftMode === "manual"
 
+            function clearTestFeedback() {
+                if (_syncingDraft) return
+                if (typeof bridge !== "undefined") bridge.clearProxyTestResult()
+            }
+
+            onDraftModeChanged: clearTestFeedback()
+            onDraftHttpHostChanged: clearTestFeedback()
+            onDraftHttpPortChanged: clearTestFeedback()
+            onDraftHttpsHostChanged: clearTestFeedback()
+            onDraftHttpsPortChanged: clearTestFeedback()
+            onDraftBypassChanged: clearTestFeedback()
+
             function syncDraftFromBridge() {
+                _syncingDraft = true
                 draftMode = root.curProxyMode
                 draftHttpHost = root.curProxyHttpHost
                 draftHttpPort = root.curProxyHttpPort
@@ -1172,6 +1189,7 @@ Item {
                 if (httpsHostInput) httpsHostInput.text = draftHttpsHost
                 if (httpsPortInput) httpsPortInput.text = draftHttpsPort
                 if (bypassInput) bypassInput.text = draftBypass
+                _syncingDraft = false
             }
 
             Connections {
@@ -1723,11 +1741,11 @@ Item {
                     }
                 }
 
-                // Test result banner (shows exact host tested)
+                // Test result banner (shows exact host tested; never shown in Off mode)
                 Rectangle {
                     id: testResultBanner
                     Layout.fillWidth: true
-                    visible: root.curProxyTestResult.length > 0
+                    visible: proxyScroll.isManual && root.curProxyTestResult.length > 0
                     radius: 9
                     readonly property color tone: root.curProxyTesting
                                                   ? root.acc.primary

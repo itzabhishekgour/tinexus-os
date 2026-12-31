@@ -38,7 +38,7 @@ class NetworkController : public QObject {
     Q_PROPERTY(QString proxyHttpsHost READ proxyHttpsHost NOTIFY proxyStateChanged)
     Q_PROPERTY(QString proxyHttpsPort READ proxyHttpsPort NOTIFY proxyStateChanged)
     Q_PROPERTY(QString proxyBypass READ proxyBypass NOTIFY proxyStateChanged)
-    Q_PROPERTY(QString proxyTestHost READ proxyTestHost NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyTestHost READ proxyTestHost NOTIFY proxyTestHostChanged)
     Q_PROPERTY(bool proxyTesting READ proxyTesting NOTIFY proxyTestChanged)
     Q_PROPERTY(QString proxyTestResult READ proxyTestResult NOTIFY proxyTestChanged)
     Q_PROPERTY(bool proxyTestOk READ proxyTestOk NOTIFY proxyTestChanged)
@@ -95,6 +95,7 @@ public slots:
     void refreshNetworkInterfaces();
     void pollWifiStatus();
     void reloadProxyConfig();
+    void clearProxyTestResult();
     void testProxyConnection(const QString& mode,
                              const QString& httpHost,
                              const QString& httpPort,
@@ -125,6 +126,7 @@ signals:
     void wifiDetailsChanged();
     void askToJoinModeChanged();
     void proxyStateChanged();
+    void proxyTestHostChanged();
     void proxyTestChanged();
     void proxyApplyChanged();
     void toastRequested(const QString& message, bool isError);
@@ -158,6 +160,7 @@ private:
     QString m_proxyBypass;
     QString m_proxyTestHost{QStringLiteral("apt.tinexus.in")};
     bool m_proxyTesting{false};
+    uint64_t m_proxyTestGeneration{0};
     QString m_proxyTestResult;
     bool m_proxyTestOk{false};
     bool m_proxyApplying{false};

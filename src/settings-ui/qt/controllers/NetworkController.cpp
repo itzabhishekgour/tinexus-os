@@ -405,8 +405,22 @@ void NetworkController::reloadProxyConfig() {
     m_proxyHttpsHost = QString::fromStdString(cfg.https_host);
     m_proxyHttpsPort = cfg.https_port > 0 ? QString::number(cfg.https_port) : QString();
     m_proxyBypass = QString::fromStdString(cfg.bypass_csv());
+    const bool hostChanged = (m_proxyTestHost != testHost);
     m_proxyTestHost = testHost;
     emit proxyStateChanged();
+    if (hostChanged) emit proxyTestHostChanged();
+}
+
+void NetworkController::clearProxyTestResult() {
+    ++m_proxyTestGeneration;
+    const bool testChanged = m_proxyTesting || m_proxyTestOk || !m_proxyTestResult.isEmpty();
+    const bool applyChanged = !m_proxyValidationError.isEmpty();
+    m_proxyTesting = false;
+    m_proxyTestOk = false;
+    m_proxyTestResult.clear();
+    m_proxyValidationError.clear();
+    if (testChanged) emit proxyTestChanged();
+    if (applyChanged) emit proxyApplyChanged();
 }
 
 void NetworkController::testProxyConnection(const QString& mode,
@@ -418,11 +432,7 @@ void NetworkController::testProxyConnection(const QString& mode,
     if (m_proxyTesting) return;
 
     if (mode != QStringLiteral("manual")) {
-        m_proxyValidationError.clear();
-        m_proxyTestOk = false;
-        m_proxyTestResult = QStringLiteral("Switch to Manual mode to test proxy settings.");
-        emit proxyApplyChanged();
-        emit proxyTestChanged();
+        clearProxyTestResult();
         return;
     }
 
@@ -433,6 +443,7 @@ void NetworkController::testProxyConnection(const QString& mode,
         httpsPort.toStdString(),
         bypass.toStdString());
     if (!v.ok) {
+        ++m_proxyTestGeneration;
         m_proxyValidationError = QString::fromStdString(v.error);
         m_proxyTestOk = false;
         m_proxyTestResult = QString::fromStdString(v.error);
@@ -441,19 +452,22 @@ void NetworkController::testProxyConnection(const QString& mode,
         return;
     }
 
+    const uint64_t gen = ++m_proxyTestGeneration;
     m_proxyValidationError.clear();
     m_proxyTesting = true;
     m_proxyTestOk = false;
     const std::string targetHost = tinexus::proxy::read_update_server_host();
-    m_proxyTestHost = QString::fromStdString(targetHost);
+    const QString newTestHost = QString::fromStdString(targetHost);
+    const bool hostChanged = (m_proxyTestHost != newTestHost);
+    m_proxyTestHost = newTestHost;
     m_proxyTestResult = QStringLiteral("Testing HTTP and HTTPS proxy against %1…").arg(m_proxyTestHost);
     emit proxyApplyChanged();
-    emit proxyStateChanged();
+    if (hostChanged) emit proxyTestHostChanged();
     emit proxyTestChanged();
 
     auto dispatch = m_uiDispatch;
     const auto cfg = v.config;
-    std::thread([dispatch, cfg, targetHost]() {
+    std::thread([dispatch, cfg, targetHost, gen]() {
         bool allOk = true;
         QStringList parts;
 
@@ -477,7 +491,8 @@ void NetworkController::testProxyConnection(const QString& mode,
             .arg(parts.join(QStringLiteral("  •  ")))
             .arg(QString::fromStdString(targetHost));
 
-        dispatch->post<NetworkController>([allOk, summary](NetworkController* s) {
+        dispatch->post<NetworkController>([allOk, summary, gen](NetworkController* s) {
+            if (s->m_proxyTestGeneration != gen) return;
             s->m_proxyTesting = false;
             s->m_proxyTestOk = allOk;
             s->m_proxyTestResult = summary;
