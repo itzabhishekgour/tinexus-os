@@ -1,801 +1,1150 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// ============================================================================
-// AboutWindow.qml — Qt6 / QML About Tinexus System Profiler
-// 5 Tab Modes: Overview, Displays, Storage, Support, Service
-// Authentic Tinexus JellyFluid proportions
-// ============================================================================
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Window
 import "../../common/qml"
 
 Window {
-    id: rootWindow
-    width: 720
-    height: 480
+    id: root
+    objectName: "aboutWindow"
+    width: 800
+    height: 580
     minimumWidth: 680
     minimumHeight: 460
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
     visibility: Window.Windowed
-    title: "About Tinexus"
-    onVisibleChanged: if (visible && typeof bridge !== "undefined") bridge.refresh()
+    title: qsTr("About Tinexus")
+
+    property int activeTab: 0
+    property string toastText: ""
 
     readonly property bool isDark: (typeof bridge !== "undefined") ? bridge.darkMode : true
-    readonly property var pal: Theme.palette(isDark)
-    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
-    readonly property color accentPrimary: acc.primary
-    readonly property color accentHover: acc.hover
-    readonly property color accentPressed: acc.pressed
-    readonly property color accentBtnText: acc.btn_text
+    readonly property var pal: Theme.palette(root.isDark)
+    readonly property var acc: Theme.accent(root.isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property bool reduceMotion: (typeof bridge !== "undefined") ? bridge.reducedMotion : false
+    readonly property int animMs: root.reduceMotion ? 0 : 160
+    readonly property bool isMaximized: root.visibility === Window.Maximized || root.visibility === Window.FullScreen
 
-    Timer {
-        interval: 3000
-        running: rootWindow.visible && rootWindow.activeTab === 0
-        repeat: true
-        onTriggered: if (typeof bridge !== "undefined") bridge.refresh()
+    readonly property var tabItems: [
+        { label: qsTr("Overview"), name: "tabOverview" },
+        { label: qsTr("Display"),  name: "tabDisplay" },
+        { label: qsTr("Storage"),  name: "tabStorage" },
+        { label: qsTr("Services"), name: "tabServices" },
+        { label: qsTr("Support"),  name: "tabSupport" }
+    ]
+
+    function showToast(msg) {
+        root.toastText = msg
+        toastTimer.restart()
     }
 
-    property int activeTab: 0 // 0: Overview, 1: Displays, 2: Storage, 3: Support, 4: Service
+    Timer {
+        id: toastTimer
+        interval: 2200
+        repeat: false
+        onTriggered: root.toastText = ""
+    }
 
-    RoundedWindowFrame {
-        cornerRadius: 12
-        isSharp: rootWindow.visibility === Window.Maximized || rootWindow.visibility === Window.FullScreen
-        fillColor: rootWindow.pal.bgCanvas
-        borderColor: rootWindow.pal.borderHairline
-        borderWidth: isSharp ? 0 : 1
-
-    ColumnLayout {
-        anchors.fill: parent
-        spacing: 0
-
-        // ── Top Window Bar & Segmented Tabs ─────────────────────────
-        Rectangle {
-            Layout.fillWidth: true
-            height: 48
-            color: rootWindow.isDark ? "#22211E" : rootWindow.pal.bgSidebar
-            border.color: rootWindow.pal.borderHairline
-            border.width: 1
-            z: 10
-
-            // System move drag handler
-            MouseArea {
-                anchors.fill: parent
-                onPressed: rootWindow.startSystemMove()
-            }
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 12
-                spacing: 12
-
-                Text {
-                    text: "About Tinexus"
-                    color: rootWindow.pal.textPrimary
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Item { Layout.fillWidth: true }
-
-                // Top Segmented Tab Switcher
-                Rectangle {
-                    height: 30
-                    width: 440
-                    radius: 7
-                    color: rootWindow.isDark ? Qt.rgba(0, 0, 0, 0.35) : rootWindow.pal.bgCanvas
-                    border.color: rootWindow.pal.borderHairline
-                    border.width: 1
-
-                    Row {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        spacing: 2
-
-                        readonly property var tabNames: ["Overview", "Displays", "Storage", "Support", "Service"]
-
-                        Repeater {
-                            model: parent.tabNames
-
-                            Rectangle {
-                                width: (440 - 4 - 8) / 5
-                                height: 26
-                                radius: 5
-                                color: rootWindow.activeTab === index
-                                       ? rootWindow.accentPrimary
-                                       : (tabMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent")
-                                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: modelData
-                                    color: rootWindow.activeTab === index ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
-                                    font.pixelSize: 12
-                                    font.bold: rootWindow.activeTab === index
-                                }
-
-                                MouseArea {
-                                    id: tabMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: rootWindow.activeTab = index
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Item { Layout.fillWidth: true }
-
-                WindowControls {
-                    targetWindow: rootWindow
-                    isDark: rootWindow.isDark
-                    accentIndex: (typeof bridge !== "undefined") ? bridge.accentIndex : 0
-                    Layout.alignment: Qt.AlignVCenter
-                }
-            }
+    Connections {
+        target: (typeof bridge !== "undefined") ? bridge : null
+        function onToastRequested(message) {
+            root.showToast(message)
         }
+    }
 
-        // ── Main Content Area ───────────────────────────────────────
+    component AboutCard: Rectangle {
+        id: cardRoot
+        radius: 12
+        color: root.pal.bgCard
+        border.color: root.pal.borderHairline
+        border.width: 1
+        default property alias content: cardInner.data
+        property int cardPadding: 0
+        implicitHeight: cardInner.implicitHeight + cardRoot.cardPadding * 2
+
         Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: 24
-                spacing: 20
-
-                // ── Left Column: Emblem & Branding ──────────────────
-                ColumnLayout {
-                    Layout.preferredWidth: 200
-                    Layout.fillHeight: true
-                    Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
-                    spacing: 8
-
-                    Item { height: 16 }
-
-                    // Logo Emblem with Ambient Glow
-                    Item {
-                        Layout.preferredWidth: 104
-                        Layout.preferredHeight: 104
-                        Layout.alignment: Qt.AlignHCenter
-
-                        // Ambient Glow
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 96
-                            height: 96
-                            radius: 48
-                            color: Qt.rgba(rootWindow.accentPrimary.r, rootWindow.accentPrimary.g, rootWindow.accentPrimary.b, rootWindow.isDark ? 0.22 : 0.16)
-                        }
-
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 88
-                            height: 88
-                            radius: 44
-                            color: rootWindow.pal.bgCard
-                            border.color: rootWindow.accentPrimary
-                            border.width: 2
-
-                            Image {
-                                anchors.centerIn: parent
-                                width: 56
-                                height: 56
-                                source: "file:///usr/share/tinexus/tinexus-logo.png"
-                                fillMode: Image.PreserveAspectFit
-                                smooth: true
-                                mipmap: true
-
-                                // Fallback if image not staged yet
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "✦"
-                                    color: rootWindow.accentPrimary
-                                    font.pixelSize: 32
-                                    visible: parent.status !== Image.Ready
-                                }
-                            }
-                        }
-                    }
-
-                    Item { height: 8 }
-
-                    Text {
-                        text: "Tinexus OS"
-                        color: rootWindow.pal.textPrimary
-                        font.pixelSize: 18
-                        font.bold: true
-                        Layout.alignment: Qt.AlignHCenter
-                    }
-
-                    Text {
-                        text: "Ubuntu Base • JellyFluid DE"
-                        color: rootWindow.accentPrimary
-                        font.pixelSize: 12
-                        Layout.alignment: Qt.AlignHCenter
-                    }
-
-                    Text {
-                        text: "Version 1.0 (Aura)"
-                        color: rootWindow.pal.textSecondary
-                        font.pixelSize: 11
-                        Layout.alignment: Qt.AlignHCenter
-                    }
-
-                    Item { Layout.fillHeight: true }
-                }
-
-                // ── Vertical Separator ──────────────────────────────
-                Rectangle {
-                    Layout.preferredWidth: 1
-                    Layout.fillHeight: true
-                    color: rootWindow.pal.borderHairline
-                }
-
-                // ── Right Column: Tab View Contents ─────────────────
-                Item {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-
-                    // 1. OVERVIEW TAB
-                    ColumnLayout {
-                        anchors.fill: parent
-                        visible: rootWindow.activeTab === 0
-                        spacing: 12
-
-                        Text {
-                            text: typeof bridge !== "undefined" ? bridge.osTitle : "Tinexus OS 1.0 (Aura)"
-                            color: rootWindow.pal.textPrimary
-                            font.pixelSize: 18
-                            font.bold: true
-                        }
-
-                        Text {
-                            text: typeof bridge !== "undefined" ? bridge.osVersion : "Version 1.0 (Aura) • Ubuntu-based Linux (wlroots + Qt 6 JellyFluid)"
-                            color: rootWindow.accentPrimary
-                            font.pixelSize: 12
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 1
-                            color: rootWindow.pal.borderHairline
-                        }
-
-                        // Specs Grouped Card
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 196
-                            radius: 10
-                            color: rootWindow.pal.bgCard
-                            border.color: rootWindow.pal.borderHairline
-                            border.width: 1
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: 14
-                                spacing: 0
-
-                                readonly property var specList: [
-                                    { label: "Processor",    val: typeof bridge !== "undefined" ? bridge.cpuModel : "Processor" },
-                                    { label: "Memory",       val: typeof bridge !== "undefined" ? bridge.memInfo : "RAM" },
-                                    { label: "Graphics",     val: typeof bridge !== "undefined" ? bridge.graphicsInfo : "Graphics" },
-                                    { label: "Platform",     val: typeof bridge !== "undefined" ? bridge.platformInfo : "Platform" },
-                                    { label: "Kernel",       val: typeof bridge !== "undefined" ? bridge.kernelVersion : "Kernel" },
-                                    { label: "Root Device",  val: typeof bridge !== "undefined" ? bridge.rootDevice : "Device" }
-                                ]
-
-                                Repeater {
-                                    model: parent.specList
-
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 4
-
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 12
-
-                                            Text {
-                                                text: modelData.label
-                                                color: rootWindow.pal.textSecondary
-                                                font.pixelSize: 12
-                                                font.bold: true
-                                                Layout.preferredWidth: 100
-                                            }
-
-                                            Text {
-                                                text: modelData.val
-                                                color: rootWindow.pal.textPrimary
-                                                font.pixelSize: 12
-                                                Layout.fillWidth: true
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            Layout.fillWidth: true
-                                            height: 1
-                                            color: rootWindow.pal.borderSubtle
-                                            visible: index < 5
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Action Buttons
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignRight
-                            spacing: 12
-
-                            Item { Layout.fillWidth: true }
-
-                            Rectangle {
-                                width: 140
-                                height: 32
-                                radius: 6
-                                color: btnReportMouse.pressed ? rootWindow.accentPressed : (btnReportMouse.containsMouse ? rootWindow.accentHover : rootWindow.accentPrimary)
-                                border.color: "transparent"
-                                border.width: 0
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "System Report..."
-                                    color: rootWindow.accentBtnText
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                }
-
-                                MouseArea {
-                                    id: btnReportMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: if (typeof bridge !== "undefined") bridge.launchSystemReport()
-                                }
-                            }
-
-                            Rectangle {
-                                width: 150
-                                height: 32
-                                radius: 6
-                                color: btnUpdateMouse.pressed ? rootWindow.pal.pressedFill : (btnUpdateMouse.containsMouse ? rootWindow.pal.hoverFill : rootWindow.pal.bgCard)
-                                border.color: rootWindow.pal.borderHairline
-                                border.width: 1
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "Software Update..."
-                                    color: rootWindow.pal.textPrimary
-                                    font.pixelSize: 12
-                                }
-
-                                MouseArea {
-                                    id: btnUpdateMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: if (typeof bridge !== "undefined") bridge.launchSoftwareUpdate()
-                                }
-                            }
-                        }
-
-                        Item { Layout.fillHeight: true }
-                    }
-
-                    // 2. DISPLAYS TAB
-                    ColumnLayout {
-                        anchors.fill: parent
-                        visible: rootWindow.activeTab === 1
-                        spacing: 14
-
-                        Text {
-                            text: "Displays & Graphics"
-                            color: rootWindow.pal.textPrimary
-                            font.pixelSize: 18
-                            font.bold: true
-                        }
-
-                        Text {
-                            text: "High DPI Hardware Accelerated Display Engine"
-                            color: rootWindow.accentPrimary
-                            font.pixelSize: 12
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 1
-                            color: rootWindow.pal.borderHairline
-                        }
-
-                        // Display Banner
-                        RowLayout {
-                            spacing: 16
-
-                            Rectangle {
-                                width: 54
-                                height: 38
-                                radius: 6
-                                color: rootWindow.pal.bgCard
-                                border.color: rootWindow.accentPrimary
-                                border.width: 1.5
-
-                                Rectangle {
-                                    anchors.centerIn: parent
-                                    width: 44
-                                    height: 28
-                                    color: rootWindow.isDark ? "#131210" : rootWindow.pal.bgSidebar
-
-                                    Rectangle {
-                                        anchors.centerIn: parent
-                                        width: 6
-                                        height: 6
-                                        radius: 3
-                                        color: rootWindow.accentPrimary
-                                    }
-                                }
-                            }
-
-                            ColumnLayout {
-                                spacing: 2
-
-                                Text {
-                                    text: typeof bridge !== "undefined" ? bridge.displayName : "Built-in Display"
-                                    color: rootWindow.pal.textPrimary
-                                    font.pixelSize: 14
-                                    font.bold: true
-                                }
-
-                                Text {
-                                    text: "Primary Display • Active Hardware VSync"
-                                    color: rootWindow.pal.success
-                                    font.pixelSize: 12
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 1
-                            color: rootWindow.pal.borderHairline
-                        }
-
-                        // Specs Table
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-
-                            readonly property var dispList: [
-                                { label: "Resolution",    val: typeof bridge !== "undefined" ? bridge.displayResolution : "" },
-                                { label: "Refresh Rate",  val: typeof bridge !== "undefined" ? bridge.displayRefreshRate : "" },
-                                { label: "UI Scaling",    val: typeof bridge !== "undefined" ? bridge.displayScale : "" },
-                                { label: "Color Format",  val: typeof bridge !== "undefined" ? bridge.displayColorFormat : "" },
-                                { label: "Render Engine", val: typeof bridge !== "undefined" ? bridge.displayRenderer : "" }
-                            ]
-
-                            Repeater {
-                                model: parent.dispList
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 12
-
-                                    Text {
-                                        text: modelData.label
-                                        color: rootWindow.pal.textSecondary
-                                        font.pixelSize: 12
-                                        font.bold: true
-                                        Layout.preferredWidth: 110
-                                    }
-
-                                    Text {
-                                        text: modelData.val
-                                        color: rootWindow.pal.textPrimary
-                                        font.pixelSize: 12
-                                        Layout.fillWidth: true
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                            }
-                        }
-
-                        Item { Layout.fillHeight: true }
-                    }
-
-                    // 3. STORAGE TAB
-                    ColumnLayout {
-                        anchors.fill: parent
-                        visible: rootWindow.activeTab === 2
-                        spacing: 14
-
-                        Text {
-                            text: "Storage Management"
-                            color: rootWindow.pal.textPrimary
-                            font.pixelSize: 18
-                            font.bold: true
-                        }
-
-                        Text {
-                            text: typeof bridge !== "undefined" ? 
-                                  (Math.round(bridge.storageUsedGb) + " GB used of " + Math.round(bridge.storageTotalGb) + " GB (" + Math.round(bridge.storageUsedPct * 100) + "% allocated)") : ""
-                            color: rootWindow.accentPrimary
-                            font.pixelSize: 12
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 1
-                            color: rootWindow.pal.borderHairline
-                        }
-
-                        // Visual Storage Progress Bar
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 22
-                            radius: 6
-                            color: rootWindow.isDark ? "#131210" : rootWindow.pal.bgSidebar
-                            border.color: rootWindow.pal.borderHairline
-                            border.width: 1
-                            clip: true
-
-                            Row {
-                                anchors.fill: parent
-
-                                Rectangle {
-                                    height: parent.height
-                                    width: typeof bridge !== "undefined" ? Math.max(16, parent.width * bridge.storageUsedPct * 0.65) : 80
-                                    color: rootWindow.accentPrimary // System & Core
-                                }
-
-                                Rectangle {
-                                    height: parent.height
-                                    width: typeof bridge !== "undefined" ? Math.max(16, parent.width * bridge.storageUsedPct * 0.35) : 40
-                                    color: Qt.rgba(rootWindow.accentPrimary.r, rootWindow.accentPrimary.g, rootWindow.accentPrimary.b, 0.52) // Apps & User
-                                }
-                            }
-                        }
-
-                        // Legend
-                        RowLayout {
-                            spacing: 24
-
-                            Row {
-                                spacing: 6
-                                Rectangle { width: 10; height: 10; radius: 5; color: rootWindow.accentPrimary; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: "System & Core (Rootfs)"; color: rootWindow.pal.textPrimary; font.pixelSize: 11 }
-                            }
-
-                            Row {
-                                spacing: 6
-                                Rectangle { width: 10; height: 10; radius: 5; color: Qt.rgba(rootWindow.accentPrimary.r, rootWindow.accentPrimary.g, rootWindow.accentPrimary.b, 0.52); anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: "Apps & User Space"; color: rootWindow.pal.textPrimary; font.pixelSize: 11 }
-                            }
-
-                            Row {
-                                spacing: 6
-                                Rectangle { width: 10; height: 10; radius: 5; color: rootWindow.pal.borderHairline; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: "Available Free Space"; color: rootWindow.pal.textSecondary; font.pixelSize: 11 }
-                            }
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 1
-                            color: rootWindow.pal.borderHairline
-                        }
-
-                        // Detail Table
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-
-                            readonly property var storList: [
-                                { label: "Mount Point", val: typeof bridge !== "undefined" ? bridge.storageMount : "/" },
-                                { label: "Device",      val: typeof bridge !== "undefined" ? bridge.storageDevice : "" },
-                                { label: "Filesystem",  val: typeof bridge !== "undefined" ? bridge.storageFsType : "" },
-                                { label: "Free Space",  val: typeof bridge !== "undefined" ? (Math.round(bridge.storageFreeGb) + " GB Available") : "" }
-                            ]
-
-                            Repeater {
-                                model: parent.storList
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 12
-
-                                    Text {
-                                        text: modelData.label
-                                        color: rootWindow.pal.textSecondary
-                                        font.pixelSize: 12
-                                        font.bold: true
-                                        Layout.preferredWidth: 110
-                                    }
-
-                                    Text {
-                                        text: modelData.val
-                                        color: rootWindow.pal.textPrimary
-                                        font.pixelSize: 12
-                                        Layout.fillWidth: true
-                                    }
-                                }
-                            }
-                        }
-
-                        Item { Layout.fillHeight: true }
-                    }
-
-                    // 4. SUPPORT TAB
-                    ColumnLayout {
-                        anchors.fill: parent
-                        visible: rootWindow.activeTab === 3
-                        spacing: 14
-
-                        Text {
-                            text: "Support & Resources"
-                            color: rootWindow.pal.textPrimary
-                            font.pixelSize: 18
-                            font.bold: true
-                        }
-
-                        Text {
-                            text: "Engineering Documentation & Platform Guides"
-                            color: rootWindow.accentPrimary
-                            font.pixelSize: 12
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 1
-                            color: rootWindow.pal.borderHairline
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 12
-
-                            readonly property var supportList: [
-                                { title: "Platform Architecture Spec", sub: "docs/03_SYSTEM_ARCHITECTURE.md" },
-                                { title: "Wayland Protocols & Layer Shell", sub: "docs/14_WAYLAND_PROTOCOLS.md" },
-                                { title: "Performance Guidelines & Budgets", sub: "docs/08_PERFORMANCE.md" },
-                                { title: "Source Code Repository", sub: "github.com/itzabhishekgour/tinexus-os" },
-                                { title: "Open-Source Licenses", sub: "GNU GPL v2.0 (Core) & Apache 2.0 (SDK)" }
-                            ]
-
-                            Repeater {
-                                model: parent.supportList
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 12
-
-                                    Rectangle {
-                                        width: 8
-                                        height: 8
-                                        radius: 4
-                                        color: rootWindow.accentPrimary
-                                        Layout.alignment: Qt.AlignVCenter
-                                    }
-
-                                    ColumnLayout {
-                                        spacing: 2
-                                        Text { text: modelData.title; color: rootWindow.pal.textPrimary; font.pixelSize: 13; font.bold: true }
-                                        Text { text: modelData.sub; color: rootWindow.pal.textSecondary; font.pixelSize: 11 }
-                                    }
-                                }
-                            }
-                        }
-
-                        Item { Layout.fillHeight: true }
-                    }
-
-                    // 5. SERVICE TAB
-                    ColumnLayout {
-                        anchors.fill: parent
-                        visible: rootWindow.activeTab === 4
-                        spacing: 14
-
-                        Text {
-                            text: "Platform Supervision"
-                            color: rootWindow.pal.textPrimary
-                            font.pixelSize: 18
-                            font.bold: true
-                        }
-
-                        Text {
-                            text: "Supervision Tree & Microservices Status"
-                            color: rootWindow.accentPrimary
-                            font.pixelSize: 12
-                        }
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 1
-                            color: rootWindow.pal.borderHairline
-                        }
-
-                        ScrollView {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-
-                            ColumnLayout {
-                                width: parent.width
-                                spacing: 10
-
-                                Repeater {
-                                    model: typeof bridge !== "undefined" ? bridge.services : []
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 12
-
-                                        Rectangle {
-                                            width: 8
-                                            height: 8
-                                            radius: 4
-                                            color: modelData.active ? rootWindow.pal.success : rootWindow.accentPrimary
-                                            Layout.alignment: Qt.AlignVCenter
-                                        }
-
-                                        ColumnLayout {
-                                            Layout.preferredWidth: 160
-                                            spacing: 1
-                                            Text { text: modelData.name; color: rootWindow.pal.textPrimary; font.pixelSize: 13; font.bold: true }
-                                            Text { text: modelData.role; color: rootWindow.pal.textSecondary; font.pixelSize: 11 }
-                                        }
-
-                                        Text {
-                                            text: modelData.pid
-                                            color: rootWindow.pal.textSecondary
-                                            font.pixelSize: 12
-                                            Layout.preferredWidth: 80
-                                        }
-
-                                        Text {
-                                            text: modelData.status
-                                            color: modelData.active ? rootWindow.pal.success : rootWindow.accentPrimary
-                                            font.pixelSize: 11
-                                            font.bold: true
-                                            Layout.alignment: Qt.AlignRight
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            id: cardInner
+            anchors.fill: parent
+            anchors.margins: cardRoot.cardPadding
         }
+    }
 
-        // ── Bottom Footer ───────────────────────────────────────────
-        Rectangle {
-            Layout.fillWidth: true
-            height: 28
-            color: rootWindow.isDark ? "#131210" : rootWindow.pal.bgSidebar
+    component SpecRow: Item {
+        id: rowRoot
+        property string label: ""
+        property string value: ""
+        property bool mono: false
+        property bool showDivider: true
+        implicitHeight: Math.max(Math.round(38 * Math.max(1.0, Theme.fontScale * 0.94)), rowContent.implicitHeight + 14)
 
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                height: 1
-                color: rootWindow.pal.borderHairline
+        RowLayout {
+            id: rowContent
+            anchors {
+                fill: parent
+                leftMargin: 16
+                rightMargin: 16
+                topMargin: 6
+                bottomMargin: 6
+            }
+            spacing: 14
+
+            Text {
+                text: rowRoot.label
+                textFormat: Text.PlainText
+                color: root.pal.textSecondary
+                font.pixelSize: Theme.sp(12)
+                Layout.preferredWidth: Math.min(180, Math.round(rowRoot.width * 0.34))
+                Layout.alignment: Qt.AlignTop
+                wrapMode: Text.WordWrap
             }
 
             Text {
-                anchors.centerIn: parent
-                text: "Tinexus OS (Aura) • Built on Ubuntu (Ubuntu is a trademark of Canonical Ltd.; independent distribution)"
-                color: rootWindow.pal.textSecondary
-                font.pixelSize: 11
+                text: rowRoot.value.length > 0 ? rowRoot.value : qsTr("Unknown")
+                textFormat: Text.PlainText
+                color: root.pal.textPrimary
+                font.pixelSize: Theme.sp(12)
+                font.weight: Font.Medium
+                font.family: rowRoot.mono ? "monospace" : "Inter"
+                horizontalAlignment: Text.AlignRight
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
             }
         }
+
+        Rectangle {
+            anchors {
+                left: parent.left
+                leftMargin: 16
+                right: parent.right
+                bottom: parent.bottom
+            }
+            height: 1
+            color: root.pal.borderSubtle
+            visible: rowRoot.showDivider
+        }
     }
+
+    component SectionHeader: RowLayout {
+        id: hdrRoot
+        property string title: ""
+        property string actionText: ""
+        property string actionIcon: "edit-copy-symbolic"
+        property string actionObjectName: ""
+        signal actionClicked()
+
+        spacing: 8
+        Layout.fillWidth: true
+        Layout.leftMargin: 4
+        Layout.rightMargin: 2
+
+        Text {
+            text: hdrRoot.title
+            textFormat: Text.PlainText
+            color: root.pal.textSecondary
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.fillWidth: true
+        }
+
+        ActionButton {
+            visible: hdrRoot.actionText.length > 0
+            objectName: hdrRoot.actionObjectName
+            text: hdrRoot.actionText
+            iconName: hdrRoot.actionIcon
+            compact: true
+            onClicked: hdrRoot.actionClicked()
+        }
+    }
+
+    component ActionButton: Rectangle {
+        id: btnRoot
+        property string text: ""
+        property string iconName: ""
+        property bool primary: false
+        property bool compact: false
+        signal clicked()
+
+        readonly property color fgColor: btnRoot.primary ? root.acc.btn_text : root.pal.textPrimary
+        implicitWidth: Math.max(btnRoot.compact ? 56 : 84, btnRow.implicitWidth + (btnRoot.compact ? 16 : 22))
+        implicitHeight: Math.round((btnRoot.compact ? 25 : 30) * Math.max(1.0, Theme.fontScale * 0.92))
+        radius: 7
+        activeFocusOnTab: btnRoot.enabled
+        Accessible.role: Accessible.Button
+        Accessible.name: btnRoot.text
+
+        color: {
+            if (!btnRoot.enabled) return root.pal.bgSidebar
+            if (btnArea.pressed) return btnRoot.primary ? root.acc.pressed : root.pal.pressedFill
+            if (btnArea.containsMouse) return btnRoot.primary ? root.acc.hover : root.pal.hoverFill
+            return btnRoot.primary ? root.acc.primary : root.pal.bgCard
+        }
+        border.color: btnRoot.activeFocus
+                      ? root.acc.focus_ring
+                      : (btnRoot.primary ? root.acc.primary : root.pal.borderHairline)
+        border.width: btnRoot.activeFocus ? 2 : 1
+        opacity: btnRoot.enabled ? 1.0 : 0.52
+
+        Behavior on color {
+            enabled: !root.reduceMotion
+            ColorAnimation { duration: 100; easing.type: Easing.OutCubic }
+        }
+
+        Keys.onReturnPressed: (event) => { if (btnRoot.enabled) btnRoot.clicked(); event.accepted = true }
+        Keys.onEnterPressed: (event) => { if (btnRoot.enabled) btnRoot.clicked(); event.accepted = true }
+        Keys.onSpacePressed: (event) => { if (btnRoot.enabled) btnRoot.clicked(); event.accepted = true }
+
+        Row {
+            id: btnRow
+            anchors.centerIn: parent
+            spacing: 5
+
+            Image {
+                visible: btnRoot.iconName.length > 0
+                width: btnRoot.compact ? 12 : 13
+                height: btnRoot.compact ? 12 : 13
+                sourceSize: Qt.size(26, 26)
+                fillMode: Image.PreserveAspectFit
+                anchors.verticalCenter: parent.verticalCenter
+                source: btnRoot.iconName.length > 0
+                        ? ("image://tinexus/" + btnRoot.iconName + "?color=" + encodeURIComponent(btnRoot.fgColor))
+                        : ""
+                Accessible.ignored: true
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: btnRoot.text
+                textFormat: Text.PlainText
+                color: btnRoot.fgColor
+                font.pixelSize: Theme.sp(btnRoot.compact ? 11 : 12)
+                font.weight: btnRoot.primary ? Font.DemiBold : Font.Medium
+            }
+        }
+
+        MouseArea {
+            id: btnArea
+            anchors.fill: parent
+            hoverEnabled: btnRoot.enabled
+            cursorShape: btnRoot.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: if (btnRoot.enabled) btnRoot.clicked()
+        }
+    }
+
+    RoundedWindowFrame {
+        cornerRadius: 12
+        isSharp: root.isMaximized
+        fillColor: root.pal.bgCanvas
+        borderColor: root.pal.borderHairline
+        borderWidth: root.isMaximized ? 0 : 1
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+
+            // ── Top Window Bar with Compact Inset Segmented Tabs ───────────
+            Rectangle {
+                id: headerBar
+                color: root.isDark ? "#22211E" : root.pal.bgSidebar
+                z: 10
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.round(52 * Math.max(1.0, Theme.fontScale * 0.92))
+
+                MouseArea {
+                    anchors.fill: parent
+                    onPressed: root.startSystemMove()
+                }
+
+                RowLayout {
+                    anchors {
+                        fill: parent
+                        leftMargin: 14
+                        rightMargin: 12
+                    }
+                    spacing: 10
+
+                    Image {
+                        sourceSize: Qt.size(40, 40)
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        source: "image://tinexus/tinexus-logo"
+                        Accessible.ignored: true
+                        Layout.preferredWidth: 20
+                        Layout.preferredHeight: 20
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Text {
+                        text: qsTr("About Tinexus")
+                        textFormat: Text.PlainText
+                        color: root.pal.textPrimary
+                        font.pixelSize: Theme.sp(13)
+                        font.weight: Font.DemiBold
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    // Compact inset segmented tab control
+                    Rectangle {
+                        id: tabTrack
+                        radius: 8
+                        color: root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.06)
+                        border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.07)
+                        border.width: 1
+                        Layout.preferredWidth: tabRow.implicitWidth + 6
+                        Layout.preferredHeight: Math.round(32 * Math.max(1.0, Theme.fontScale * 0.92))
+                        Layout.alignment: Qt.AlignVCenter
+
+                        Row {
+                            id: tabRow
+                            anchors.centerIn: parent
+                            spacing: 2
+
+                            Repeater {
+                                model: root.tabItems
+
+                                Item {
+                                    id: tabBtn
+                                    required property var modelData
+                                    required property int index
+
+                                    readonly property bool selected: root.activeTab === tabBtn.index
+                                    width: Math.max(60, tabLbl.implicitWidth + 20)
+                                    height: tabTrack.height - 6
+                                    objectName: tabBtn.modelData.name
+                                    activeFocusOnTab: true
+                                    Accessible.role: Accessible.PageTab
+                                    Accessible.name: tabBtn.modelData.label
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 6
+                                        color: tabBtn.selected
+                                               ? (root.isDark ? "#38383C" : "#FFFFFF")
+                                               : (tabArea.containsMouse
+                                                  ? (root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05))
+                                                  : "transparent")
+                                        border.color: tabBtn.activeFocus
+                                                      ? root.acc.focus_ring
+                                                      : (tabBtn.selected
+                                                         ? (root.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.09))
+                                                         : "transparent")
+                                        border.width: tabBtn.activeFocus ? 2 : (tabBtn.selected ? 1 : 0)
+
+                                        Behavior on color {
+                                            enabled: !root.reduceMotion
+                                            ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+
+                                    Text {
+                                        id: tabLbl
+                                        anchors.centerIn: parent
+                                        text: tabBtn.modelData.label
+                                        textFormat: Text.PlainText
+                                        color: tabBtn.selected ? root.pal.textPrimary : root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(12)
+                                        font.weight: tabBtn.selected ? Font.DemiBold : Font.Medium
+                                    }
+
+                                    Keys.onReturnPressed: (event) => { root.activeTab = tabBtn.index; event.accepted = true }
+                                    Keys.onEnterPressed: (event) => { root.activeTab = tabBtn.index; event.accepted = true }
+                                    Keys.onSpacePressed: (event) => { root.activeTab = tabBtn.index; event.accepted = true }
+                                    Keys.onRightPressed: (event) => {
+                                        root.activeTab = (tabBtn.index + 1) % root.tabItems.length
+                                        event.accepted = true
+                                    }
+                                    Keys.onLeftPressed: (event) => {
+                                        root.activeTab = (tabBtn.index + root.tabItems.length - 1) % root.tabItems.length
+                                        event.accepted = true
+                                    }
+
+                                    MouseArea {
+                                        id: tabArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.activeTab = tabBtn.index
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Rectangle {
+                        id: refreshHeaderBtn
+                        objectName: "aboutRefreshBtn"
+                        radius: 6
+                        color: refreshHeaderArea.containsMouse ? root.pal.hoverFill : "transparent"
+                        border.color: refreshHeaderBtn.activeFocus ? root.acc.focus_ring : "transparent"
+                        border.width: refreshHeaderBtn.activeFocus ? 2 : 0
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Refresh dynamic system info")
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 28
+                        Layout.alignment: Qt.AlignVCenter
+
+                        Image {
+                            anchors.centerIn: parent
+                            width: 14
+                            height: 14
+                            sourceSize: Qt.size(28, 28)
+                            fillMode: Image.PreserveAspectFit
+                            source: "image://tinexus/view-refresh-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                            Accessible.ignored: true
+                        }
+
+                        Keys.onReturnPressed: (event) => { if (typeof bridge !== "undefined") bridge.refreshDynamic(); event.accepted = true }
+                        Keys.onSpacePressed: (event) => { if (typeof bridge !== "undefined") bridge.refreshDynamic(); event.accepted = true }
+
+                        MouseArea {
+                            id: refreshHeaderArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (typeof bridge !== "undefined") bridge.refreshDynamic()
+                        }
+                    }
+
+                    WindowControls {
+                        targetWindow: root
+                        isDark: root.isDark
+                        accentIndex: (typeof bridge !== "undefined") ? bridge.accentIndex : 0
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                }
+
+                Rectangle {
+                    anchors {
+                        left: parent.left
+                        right: parent.right
+                        bottom: parent.bottom
+                    }
+                    height: 1
+                    color: root.pal.borderHairline
+                }
+            }
+
+            // ── Tab Content Area (every tab scrollable) ────────────────────
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                // TAB 0: OVERVIEW
+                ScrollView {
+                    id: overviewScroll
+                    objectName: "overviewScroll"
+                    anchors.fill: parent
+                    clip: true
+                    contentWidth: availableWidth
+                    visible: root.activeTab === 0
+                    opacity: root.activeTab === 0 ? 1.0 : 0.0
+                    Behavior on opacity {
+                        enabled: !root.reduceMotion
+                        NumberAnimation { duration: root.animMs; easing.type: Easing.OutCubic }
+                    }
+
+                    ColumnLayout {
+                        width: Math.max(300, Math.min(overviewScroll.availableWidth - 48, 660))
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 12
+
+                        // Hero Logo + Wordmark + Release Version
+                        Item {
+                            implicitHeight: heroCol.implicitHeight + 28
+                            Layout.fillWidth: true
+
+                            Column {
+                                id: heroCol
+                                anchors.centerIn: parent
+                                spacing: 6
+
+                                Image {
+                                    width: 64
+                                    height: 64
+                                    sourceSize: Qt.size(128, 128)
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                    source: "image://tinexus/tinexus-logo"
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    Accessible.ignored: true
+                                }
+
+                                Image {
+                                    width: 176
+                                    height: 38
+                                    sourceSize: Qt.size(352, 76)
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                    source: root.isDark
+                                            ? "image://tinexus/tinexus-wordmark-dark"
+                                            : "image://tinexus/tinexus-wordmark-light"
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    Accessible.name: qsTr("Tinexus OS")
+                                }
+
+                                Row {
+                                    spacing: 8
+                                    anchors.horizontalCenter: parent.horizontalCenter
+
+                                    Text {
+                                        text: (typeof bridge !== "undefined") ? bridge.releaseSummary : qsTr("Unknown")
+                                        textFormat: Text.PlainText
+                                        color: root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(11)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    ActionButton {
+                                        objectName: "copyVersionBtn"
+                                        text: qsTr("Copy")
+                                        iconName: "edit-copy-symbolic"
+                                        compact: true
+                                        onClicked: if (typeof bridge !== "undefined") bridge.copyVersionString()
+                                    }
+                                }
+                            }
+                        }
+
+                        SectionHeader { title: qsTr("This Computer") }
+
+                        AboutCard {
+                            Layout.fillWidth: true
+                            implicitHeight: sysCol.implicitHeight
+
+                            ColumnLayout {
+                                id: sysCol
+                                anchors.fill: parent
+                                spacing: 0
+
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Device Name"); value: (typeof bridge !== "undefined") ? bridge.deviceHostname : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Operating System"); value: (typeof bridge !== "undefined") ? bridge.osTitle : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("OS Type"); value: (typeof bridge !== "undefined") ? (bridge.osType + " (" + bridge.osArch + ")") : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Kernel"); value: (typeof bridge !== "undefined") ? bridge.kernelVersion : ""; mono: true }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Windowing System"); value: (typeof bridge !== "undefined") ? bridge.windowingSystem : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Compositor"); value: (typeof bridge !== "undefined") ? bridge.compositorInfo : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Hardware Model"); value: (typeof bridge !== "undefined") ? bridge.hardwareModel : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Virtualization"); value: (typeof bridge !== "undefined") ? bridge.virtualization : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("License"); value: (typeof bridge !== "undefined") ? bridge.licenseSummary : ""; showDivider: false }
+                            }
+                        }
+
+                        SectionHeader {
+                            title: qsTr("Processor")
+                            actionText: qsTr("Copy")
+                            actionObjectName: "copyProcessorBtn"
+                            onActionClicked: if (typeof bridge !== "undefined") bridge.copyProcessorDetails()
+                        }
+
+                        AboutCard {
+                            Layout.fillWidth: true
+                            implicitHeight: cpuCol.implicitHeight
+
+                            ColumnLayout {
+                                id: cpuCol
+                                anchors.fill: parent
+                                spacing: 0
+
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Model"); value: (typeof bridge !== "undefined") ? bridge.cpuDisplayName : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Cores & Threads"); value: (typeof bridge !== "undefined") ? bridge.cpuTopologyText : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Frequency"); value: (typeof bridge !== "undefined") ? bridge.cpuFrequencyText : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Cache"); value: (typeof bridge !== "undefined") ? bridge.cpuCacheText : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Family / Stepping"); value: (typeof bridge !== "undefined") ? bridge.cpuSteppingText : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Microcode"); value: (typeof bridge !== "undefined") ? bridge.cpuMicrocodeText : ""; mono: true; showDivider: false }
+                            }
+                        }
+
+                        SectionHeader {
+                            title: qsTr("Hardware Summary")
+                            actionText: qsTr("Copy")
+                            actionObjectName: "copyHardwareBtn"
+                            onActionClicked: if (typeof bridge !== "undefined") bridge.copyHardwareDetails()
+                        }
+
+                        AboutCard {
+                            Layout.fillWidth: true
+                            implicitHeight: hwCol.implicitHeight
+
+                            ColumnLayout {
+                                id: hwCol
+                                anchors.fill: parent
+                                spacing: 0
+
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Memory"); value: (typeof bridge !== "undefined") ? bridge.memInfo : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Graphics"); value: (typeof bridge !== "undefined") ? bridge.graphicsInfo : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Display"); value: (typeof bridge !== "undefined") ? bridge.displaySummary : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Storage"); value: (typeof bridge !== "undefined") ? bridge.storageSummary : ""; showDivider: false }
+                            }
+                        }
+
+                        RowLayout {
+                            spacing: 10
+                            Layout.fillWidth: true
+                            Layout.topMargin: 4
+
+                            ActionButton {
+                                objectName: "copyReportBtn"
+                                text: qsTr("Copy Full Report")
+                                iconName: "edit-copy-symbolic"
+                                onClicked: if (typeof bridge !== "undefined") bridge.copySystemReport()
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            ActionButton {
+                                objectName: "softwareUpdateBtn"
+                                text: qsTr("Software Update…")
+                                onClicked: if (typeof bridge !== "undefined") bridge.launchSoftwareUpdate()
+                            }
+
+                            ActionButton {
+                                objectName: "systemReportBtn"
+                                text: qsTr("System Monitor…")
+                                primary: true
+                                onClicked: if (typeof bridge !== "undefined") bridge.launchSystemReport()
+                            }
+                        }
+
+                        Item { Layout.preferredHeight: 16 }
+                    }
+                }
+
+                // TAB 1: DISPLAY
+                ScrollView {
+                    id: displayScroll
+                    anchors.fill: parent
+                    clip: true
+                    contentWidth: availableWidth
+                    visible: root.activeTab === 1
+                    opacity: root.activeTab === 1 ? 1.0 : 0.0
+                    Behavior on opacity {
+                        enabled: !root.reduceMotion
+                        NumberAnimation { duration: root.animMs; easing.type: Easing.OutCubic }
+                    }
+
+                    ColumnLayout {
+                        width: Math.max(300, Math.min(displayScroll.availableWidth - 48, 660))
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 12
+
+                        Item { Layout.preferredHeight: 10 }
+
+                        AboutCard {
+                            cardPadding: 16
+                            implicitHeight: dispHeroRow.implicitHeight + 32
+                            Layout.fillWidth: true
+
+                            RowLayout {
+                                id: dispHeroRow
+                                anchors.fill: parent
+                                spacing: 14
+
+                                Rectangle {
+                                    radius: 10
+                                    color: root.acc.selected_tint
+                                    border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.35)
+                                    border.width: 1
+                                    Layout.preferredWidth: 46
+                                    Layout.preferredHeight: 46
+
+                                    Image {
+                                        anchors.centerIn: parent
+                                        width: 24
+                                        height: 24
+                                        sourceSize: Qt.size(48, 48)
+                                        fillMode: Image.PreserveAspectFit
+                                        source: "image://tinexus/video-display-symbolic?color=" + encodeURIComponent(root.acc.primary)
+                                        Accessible.ignored: true
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    spacing: 2
+                                    Layout.fillWidth: true
+
+                                    Text {
+                                        text: (typeof bridge !== "undefined") ? bridge.displayName : qsTr("Unknown")
+                                        textFormat: Text.PlainText
+                                        color: root.pal.textPrimary
+                                        font.pixelSize: Theme.sp(15)
+                                        font.weight: Font.DemiBold
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Text {
+                                        text: (typeof bridge !== "undefined") ? bridge.displaySummary : qsTr("Unknown")
+                                        textFormat: Text.PlainText
+                                        color: root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(12)
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+
+                        SectionHeader {
+                            title: qsTr("Display & Graphics")
+                            actionText: qsTr("Copy")
+                            actionObjectName: "copyDisplayBtn"
+                            onActionClicked: if (typeof bridge !== "undefined") bridge.copyDisplayDetails()
+                        }
+
+                        AboutCard {
+                            Layout.fillWidth: true
+                            implicitHeight: dispSpecsCol.implicitHeight
+
+                            ColumnLayout {
+                                id: dispSpecsCol
+                                anchors.fill: parent
+                                spacing: 0
+
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Connector"); value: (typeof bridge !== "undefined") ? bridge.displayName : ""; mono: true }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Resolution"); value: (typeof bridge !== "undefined") ? bridge.displayResolution : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Refresh Rate"); value: (typeof bridge !== "undefined") ? bridge.displayRefreshRate : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Display Scale"); value: (typeof bridge !== "undefined") ? bridge.displayScale : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Graphics"); value: (typeof bridge !== "undefined") ? bridge.graphicsInfo : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Renderer"); value: (typeof bridge !== "undefined") ? bridge.displayRenderer : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Compositor"); value: (typeof bridge !== "undefined") ? bridge.compositorInfo : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Windowing System"); value: (typeof bridge !== "undefined") ? bridge.windowingSystem : ""; showDivider: false }
+                            }
+                        }
+
+                        Item { Layout.preferredHeight: 16 }
+                    }
+                }
+
+                // TAB 2: STORAGE (Single honest Used vs Free bar)
+                ScrollView {
+                    id: storageScroll
+                    anchors.fill: parent
+                    clip: true
+                    contentWidth: availableWidth
+                    visible: root.activeTab === 2
+                    opacity: root.activeTab === 2 ? 1.0 : 0.0
+                    Behavior on opacity {
+                        enabled: !root.reduceMotion
+                        NumberAnimation { duration: root.animMs; easing.type: Easing.OutCubic }
+                    }
+
+                    ColumnLayout {
+                        width: Math.max(300, Math.min(storageScroll.availableWidth - 48, 660))
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 12
+
+                        Item { Layout.preferredHeight: 10 }
+
+                        AboutCard {
+                            cardPadding: 16
+                            implicitHeight: storHeroCol.implicitHeight + 32
+                            Layout.fillWidth: true
+
+                            ColumnLayout {
+                                id: storHeroCol
+                                anchors.fill: parent
+                                spacing: 10
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+
+                                    Text {
+                                        text: qsTr("Root Filesystem (/)")
+                                        textFormat: Text.PlainText
+                                        color: root.pal.textPrimary
+                                        font.pixelSize: Theme.sp(14)
+                                        font.weight: Font.DemiBold
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Text {
+                                        text: (typeof bridge !== "undefined") ? bridge.storageSummary : qsTr("Unknown")
+                                        textFormat: Text.PlainText
+                                        color: root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(12)
+                                    }
+                                }
+
+                                // Single honest Used / Available bar
+                                Rectangle {
+                                    id: storageBarTrack
+                                    radius: 6
+                                    color: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+                                    border.color: root.pal.borderHairline
+                                    border.width: 1
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 16
+
+                                    Rectangle {
+                                        x: 1
+                                        y: 1
+                                        height: parent.height - 2
+                                        width: (typeof bridge !== "undefined")
+                                               ? Math.max(0, Math.round((parent.width - 2) * Math.min(1.0, Math.max(0.0, bridge.storageUsedPct))))
+                                               : 0
+                                        radius: 5
+                                        color: (typeof bridge !== "undefined" && bridge.storageUsedPercent >= 90)
+                                               ? root.pal.error
+                                               : root.acc.primary
+
+                                        Behavior on width {
+                                            enabled: !root.reduceMotion
+                                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    spacing: 18
+
+                                    Row {
+                                        spacing: 6
+                                        Rectangle {
+                                            width: 9
+                                            height: 9
+                                            radius: 4.5
+                                            color: (typeof bridge !== "undefined" && bridge.storageUsedPercent >= 90)
+                                                   ? root.pal.error
+                                                   : root.acc.primary
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            text: qsTr("Used: %1").arg((typeof bridge !== "undefined") ? bridge.storageUsedText : qsTr("Unknown"))
+                                            textFormat: Text.PlainText
+                                            color: root.pal.textPrimary
+                                            font.pixelSize: Theme.sp(11)
+                                        }
+                                    }
+
+                                    Row {
+                                        spacing: 6
+                                        Rectangle {
+                                            width: 9
+                                            height: 9
+                                            radius: 4.5
+                                            color: root.isDark ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(0, 0, 0, 0.22)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            text: qsTr("Available: %1").arg((typeof bridge !== "undefined") ? bridge.storageFreeText : qsTr("Unknown"))
+                                            textFormat: Text.PlainText
+                                            color: root.pal.textSecondary
+                                            font.pixelSize: Theme.sp(11)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SectionHeader {
+                            title: qsTr("Volume Details")
+                            actionText: qsTr("Copy")
+                            actionObjectName: "copyStorageBtn"
+                            onActionClicked: if (typeof bridge !== "undefined") bridge.copyStorageDetails()
+                        }
+
+                        AboutCard {
+                            Layout.fillWidth: true
+                            implicitHeight: storSpecsCol.implicitHeight
+
+                            ColumnLayout {
+                                id: storSpecsCol
+                                anchors.fill: parent
+                                spacing: 0
+
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Mount Point"); value: (typeof bridge !== "undefined") ? bridge.storageMount : "/"; mono: true }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Device"); value: (typeof bridge !== "undefined") ? bridge.storageDevice : ""; mono: true }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Filesystem"); value: (typeof bridge !== "undefined") ? bridge.storageFsType : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Capacity"); value: (typeof bridge !== "undefined") ? bridge.storageTotalText : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Used"); value: (typeof bridge !== "undefined") ? bridge.storageUsedText : "" }
+                                SpecRow { Layout.fillWidth: true; label: qsTr("Available"); value: (typeof bridge !== "undefined") ? bridge.storageFreeText : ""; showDivider: false }
+                            }
+                        }
+
+                        Item { Layout.preferredHeight: 16 }
+                    }
+                }
+
+                // TAB 3: SERVICES
+                ScrollView {
+                    id: servicesScroll
+                    anchors.fill: parent
+                    clip: true
+                    contentWidth: availableWidth
+                    visible: root.activeTab === 3
+                    opacity: root.activeTab === 3 ? 1.0 : 0.0
+                    Behavior on opacity {
+                        enabled: !root.reduceMotion
+                        NumberAnimation { duration: root.animMs; easing.type: Easing.OutCubic }
+                    }
+
+                    ColumnLayout {
+                        width: Math.max(300, Math.min(servicesScroll.availableWidth - 48, 660))
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 12
+
+                        Item { Layout.preferredHeight: 10 }
+
+                        SectionHeader {
+                            title: qsTr("Supervised Services (%1 / %2 active)")
+                                .arg((typeof bridge !== "undefined") ? bridge.activeServicesCount : 0)
+                                .arg((typeof bridge !== "undefined") ? bridge.totalServicesCount : 0)
+                            actionText: qsTr("Refresh")
+                            actionIcon: "view-refresh-symbolic"
+                            actionObjectName: "servicesRefreshBtn"
+                            onActionClicked: if (typeof bridge !== "undefined") bridge.refreshDynamic()
+                        }
+
+                        AboutCard {
+                            Layout.fillWidth: true
+                            implicitHeight: svcCol.implicitHeight
+
+                            ColumnLayout {
+                                id: svcCol
+                                anchors.fill: parent
+                                spacing: 0
+
+                                Text {
+                                    visible: (typeof bridge === "undefined") || bridge.services.length === 0
+                                    text: (typeof bridge !== "undefined" && bridge.isLoading)
+                                          ? qsTr("Loading services…")
+                                          : qsTr("No service data available.")
+                                    textFormat: Text.PlainText
+                                    color: root.pal.textSecondary
+                                    font.pixelSize: Theme.sp(12)
+                                    Layout.margins: 16
+                                }
+
+                                Repeater {
+                                    model: (typeof bridge !== "undefined") ? bridge.services : []
+
+                                    Item {
+                                        id: svcRow
+                                        required property var modelData
+                                        required property int index
+                                        implicitHeight: Math.max(Math.round(48 * Math.max(1.0, Theme.fontScale * 0.94)), svcRowLayout.implicitHeight + 14)
+                                        Layout.fillWidth: true
+
+                                        RowLayout {
+                                            id: svcRowLayout
+                                            anchors {
+                                                fill: parent
+                                                leftMargin: 16
+                                                rightMargin: 16
+                                                topMargin: 6
+                                                bottomMargin: 6
+                                            }
+                                            spacing: 12
+
+                                            Rectangle {
+                                                radius: 4.5
+                                                color: svcRow.modelData.active ? root.pal.success : root.pal.textDisabled
+                                                Layout.preferredWidth: 9
+                                                Layout.preferredHeight: 9
+                                                Layout.alignment: Qt.AlignVCenter
+                                            }
+
+                                            ColumnLayout {
+                                                spacing: 1
+                                                Layout.fillWidth: true
+
+                                                Text {
+                                                    text: svcRow.modelData.name
+                                                    textFormat: Text.PlainText
+                                                    color: root.pal.textPrimary
+                                                    font.pixelSize: Theme.sp(12)
+                                                    font.weight: Font.DemiBold
+                                                    Layout.fillWidth: true
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Text {
+                                                    text: svcRow.modelData.role
+                                                    textFormat: Text.PlainText
+                                                    color: root.pal.textSecondary
+                                                    font.pixelSize: Theme.sp(11)
+                                                    Layout.fillWidth: true
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            Text {
+                                                text: svcRow.modelData.pidText
+                                                textFormat: Text.PlainText
+                                                color: root.pal.textSecondary
+                                                font.pixelSize: Theme.sp(11)
+                                                font.family: "monospace"
+                                            }
+
+                                            Text {
+                                                text: svcRow.modelData.status
+                                                textFormat: Text.PlainText
+                                                color: svcRow.modelData.active ? root.pal.success : root.pal.textSecondary
+                                                font.pixelSize: Theme.sp(11)
+                                                font.weight: Font.DemiBold
+                                                Layout.preferredWidth: 68
+                                                horizontalAlignment: Text.AlignRight
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            anchors {
+                                                left: parent.left
+                                                leftMargin: 37
+                                                right: parent.right
+                                                bottom: parent.bottom
+                                            }
+                                            height: 1
+                                            color: root.pal.borderSubtle
+                                            visible: (typeof bridge !== "undefined") && svcRow.index < bridge.services.length - 1
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Item { Layout.preferredHeight: 16 }
+                    }
+                }
+
+                // TAB 4: SUPPORT
+                ScrollView {
+                    id: supportScroll
+                    anchors.fill: parent
+                    clip: true
+                    contentWidth: availableWidth
+                    visible: root.activeTab === 4
+                    opacity: root.activeTab === 4 ? 1.0 : 0.0
+                    Behavior on opacity {
+                        enabled: !root.reduceMotion
+                        NumberAnimation { duration: root.animMs; easing.type: Easing.OutCubic }
+                    }
+
+                    ColumnLayout {
+                        width: Math.max(300, Math.min(supportScroll.availableWidth - 48, 660))
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 12
+
+                        Item { Layout.preferredHeight: 10 }
+
+                        SectionHeader { title: qsTr("Documentation & Source") }
+
+                        AboutCard {
+                            Layout.fillWidth: true
+                            implicitHeight: supCol.implicitHeight
+
+                            ColumnLayout {
+                                id: supCol
+                                anchors.fill: parent
+                                spacing: 0
+
+                                readonly property var supportItems: [
+                                    { label: qsTr("System Architecture"), value: "docs/ARCHITECTURE.md" },
+                                    { label: qsTr("Component Inventory"), value: "docs/COMPONENTS.md" },
+                                    { label: qsTr("Building & Packaging"), value: "docs/BUILDING.md" },
+                                    { label: qsTr("Third-Party Licenses"), value: "docs/THIRD_PARTY_LICENSES.md" },
+                                    { label: qsTr("Known Issues"), value: "docs/KNOWN_ISSUES.md" },
+                                    { label: qsTr("Source Repository"), value: "github.com/itzabhishekgour/tinexus-os" },
+                                    { label: qsTr("Project Licenses"), value: "GPL-2.0-or-later (Core & Apps) • Apache-2.0 (Common & SDK)" }
+                                ]
+
+                                Repeater {
+                                    model: supCol.supportItems
+
+                                    SpecRow {
+                                        required property var modelData
+                                        required property int index
+                                        label: modelData.label
+                                        value: modelData.value
+                                        mono: modelData.value.indexOf("docs/") === 0 || modelData.value.indexOf("github.com/") === 0
+                                        showDivider: index < supCol.supportItems.length - 1
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            spacing: 10
+                            Layout.fillWidth: true
+                            Layout.topMargin: 4
+
+                            Item { Layout.fillWidth: true }
+
+                            ActionButton {
+                                objectName: "supportCopyReportBtn"
+                                text: qsTr("Copy Full Report")
+                                iconName: "edit-copy-symbolic"
+                                onClicked: if (typeof bridge !== "undefined") bridge.copySystemReport()
+                            }
+
+                            ActionButton {
+                                objectName: "supportSystemMonitorBtn"
+                                text: qsTr("System Monitor…")
+                                primary: true
+                                onClicked: if (typeof bridge !== "undefined") bridge.launchSystemReport()
+                            }
+                        }
+
+                        Item { Layout.preferredHeight: 16 }
+                    }
+                }
+
+                // Floating Toast Feedback Pill
+                Rectangle {
+                    id: toastPill
+                    visible: root.toastText.length > 0
+                    anchors {
+                        horizontalCenter: parent.horizontalCenter
+                        bottom: parent.bottom
+                        bottomMargin: 16
+                    }
+                    width: toastLbl.implicitWidth + 28
+                    height: 32
+                    radius: 16
+                    color: root.isDark ? "#2C2B27" : "#FFFFFF"
+                    border.color: root.pal.borderHairline
+                    border.width: 1
+
+                    Text {
+                        id: toastLbl
+                        anchors.centerIn: parent
+                        text: root.toastText
+                        textFormat: Text.PlainText
+                        color: root.pal.textPrimary
+                        font.pixelSize: Theme.sp(12)
+                        font.weight: Font.Medium
+                    }
+                }
+            }
+
+            // ── Bottom Footer (zero third-party trademarks) ───────────────
+            Rectangle {
+                color: root.isDark ? "#131210" : root.pal.bgSidebar
+                Layout.fillWidth: true
+                Layout.preferredHeight: 28
+
+                Rectangle {
+                    anchors {
+                        left: parent.left
+                        right: parent.right
+                        top: parent.top
+                    }
+                    height: 1
+                    color: root.pal.borderHairline
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: qsTr("Tinexus OS (Aura) • Independent Linux Desktop Platform")
+                    textFormat: Text.PlainText
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(11)
+                }
+            }
+        }
     }
 }
