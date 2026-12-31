@@ -107,6 +107,33 @@ target_link_libraries(unit_test_lock_state_machine PRIVATE
 
 add_test(NAME unit_test_lock_state_machine COMMAND unit_test_lock_state_machine)
 
+add_executable(unit_test_gesture_logic
+    unit/test_gesture_logic.cpp
+)
+
+target_include_directories(unit_test_gesture_logic PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/include
+)
+
+target_link_libraries(unit_test_gesture_logic PRIVATE
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_gesture_logic COMMAND unit_test_gesture_logic)
+
+add_executable(unit_test_desktop_actions
+    unit/test_desktop_actions.cpp
+)
+
+target_link_libraries(unit_test_desktop_actions PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_desktop_actions COMMAND unit_test_desktop_actions)
+
 add_executable(unit_test_lock_key_state
     unit/test_lock_key_state.cpp
 )
@@ -1600,6 +1627,11 @@ if(Python3_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_modal_dialog_foreign.py)
     set_tests_properties(integration_test_modal_dialog_foreign PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+    )
+    add_test(NAME integration_test_gestures_and_restore
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_gestures_and_restore.py)
+    set_tests_properties(integration_test_gestures_and_restore PROPERTIES
+        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp;TINEXUS_SETTINGS_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-settings-ui"
     )
     add_test(NAME integration_test_wayland_unique_globals
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_wayland_unique_globals.py)
