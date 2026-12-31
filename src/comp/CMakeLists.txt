@@ -14,6 +14,7 @@ add_executable(tinexus-comp
     server/global_registry.cpp
     server/surface_tree.cpp
     backend/wlroots_backend.cpp
+    backend/wlroots_session_lock.cpp
     backend/wlroots_lifecycle.cpp
     backend/wlroots_input.cpp
     backend/wlroots_xdg_shell.cpp
@@ -112,7 +113,8 @@ set_source_files_properties(backend/wlroots_backend.cpp
     backend/wlroots_layer_shell.cpp
     backend/wlroots_xdg_shell.cpp
     backend/wlroots_input.cpp
-    backend/wlroots_lifecycle.cpp PROPERTIES
+    backend/wlroots_lifecycle.cpp
+    backend/wlroots_session_lock.cpp PROPERTIES
     COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-double-promotion;-Wno-extra"
 )
 
