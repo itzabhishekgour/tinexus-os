@@ -23,8 +23,10 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThreadPool>
+#include <QTimeZone>
 #include <QTimer>
 #include <QUrl>
+#include <QWheelEvent>
 #include <QtTest/QtTest>
 
 #include <atomic>
@@ -33,6 +35,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -258,6 +262,286 @@ private slots:
         QVERIFY(bridge.createNewFileIn(QString::fromStdString(sub.string()), QStringLiteral("nested.txt")));
         QVERIFY(fs::exists(sub / "nested.txt"));
         QVERIFY(!fs::exists(root / "nested.txt"));
+    }
+
+    void testColumnViewSymlinkCycleGuard() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path binDir = root / "real_bin";
+        const fs::path otherDir = root / "other";
+        fs::create_directories(binDir);
+        fs::create_directories(otherDir);
+        writeBytes(otherDir / "hello.txt", "hi");
+        fs::create_directory_symlink(binDir, root / "bin");
+        fs::create_directory_symlink(".", binDir / "X11");
+        fs::create_directory_symlink(root, binDir / "to_root");
+        fs::create_directory_symlink(otherDir, binDir / "to_other");
+
+        FilesBridge bridge(QString::fromStdString(root.string()));
+        bridge.setViewMode(2); // Column View
+
+        auto findRow = [&](int colIdx, const QString& name) -> int {
+            const QVariantList items = bridge.columnItemsAt(colIdx);
+            for (int i = 0; i < items.size(); ++i) {
+                if (items[i].toMap().value(QStringLiteral("name")).toString() == name) {
+                    return i;
+                }
+            }
+            return -1;
+        };
+
+        // 1. Non-loop symlink to sibling folder (root/bin -> root/real_bin) MUST still open normally.
+        const int binRow = findRow(0, QStringLiteral("bin"));
+        QVERIFY(binRow >= 0);
+        bridge.selectColumnItem(0, binRow);
+        QCOMPARE(bridge.columnsData().size(), 2);
+
+        // 2. Self-referencing symlink (real_bin/X11 -> .) MUST NOT append a duplicate column.
+        const int x11Row = findRow(1, QStringLiteral("X11"));
+        QVERIFY(x11Row >= 0);
+        bridge.selectColumnItem(1, x11Row);
+        QCOMPARE(bridge.columnsData().size(), 2);
+        QCOMPARE(bridge.getColumnSelectedIndex(1), x11Row);
+
+        // 3. Ancestor symlink (real_bin/to_root -> root) MUST NOT append a cyclic column.
+        const int rootRow = findRow(1, QStringLiteral("to_root"));
+        QVERIFY(rootRow >= 0);
+        bridge.selectColumnItem(1, rootRow);
+        QCOMPARE(bridge.columnsData().size(), 2);
+
+        // 4. Non-loop symlink inside col 1 (real_bin/to_other -> other) MUST open col 2 normally.
+        const int otherRow = findRow(1, QStringLiteral("to_other"));
+        QVERIFY(otherRow >= 0);
+        bridge.selectColumnItem(1, otherRow);
+        QCOMPARE(bridge.columnsData().size(), 3);
+        QVERIFY(findRow(2, QStringLiteral("hello.txt")) >= 0);
+    }
+
+    void testSymlinkDetailsAndInspectorLabels() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path filePath = root / "visible.txt";
+        const fs::path hiddenPath = root / ".hidden.txt";
+        const fs::path x11Link = root / "X11";
+        writeBytes(filePath, "hello");
+        writeBytes(hiddenPath, "secret");
+        fs::create_directory_symlink(".", x11Link);
+
+        // Give the symlink a distinct past mtime (2020-01-15 12:00:00 UTC) so we
+        // prove getFileDetails() reads the link's own timestamp via lstat, not root's.
+        const QDateTime linkDt(QDate(2020, 1, 15), QTime(12, 0, 0), QTimeZone::UTC);
+        struct timespec ts[2] {};
+        ts[0].tv_sec = linkDt.toSecsSinceEpoch();
+        ts[1].tv_sec = linkDt.toSecsSinceEpoch();
+        QCOMPARE(::utimensat(AT_FDCWD, x11Link.c_str(), ts, AT_SYMLINK_NOFOLLOW), 0);
+
+        FilesBridge bridge(tmp.path());
+        const QString x11QStr = QString::fromStdString(x11Link.string());
+        const QString expectedMod = linkDt.toLocalTime().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
+
+        // Ensure hidden files toggle starts off so we can test both states.
+        if (bridge.showHiddenFiles()) bridge.toggleHiddenFiles();
+
+        const QVariantMap linkDet = bridge.getFileDetails(x11QStr);
+        QCOMPARE(linkDet.value(QStringLiteral("isSymLink")).toBool(), true);
+        QCOMPARE(linkDet.value(QStringLiteral("isDir")).toBool(), true);
+        QCOMPARE(linkDet.value(QStringLiteral("symLinkTarget")).toString(), QFileInfo(tmp.path()).canonicalFilePath());
+        QCOMPARE(linkDet.value(QStringLiteral("fullPath")).toString(), QFileInfo(x11QStr).absoluteFilePath());
+        QVERIFY(linkDet.value(QStringLiteral("permissions")).toString().startsWith(QLatin1Char('l')));
+        QCOMPARE(linkDet.value(QStringLiteral("modified")).toString(), expectedMod);
+        QCOMPARE(linkDet.value(QStringLiteral("sizeStr")).toString(), QStringLiteral("2 items"));
+
+        // Folder entry row in List/Grid model must use "--" instead of an em-dash.
+        const int x11Idx = bridge.fileModel()->indexOfPath(x11QStr);
+        QVERIFY(x11Idx >= 0);
+        const QVariantMap x11Row = bridge.fileModel()->get(x11Idx);
+        QCOMPARE(x11Row.value(QStringLiteral("sizeStr")).toString(), QStringLiteral("--"));
+        QCOMPARE(x11Row.value(QStringLiteral("isSymLink")).toBool(), true);
+
+        // When hidden files are enabled, folder item count must include dotfiles.
+        bridge.toggleHiddenFiles();
+        QCOMPARE(bridge.getFileDetails(x11QStr).value(QStringLiteral("sizeStr")).toString(), QStringLiteral("3 items"));
+        bridge.toggleHiddenFiles();
+
+        // Regular file keeps normal byte size formatting and "-" permission prefix.
+        const QVariantMap fileDet = bridge.getFileDetails(QString::fromStdString(filePath.string()));
+        QCOMPARE(fileDet.value(QStringLiteral("isSymLink")).toBool(), false);
+        QCOMPARE(fileDet.value(QStringLiteral("isDir")).toBool(), false);
+        QVERIFY(fileDet.value(QStringLiteral("permissions")).toString().startsWith(QLatin1Char('-')));
+        QCOMPARE(fileDet.value(QStringLiteral("sizeStr")).toString(), QStringLiteral("5 B"));
+
+        // Verify Inspector QML labels & symlink badge rendering for both X11 and visible.txt.
+        bridge.setViewMode(0);
+        if (!bridge.previewVisible()) bridge.togglePreview();
+        bridge.selectItem(x11QStr);
+
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(win != nullptr);
+        win->show();
+        QTest::qWait(120);
+
+        auto collectTexts = [&](QQuickItem* rootItem) {
+            QStringList texts;
+            std::vector<QQuickItem*> stack{rootItem};
+            while (!stack.empty()) {
+                QQuickItem* it = stack.back();
+                stack.pop_back();
+                if (!it || !it->isVisible()) continue;
+                const QVariant tv = it->property("text");
+                if (tv.isValid() && tv.typeId() == QMetaType::QString) {
+                    texts.append(tv.toString());
+                }
+                for (QQuickItem* ch : it->childItems()) stack.push_back(ch);
+            }
+            return texts;
+        };
+
+        const QStringList x11Texts = collectTexts(win->contentItem());
+        QVERIFY2(x11Texts.contains(QStringLiteral("Folder (Link)")), qPrintable(x11Texts.join(QStringLiteral(" | "))));
+        QVERIFY2(x11Texts.contains(QStringLiteral("Target")), qPrintable(x11Texts.join(QStringLiteral(" | "))));
+        QVERIFY2(x11Texts.contains(QStringLiteral("Contents")), qPrintable(x11Texts.join(QStringLiteral(" | "))));
+        QVERIFY2(x11Texts.contains(QFileInfo(tmp.path()).canonicalFilePath()), qPrintable(x11Texts.join(QStringLiteral(" | "))));
+
+        // Verify at least 2 visible symlink-badge Images loaded Ready (Grid icon + Inspector icon).
+        int readyBadges = 0;
+        std::vector<QQuickItem*> stack{win->contentItem()};
+        while (!stack.empty()) {
+            QQuickItem* it = stack.back();
+            stack.pop_back();
+            if (!it || !it->isVisible()) continue;
+            const QVariant src = it->property("source");
+            if (src.isValid() && src.toString().contains(QStringLiteral("symlink-badge"))) {
+                const QVariant st = it->property("status");
+                if (st.isValid() && st.toInt() == 1 /* Image.Ready */) {
+                    ++readyBadges;
+                }
+            }
+            for (QQuickItem* ch : it->childItems()) stack.push_back(ch);
+        }
+        qInfo() << "Ready visible symlink-badge count for X11:" << readyBadges;
+        QVERIFY2(readyBadges >= 2, qPrintable(QStringLiteral("Expected >=2 ready symlink badges (grid+inspector), got %1").arg(readyBadges)));
+
+        // Switching to a regular file must restore "Size" and hide "Target".
+        bridge.selectItem(QString::fromStdString(filePath.string()));
+        QTest::qWait(80);
+        const QStringList fileTexts = collectTexts(win->contentItem());
+        QVERIFY(fileTexts.contains(QStringLiteral("Size")));
+        QVERIFY(!fileTexts.contains(QStringLiteral("Target")));
+    }
+
+    void testWheelScrollingAllViews() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        // Create enough files to exceed viewport height/width in all 4 views.
+        for (int i = 0; i < 80; ++i) {
+            writeBytes(root / ("item_" + std::to_string(100 + i) + ".txt"), "x");
+        }
+
+        FilesBridge bridge(tmp.path());
+        if (bridge.previewVisible()) bridge.togglePreview();
+
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(win != nullptr);
+        win->resize(1000, 620);
+        win->show();
+        QTest::qWait(150);
+
+        auto sendWheel = [&](QQuickItem* target, QPoint pixelDelta, QPoint angleDelta) {
+            const QPointF local(target->width() * 0.5, target->height() * 0.5);
+            const QPointF scenePos = target->mapToScene(local);
+            const QPointF globalPos = win->mapToGlobal(scenePos);
+            QWheelEvent ev(scenePos, globalPos, pixelDelta, angleDelta,
+                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(win, &ev);
+            QTest::qWait(60);
+        };
+
+        auto findFlickable = [&](const QString& classSubstr, bool horizontalOnly) -> QQuickItem* {
+            std::vector<QQuickItem*> stack{win->contentItem()};
+            QQuickItem* best = nullptr;
+            qreal bestOverflow = 0;
+            while (!stack.empty()) {
+                QQuickItem* it = stack.back();
+                stack.pop_back();
+                if (!it || !it->isVisible() || it->opacity() <= 0.1) continue;
+                const QString cls = QString::fromLatin1(it->metaObject()->className());
+                if (cls.contains(classSubstr)) {
+                    const qreal ch = it->property("contentHeight").toReal();
+                    const qreal cw = it->property("contentWidth").toReal();
+                    const qreal overflow = horizontalOnly ? (cw - it->width()) : (ch - it->height());
+                    if (overflow > bestOverflow) {
+                        bestOverflow = overflow;
+                        best = it;
+                    }
+                }
+                for (QQuickItem* ch : it->childItems()) stack.push_back(ch);
+            }
+            return best;
+        };
+
+        // 1. Grid View: vertical wheel (mouse angleDelta AND touchpad pixelDelta).
+        bridge.setViewMode(0);
+        QTest::qWait(150);
+        QQuickItem* grid = findFlickable(QStringLiteral("QQuickGridView"), false);
+        QVERIFY2(grid != nullptr, "Visible overflowing GridView not found");
+        const qreal g0 = grid->property("contentY").toReal();
+        sendWheel(grid, QPoint(0, 0), QPoint(0, -120));
+        const qreal g1 = grid->property("contentY").toReal();
+        QVERIFY2(g1 > g0, qPrintable(QStringLiteral("Grid mouse wheel did not scroll: %1 -> %2").arg(g0).arg(g1)));
+        sendWheel(grid, QPoint(0, -80), QPoint(0, -80));
+        const qreal g2 = grid->property("contentY").toReal();
+        QVERIFY2(g2 > g1, qPrintable(QStringLiteral("Grid touchpad pixelDelta did not scroll: %1 -> %2").arg(g1).arg(g2)));
+
+        // 2. List View: vertical wheel over list row.
+        bridge.setViewMode(1);
+        QTest::qWait(150);
+        QQuickItem* list = findFlickable(QStringLiteral("QQuickListView"), false);
+        QVERIFY2(list != nullptr, "Visible overflowing ListView not found");
+        const qreal l0 = list->property("contentY").toReal();
+        sendWheel(list, QPoint(0, 0), QPoint(0, -120));
+        const qreal l1 = list->property("contentY").toReal();
+        QVERIFY2(l1 > l0, qPrintable(QStringLiteral("List mouse wheel did not scroll: %1 -> %2").arg(l0).arg(l1)));
+
+        // 3. Column View: vertical wheel inside first column.
+        bridge.setViewMode(2);
+        QTest::qWait(150);
+        QQuickItem* colList = findFlickable(QStringLiteral("QQuickListView"), false);
+        QVERIFY2(colList != nullptr, "Visible overflowing Column ListView not found");
+        const qreal c0 = colList->property("contentY").toReal();
+        sendWheel(colList, QPoint(0, 0), QPoint(0, -120));
+        const qreal c1 = colList->property("contentY").toReal();
+        QVERIFY2(c1 > c0, qPrintable(QStringLiteral("Column mouse wheel did not scroll: %1 -> %2").arg(c0).arg(c1)));
+
+        // 4. Gallery View: vertical wheel scrolls horizontal thumbnail strip.
+        bridge.setViewMode(3);
+        QTest::qWait(150);
+        QQuickItem* gal = findFlickable(QStringLiteral("QQuickListView"), true);
+        QVERIFY2(gal != nullptr, "Visible overflowing Gallery ListView not found");
+        const qreal x0 = gal->property("contentX").toReal();
+        sendWheel(gal, QPoint(0, 0), QPoint(0, -120));
+        const qreal x1 = gal->property("contentX").toReal();
+        QVERIFY2(x1 > x0, qPrintable(QStringLiteral("Gallery wheel did not scroll horizontally: %1 -> %2").arg(x0).arg(x1)));
     }
 
     void testH16H17_GalleryAndFileUrlEncoding() {

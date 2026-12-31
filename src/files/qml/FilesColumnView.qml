@@ -62,6 +62,24 @@ RowLayout {
             syncColumnIndexModel();
         }
 
+        WheelHandler {
+            target: null
+            blocking: true
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: function(event) {
+                var flick = colScrollView.contentItem;
+                if (columnsRoot.viewportArea && columnsRoot.viewportArea.handleRubberWheel(colScrollView, event.x, event.y, event)) {
+                    event.accepted = true;
+                    return;
+                }
+                if (columnsRoot.viewportArea && flick) {
+                    event.accepted = columnsRoot.viewportArea.scrollFlickableByWheel(flick, event, "horizontal-only");
+                } else {
+                    event.accepted = false;
+                }
+            }
+        }
+
         MouseArea {
             id: colOuterBgMouse
             anchors.fill: parent
@@ -151,6 +169,29 @@ RowLayout {
                         reuseItems: true
                         model: typeof bridge !== "undefined" ? bridge.columnModelAt(colWrap.colIdx) : null
                         boundsBehavior: Flickable.StopAtBounds
+
+                        WheelHandler {
+                            target: null
+                            blocking: true
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onWheel: function(event) {
+                                if (columnsRoot.viewportArea && columnsRoot.viewportArea.handleRubberWheel(colList, event.x, event.y, event)) {
+                                    event.accepted = true;
+                                    return;
+                                }
+                                var dy = (event.pixelDelta && event.pixelDelta.y !== 0) ? event.pixelDelta.y : event.angleDelta.y;
+                                var dx = (event.pixelDelta && event.pixelDelta.x !== 0) ? event.pixelDelta.x : event.angleDelta.x;
+                                if (Math.abs(dx) > Math.abs(dy)) {
+                                    event.accepted = false;
+                                    return;
+                                }
+                                if (columnsRoot.viewportArea) {
+                                    event.accepted = columnsRoot.viewportArea.scrollFlickableByWheel(colList, event, "vertical");
+                                } else {
+                                    event.accepted = false;
+                                }
+                            }
+                        }
 
                         MouseArea {
                             id: colEmptyMouse
@@ -278,6 +319,7 @@ RowLayout {
                             }
 
                             RowLayout {
+                                visible: !colItemRect.pooled
                                 anchors.fill: parent
                                 anchors.leftMargin: 8
                                 anchors.rightMargin: 6
