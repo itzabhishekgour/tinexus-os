@@ -95,6 +95,7 @@ public:
     Q_INVOKABLE void restartShell();
     Q_INVOKABLE void openNewWindow();
     Q_INVOKABLE void setWorkingDirectory(const QString& dir);
+    Q_INVOKABLE void prepareNextTabDir(const QString& dir);
     Q_INVOKABLE void search(const QString& query, bool caseSensitive);
     Q_INVOKABLE void nextSearchMatch();
     Q_INVOKABLE void prevSearchMatch();

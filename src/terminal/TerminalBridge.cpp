@@ -31,6 +31,10 @@ QString& defaultWorkingDirStorage() {
     static QString s_defaultWorkingDir;
     return s_defaultWorkingDir;
 }
+QString& pendingNextTabDirStorage() {
+    static QString s_pendingNextTabDir;
+    return s_pendingNextTabDir;
+}
 QStringList& initialExecArgvStorage() {
     static QStringList s_initialExecArgv;
     return s_initialExecArgv;
@@ -150,6 +154,11 @@ TerminalBridge::TerminalBridge(QObject* parent)
     m_emulator->set_theme_colors(m_darkMode);
     m_currentDir = defaultWorkingDirectory().isEmpty() ? QDir::homePath() : defaultWorkingDirectory();
 
+    const QString initCwd = !pendingNextTabDirStorage().isEmpty()
+                                ? pendingNextTabDirStorage()
+                                : defaultWorkingDirectory();
+    pendingNextTabDirStorage().clear();
+
     const QStringList initArgv = initialExecCommand();
     if (!initArgv.isEmpty()) {
         std::string prog = initArgv.first().toStdString();
@@ -158,8 +167,8 @@ TerminalBridge::TerminalBridge(QObject* parent)
         for (int i = 1; i < initArgv.size(); ++i) {
             execArgs.push_back(initArgv.at(i).toStdString());
         }
-        std::string cwd = defaultWorkingDirectory().toUtf8().toStdString();
-        if (!cwd.empty() && !QFileInfo(defaultWorkingDirectory()).isDir()) cwd.clear();
+        std::string cwd = initCwd.toUtf8().toStdString();
+        if (!cwd.empty() && !QFileInfo(initCwd).isDir()) cwd.clear();
         if (m_pty.spawn(prog, execArgs, static_cast<uint16_t>(m_cols), static_cast<uint16_t>(m_rows), cwd)) {
             m_shellRunning = true;
             m_exitCode = -1;
@@ -169,10 +178,13 @@ TerminalBridge::TerminalBridge(QObject* parent)
             }
         } else {
             tinexus::log::warn("[terminal] Failed to exec -e program '{}'; falling back to login shell", prog);
-            startShell(defaultShellPath(), defaultWorkingDirectory());
+            startShell(defaultShellPath(), initCwd);
         }
     } else {
-        startShell(defaultShellPath(), defaultWorkingDirectory());
+        startShell(defaultShellPath(), initCwd);
+    }
+    if (!initCwd.isEmpty() && QFileInfo(initCwd).isDir()) {
+        m_currentDir = initCwd;
     }
 
     const QString settingsFile = QString::fromStdString(tinexus::common::settings_toml_path());
@@ -338,6 +350,14 @@ void TerminalBridge::setWorkingDirectory(const QString& dir) {
     m_currentDir = dir;
     emit currentDirChanged();
     startShell(defaultShellPath(), dir);
+}
+
+void TerminalBridge::prepareNextTabDir(const QString& dir) {
+    if (!dir.isEmpty() && QFileInfo(dir).isDir()) {
+        pendingNextTabDirStorage() = dir;
+    } else {
+        pendingNextTabDirStorage().clear();
+    }
 }
 
 void TerminalBridge::search(const QString& query, bool caseSensitive) {

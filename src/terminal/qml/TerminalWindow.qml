@@ -68,10 +68,31 @@ Window {
         return -1;
     }
 
-    function createTab(workingDir) {
-        const obj = tabComponent.createObject(tabHost, {
-            initialDir: workingDir || ""
+    function ensureTabVisible(idx) {
+        Qt.callLater(function() {
+            if (!tabFlick || !tabBarRow || idx < 0) return;
+            const maxX = Math.max(0, tabFlick.contentWidth - tabFlick.width);
+            if (maxX <= 0) {
+                tabFlick.contentX = 0;
+                return;
+            }
+            const child = tabRepeater.itemAt(idx);
+            if (!child) return;
+            const left = child.x;
+            const right = child.x + child.width;
+            if (left < tabFlick.contentX) {
+                tabFlick.contentX = Math.max(0, left - 4);
+            } else if (right > tabFlick.contentX + tabFlick.width) {
+                tabFlick.contentX = Math.min(maxX, right - tabFlick.width + 4);
+            }
         });
+    }
+
+    function createTab(workingDir) {
+        if (root.activeBridge) {
+            root.activeBridge.prepareNextTabDir(workingDir || "");
+        }
+        const obj = tabComponent.createObject(tabHost, {});
         if (!obj) return;
         const next = root.tabs.slice();
         next.push(obj);
@@ -79,6 +100,7 @@ Window {
         root.activeTabIndex = next.length - 1;
         root.refreshTabsModel();
         root.syncFocusState();
+        root.ensureTabVisible(root.activeTabIndex);
         if (obj.canvas) {
             obj.canvas.forceActiveFocus();
         }
@@ -88,6 +110,7 @@ Window {
         if (idx < 0 || idx >= root.tabs.length) return;
         root.activeTabIndex = idx;
         root.syncFocusState();
+        root.ensureTabVisible(idx);
         if (root.searchOpen && searchInput.text.length > 0 && root.activeBridge) {
             root.activeBridge.search(searchInput.text, root.searchCaseSensitive);
         }
@@ -185,18 +208,11 @@ Window {
         id: tabComponent
         Item {
             id: tabItem
-            property string initialDir: ""
             readonly property bool isCurrent: root.activeTab === tabItem
             readonly property alias bridge: termBridge
             readonly property alias canvas: termCanvas
             anchors.fill: parent
             visible: tabItem.isCurrent
-
-            Component.onCompleted: {
-                if (tabItem.initialDir.length > 0) {
-                    termBridge.setWorkingDirectory(tabItem.initialDir);
-                }
-            }
 
             TerminalBridge {
                 id: termBridge
@@ -283,12 +299,12 @@ Window {
         borderWidth: windowFrame.isSharp ? 0 : 1
         Behavior on borderColor { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-        // Seamless Modern Header Bar (integrates tabs directly when 2+ tabs exist)
+        // Seamless Modern Header Bar (uses Theme.qml ssdTitleBg: warm stone in Light, warm charcoal in Dark)
         Rectangle {
             id: headerBar
             width: parent.width
             height: 40
-            color: root.multiTab ? root.pal.bgSidebar : Qt.rgba(root.pal.bgCanvas.r, root.pal.bgCanvas.g, root.pal.bgCanvas.b, 0.92)
+            color: root.pal.ssdTitleBg
             anchors.top: parent.top
 
             DragHandler {
@@ -328,109 +344,227 @@ Window {
                 }
             }
 
-            // Integrated Tab Strip (only visible with 2+ tabs)
-            Row {
-                id: tabBarRow
+            // Scrollable Integrated Tab Strip (only visible with 2+ tabs)
+            Item {
+                id: tabBarContainer
                 visible: root.multiTab
-                spacing: 4
+                height: 30
+                readonly property bool overflowing: tabFlick.contentWidth > tabFlick.width + 1
                 anchors {
                     left: parent.left
-                    leftMargin: 10
+                    leftMargin: 8
                     right: rightHeaderActions.left
-                    rightMargin: 8
+                    rightMargin: 6
                     verticalCenter: parent.verticalCenter
                 }
 
-                Repeater {
-                    model: tabsModel
-                    delegate: Rectangle {
-                        id: tabPill
-                        required property int tabIdx
-                        required property string tabTitle
-                        required property bool running
-                        readonly property bool isSel: tabPill.tabIdx === root.activeTabIndex
-                        readonly property real availW: Math.max(80, tabBarRow.width - (Math.max(1, root.tabs.length) - 1) * 4)
-                        width: Math.max(92, Math.min(220, availW / Math.max(1, root.tabs.length)))
-                        height: 28
-                        radius: 8
-                        color: tabPill.isSel
-                               ? root.pal.bgCanvas
-                               : (tabMouse.containsMouse ? root.pal.hoverFill : "transparent")
-                        border.color: tabPill.isSel ? root.pal.borderHairline : "transparent"
-                        border.width: tabPill.isSel ? 1 : 0
+                // Left scroll button (only when tabs overflow)
+                Rectangle {
+                    id: tabScrollLeftBtn
+                    visible: tabBarContainer.overflowing && tabFlick.contentX > 1
+                    width: 20
+                    height: 26
+                    radius: 6
+                    color: scrollLeftHover.containsMouse ? root.pal.hoverFill : "transparent"
+                    anchors {
+                        left: parent.left
+                        verticalCenter: parent.verticalCenter
+                    }
+                    z: 3
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Scroll tabs left"
 
-                        // Subtle active underline indicator
-                        Rectangle {
-                            visible: tabPill.isSel
-                            width: 18
-                            height: 2
-                            radius: 1
-                            color: root.acc.primary
-                            anchors {
-                                bottom: parent.bottom
-                                bottomMargin: 1
-                                horizontalCenter: parent.horizontalCenter
+                    Text {
+                        anchors.centerIn: parent
+                        text: "‹"
+                        color: root.pal.textSecondary
+                        font { family: "Inter"; pixelSize: 16 }
+                    }
+
+                    MouseArea {
+                        id: scrollLeftHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: tabFlick.contentX = Math.max(0, tabFlick.contentX - 180)
+                    }
+                }
+
+                Flickable {
+                    id: tabFlick
+                    clip: true
+                    flickableDirection: Flickable.HorizontalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+                    contentWidth: tabBarRow.implicitWidth
+                    contentHeight: height
+                    anchors {
+                        top: parent.top
+                        bottom: parent.bottom
+                        left: tabScrollLeftBtn.visible ? tabScrollLeftBtn.right : parent.left
+                        right: tabScrollRightBtn.visible ? tabScrollRightBtn.left : parent.right
+                        leftMargin: 2
+                        rightMargin: 2
+                    }
+
+                    Behavior on contentX {
+                        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                    }
+
+                    WheelHandler {
+                        target: null
+                        blocking: true
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: function(event) {
+                            const maxX = Math.max(0, tabFlick.contentWidth - tabFlick.width);
+                            if (maxX <= 0) {
+                                event.accepted = false;
+                                return;
+                            }
+                            const dy = (event.pixelDelta && event.pixelDelta.y !== 0)
+                                       ? event.pixelDelta.y
+                                       : (event.angleDelta ? event.angleDelta.y * 0.5 : 0);
+                            const dx = (event.pixelDelta && event.pixelDelta.x !== 0)
+                                       ? event.pixelDelta.x
+                                       : (event.angleDelta ? event.angleDelta.x * 0.5 : 0);
+                            const d = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+                            if (d !== 0) {
+                                tabFlick.contentX = Math.max(0, Math.min(maxX, tabFlick.contentX - d));
+                                event.accepted = true;
+                            } else {
+                                event.accepted = false;
                             }
                         }
+                    }
 
-                        Text {
-                            text: tabPill.tabTitle
-                            textFormat: Text.PlainText
-                            elide: Text.ElideMiddle
-                            color: tabPill.isSel ? root.pal.textPrimary : root.pal.textSecondary
-                            font {
-                                family: "Inter"
-                                pixelSize: 12
-                                weight: tabPill.isSel ? Font.Medium : Font.Normal
-                            }
-                            anchors {
-                                left: parent.left
-                                leftMargin: 10
-                                right: tabCloseBtn.left
-                                rightMargin: 4
-                                verticalCenter: parent.verticalCenter
+                    Row {
+                        id: tabBarRow
+                        spacing: 4
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        Repeater {
+                            id: tabRepeater
+                            model: tabsModel
+                            delegate: Rectangle {
+                                id: tabPill
+                                required property int tabIdx
+                                required property string tabTitle
+                                required property bool running
+                                readonly property bool isSel: tabPill.tabIdx === root.activeTabIndex
+                                readonly property real fitW: (tabFlick.width - (Math.max(1, root.tabs.length) - 1) * 4) / Math.max(1, root.tabs.length)
+                                width: Math.max(116, Math.min(200, fitW))
+                                height: 28
+                                radius: 8
+                                color: tabPill.isSel
+                                       ? root.pal.bgCanvas
+                                       : (tabMouse.containsMouse ? root.pal.hoverFill : "transparent")
+                                border.color: tabPill.isSel ? root.pal.borderHairline : "transparent"
+                                border.width: tabPill.isSel ? 1 : 0
+
+                                Rectangle {
+                                    visible: tabPill.isSel
+                                    width: 18
+                                    height: 2
+                                    radius: 1
+                                    color: root.acc.primary
+                                    anchors {
+                                        bottom: parent.bottom
+                                        bottomMargin: 1
+                                        horizontalCenter: parent.horizontalCenter
+                                    }
+                                }
+
+                                Text {
+                                    text: tabPill.tabTitle
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideMiddle
+                                    color: tabPill.isSel ? root.pal.textPrimary : root.pal.textSecondary
+                                    font {
+                                        family: "Inter"
+                                        pixelSize: 12
+                                        weight: tabPill.isSel ? Font.Medium : Font.Normal
+                                    }
+                                    anchors {
+                                        left: parent.left
+                                        leftMargin: 10
+                                        right: tabCloseBtn.left
+                                        rightMargin: 4
+                                        verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: tabMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.selectTab(tabPill.tabIdx)
+                                }
+
+                                Rectangle {
+                                    id: tabCloseBtn
+                                    width: 18
+                                    height: 18
+                                    radius: 9
+                                    visible: tabPill.isSel || tabMouse.containsMouse || closeTabMouse.containsMouse
+                                    color: closeTabMouse.containsMouse ? root.pal.hoverFill : "transparent"
+                                    z: 2
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: "Close tab"
+                                    anchors {
+                                        right: parent.right
+                                        rightMargin: 5
+                                        verticalCenter: parent.verticalCenter
+                                    }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "×"
+                                        color: root.pal.textSecondary
+                                        font { family: "Inter"; pixelSize: 13 }
+                                    }
+
+                                    MouseArea {
+                                        id: closeTabMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.closeTab(tabPill.tabIdx)
+                                    }
+                                }
                             }
                         }
+                    }
+                }
 
-                        MouseArea {
-                            id: tabMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.selectTab(tabPill.tabIdx)
-                        }
+                // Right scroll button (only when tabs overflow)
+                Rectangle {
+                    id: tabScrollRightBtn
+                    visible: tabBarContainer.overflowing && (tabFlick.contentX + tabFlick.width < tabFlick.contentWidth - 1)
+                    width: 20
+                    height: 26
+                    radius: 6
+                    color: scrollRightHover.containsMouse ? root.pal.hoverFill : "transparent"
+                    anchors {
+                        right: parent.right
+                        verticalCenter: parent.verticalCenter
+                    }
+                    z: 3
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Scroll tabs right"
 
-                        Rectangle {
-                            id: tabCloseBtn
-                            width: 18
-                            height: 18
-                            radius: 9
-                            visible: tabPill.isSel || tabMouse.containsMouse || closeTabMouse.containsMouse
-                            color: closeTabMouse.containsMouse ? root.pal.hoverFill : "transparent"
-                            z: 2
-                            Accessible.role: Accessible.Button
-                            Accessible.name: "Close tab"
-                            anchors {
-                                right: parent.right
-                                rightMargin: 5
-                                verticalCenter: parent.verticalCenter
-                            }
+                    Text {
+                        anchors.centerIn: parent
+                        text: "›"
+                        color: root.pal.textSecondary
+                        font { family: "Inter"; pixelSize: 16 }
+                    }
 
-                            Text {
-                                anchors.centerIn: parent
-                                text: "×"
-                                color: root.pal.textSecondary
-                                font { family: "Inter"; pixelSize: 13 }
-                            }
-
-                            MouseArea {
-                                id: closeTabMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.closeTab(tabPill.tabIdx)
-                            }
-                        }
+                    MouseArea {
+                        id: scrollRightHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: tabFlick.contentX = Math.min(Math.max(0, tabFlick.contentWidth - tabFlick.width), tabFlick.contentX + 180)
                     }
                 }
             }
@@ -651,7 +785,7 @@ Window {
                 width: 320
                 height: 38
                 radius: 11
-                color: root.pal.bgCard
+                color: root.isDark ? root.pal.bgCard : root.pal.bgSidebar
                 border.color: searchInput.activeFocus ? root.acc.primary : root.pal.borderHairline
                 border.width: 1
                 visible: root.searchOpen
@@ -844,7 +978,7 @@ Window {
                 width: jumpRow.implicitWidth + 22
                 height: 28
                 radius: 14
-                color: jumpHover.containsMouse ? root.pal.bgSidebar : root.pal.bgCard
+                color: jumpHover.containsMouse ? root.pal.hoverFill : (root.isDark ? root.pal.bgCard : root.pal.bgSidebar)
                 border.color: root.pal.borderHairline
                 border.width: 1
                 visible: root.activeBridge && root.activeBridge.scrollOffset > 0 && !root.shellExited
@@ -904,7 +1038,7 @@ Window {
                 width: 212
                 height: ctxCol.implicitHeight + 12
                 radius: 11
-                color: root.pal.bgCard
+                color: root.isDark ? root.pal.bgCard : root.pal.bgSidebar
                 border.color: root.pal.borderHairline
                 border.width: 1
                 visible: root.menuOpen
@@ -1021,7 +1155,7 @@ Window {
                 width: exitRow.implicitWidth + 24
                 height: 36
                 radius: 18
-                color: root.pal.bgCard
+                color: root.isDark ? root.pal.bgCard : root.pal.bgSidebar
                 border.color: Qt.rgba(root.pal.error.r, root.pal.error.g, root.pal.error.b, 0.50)
                 border.width: 1
                 opacity: (root.shellExited && root.activeBridge && root.activeBridge.exitCode > 0) ? 1.0 : 0.0
