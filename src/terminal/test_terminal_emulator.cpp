@@ -350,8 +350,17 @@ static void test_scrollback_wide_resize_default_bg() {
     const auto pastEndAbs = emu.get_cell_abs(0, 80);
     assert(pastEndAbs.attrs.default_fg);
     assert(pastEndAbs.attrs.default_bg);
+    // Also verify LIVE rows popped back from scrollback by libvterm's sb_popline_cb
+    // during maximize/resize (scroll_offset == 0): padded columns past old width MUST
+    // have default_fg=true and default_bg=true (never RGB 0,0,0 solid black box!).
+    emu.reset_scroll();
+    assert(emu.scroll_offset() == 0);
+    const auto poppedLive = emu.get_cell(0, 80);
+    assert(poppedLive.attrs.default_fg);
+    assert(poppedLive.attrs.default_bg);
     (void)pastEnd;
     (void)pastEndAbs;
+    (void)poppedLive;
     std::cout << "[PASS] test_scrollback_wide_resize_default_bg\n";
 }
 

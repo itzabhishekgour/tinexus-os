@@ -695,6 +695,13 @@ int TerminalEmulator::sb_popline_cb(int cols, VTermScreenCell* cells, void* user
     if (em->m_scrollback.empty() || cols <= 0 || !cells) {
         return 0;
     }
+    auto make_blank_cell = []() {
+        VTermScreenCell blank{};
+        blank.width = 1;
+        blank.fg.type = VTERM_COLOR_DEFAULT_FG;
+        blank.bg.type = VTERM_COLOR_DEFAULT_BG;
+        return blank;
+    };
     const auto& line = em->m_scrollback.front();
     const int n = std::min(cols, static_cast<int>(line.size()));
     for (int i = 0; i < n; ++i) {
@@ -706,19 +713,18 @@ int TerminalEmulator::sb_popline_cb(int cols, VTermScreenCell* cells, void* user
         // Drop orphaned continuation marker if its leading wide cell was lost.
         if (c.chars[0] == static_cast<uint32_t>(-1) &&
             (i == 0 || cells[i - 1].width != 2)) {
-            c = {};
-            c.width = 1;
+            c = make_blank_cell();
         }
         cells[i] = c;
     }
     // If shrinking split a double-width (CJK/emoji) cell at the right edge, replace it.
     if (n > 0 && n == cols && cells[n - 1].width == 2) {
-        cells[n - 1] = {};
-        cells[n - 1].width = 1;
+        cells[n - 1] = make_blank_cell();
     }
+    // Zero-initialized VTermScreenCell has fg.type/bg.type == 0 (explicit RGB 0,0,0!),
+    // which paints solid black rectangles on live rows popped during window maximize/resize.
     for (int i = n; i < cols; ++i) {
-        cells[i] = {};
-        cells[i].width = 1;
+        cells[i] = make_blank_cell();
     }
     em->m_scrollback.pop_front();
     if (em->m_scroll_offset > static_cast<int>(em->m_scrollback.size())) {
