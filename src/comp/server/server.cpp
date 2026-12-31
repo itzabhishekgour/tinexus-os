@@ -9,6 +9,7 @@
 #include "comp/input/seat_manager.hpp"
 #include "common/logger.hpp"
 #include "common/RuntimePaths.hpp"
+#include "common/RestoreClient.hpp"
 #include "common/AudioUtils.hpp"
 #include "common/BacklightUtils.hpp"
 #include <thread>
@@ -113,6 +114,7 @@ TinexusServer::~TinexusServer() {
     }
 
     close_ipc_connection();
+    close_ctl_socket();
     if (m_sig_pipe_source) {
         wl_event_source_remove(m_sig_pipe_source);
         m_sig_pipe_source = nullptr;
@@ -142,6 +144,7 @@ void TinexusServer::release_display_for_reexec() noexcept {
         m_ipc_retry_timer = nullptr;
     }
     close_ipc_connection();
+    close_ctl_socket();
     if (m_sig_pipe_source) {
         wl_event_source_remove(m_sig_pipe_source);
         m_sig_pipe_source = nullptr;
@@ -167,8 +170,191 @@ void TinexusServer::release_display_for_reexec() noexcept {
 void TinexusServer::clear_fds_after_reexec_close() noexcept {
     m_ipc_socket = -1;
     m_cmd_fifo_fd = -1;
+    m_ctl_sock_fd = -1;
+    m_ctl_clients.clear();
     m_sig_pipe[0] = -1;
     m_sig_pipe[1] = -1;
+}
+
+void TinexusServer::setup_ctl_socket() {
+    close_ctl_socket();
+    if (!m_wl_loop || !tinexus::common::RuntimePaths::ensure_runtime_dir()) {
+        return;
+    }
+    const std::string sock_path = tinexus::common::RuntimePaths::get_comp_ctl_socket_path();
+    if (sock_path.empty() || sock_path.size() >= sizeof(sockaddr_un::sun_path)) {
+        log::warn("TinexusServer: comp-ctl socket path too long or empty.");
+        return;
+    }
+    struct stat st{};
+    if (::lstat(sock_path.c_str(), &st) == 0) {
+        if (!S_ISSOCK(st.st_mode) || st.st_uid != ::getuid()) {
+            log::warn("TinexusServer: Refusing to replace unsafe comp-ctl path '{}'", sock_path);
+            return;
+        }
+        ::unlink(sock_path.c_str());
+    }
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        log::warn("TinexusServer: Failed to create comp-ctl socket: {}", strerror(errno));
+        return;
+    }
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, sock_path.c_str(), sock_path.size());
+    if (::bind(fd, reinterpret_cast<const struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+        log::warn("TinexusServer: Failed to bind comp-ctl socket '{}': {}", sock_path, strerror(errno));
+        ::close(fd);
+        return;
+    }
+    ::chmod(sock_path.c_str(), 0600);
+    if (::listen(fd, 16) != 0) {
+        log::warn("TinexusServer: Failed to listen on comp-ctl socket '{}': {}", sock_path, strerror(errno));
+        ::close(fd);
+        ::unlink(sock_path.c_str());
+        return;
+    }
+    m_ctl_sock_fd = fd;
+    m_ctl_sock_path = sock_path;
+    m_ctl_sock_source = wl_event_loop_add_fd(m_wl_loop, m_ctl_sock_fd, WL_EVENT_READABLE, handle_ctl_accept, this);
+    if (!m_ctl_sock_source) {
+        close_ctl_socket();
+    }
+}
+
+void TinexusServer::close_ctl_socket() noexcept {
+    while (!m_ctl_clients.empty()) {
+        auto c = std::move(m_ctl_clients.back());
+        m_ctl_clients.pop_back();
+        if (c->source) {
+            wl_event_source_remove(c->source);
+            c->source = nullptr;
+        }
+        if (c->fd >= 0) {
+            ::close(c->fd);
+            c->fd = -1;
+        }
+    }
+    if (m_ctl_sock_source) {
+        wl_event_source_remove(m_ctl_sock_source);
+        m_ctl_sock_source = nullptr;
+    }
+    if (m_ctl_sock_fd >= 0) {
+        ::close(m_ctl_sock_fd);
+        m_ctl_sock_fd = -1;
+    }
+    if (!m_ctl_sock_path.empty()) {
+        ::unlink(m_ctl_sock_path.c_str());
+        m_ctl_sock_path.clear();
+    }
+}
+
+void TinexusServer::remove_ctl_client(CtlClient* client) noexcept {
+    if (!client) return;
+    if (client->source) {
+        wl_event_source_remove(client->source);
+        client->source = nullptr;
+    }
+    if (client->fd >= 0) {
+        ::close(client->fd);
+        client->fd = -1;
+    }
+    for (auto it = m_ctl_clients.begin(); it != m_ctl_clients.end(); ++it) {
+        if (it->get() == client) {
+            m_ctl_clients.erase(it);
+            break;
+        }
+    }
+}
+
+int TinexusServer::handle_ctl_accept(int fd, uint32_t mask, void* data) {
+    auto* self = static_cast<TinexusServer*>(data);
+    if (!self || !(mask & WL_EVENT_READABLE)) {
+        return 0;
+    }
+    constexpr size_t kMaxCtlClients = 16;
+    for (int i = 0; i < 16; ++i) {
+        int cfd = ::accept4(fd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (cfd < 0) {
+            break;
+        }
+        if (self->m_ctl_clients.size() >= kMaxCtlClients) {
+            static constexpr const char kBusy[] = "MISS\n";
+            (void)::send(cfd, kBusy, sizeof(kBusy) - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+            ::close(cfd);
+            continue;
+        }
+        auto client = std::make_unique<CtlClient>();
+        client->server = self;
+        client->fd = cfd;
+        client->source = wl_event_loop_add_fd(self->m_wl_loop, cfd,
+                                              WL_EVENT_READABLE | WL_EVENT_HANGUP | WL_EVENT_ERROR,
+                                              handle_ctl_client, client.get());
+        if (!client->source) {
+            ::close(cfd);
+            continue;
+        }
+        self->m_ctl_clients.push_back(std::move(client));
+    }
+    return 0;
+}
+
+int TinexusServer::handle_ctl_client(int fd, uint32_t mask, void* data) {
+    auto* client = static_cast<CtlClient*>(data);
+    if (!client || !client->server) {
+        return 0;
+    }
+    TinexusServer* self = client->server;
+    if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+        self->remove_ctl_client(client);
+        return 0;
+    }
+    if (!(mask & WL_EVENT_READABLE)) {
+        return 0;
+    }
+
+    char tmp[512];
+    ssize_t n = ::recv(fd, tmp, sizeof(tmp), 0);
+    if (n == 0) {
+        self->remove_ctl_client(client);
+        return 0;
+    }
+    if (n < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            return 0;
+        }
+        self->remove_ctl_client(client);
+        return 0;
+    }
+    client->buf.append(tmp, static_cast<size_t>(n));
+    if (client->buf.size() > 512) {
+        static constexpr const char kMiss[] = "MISS\n";
+        (void)::send(fd, kMiss, sizeof(kMiss) - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+        self->remove_ctl_client(client);
+        return 0;
+    }
+
+    const size_t nl = client->buf.find('\n');
+    if (nl == std::string::npos) {
+        return 0;
+    }
+
+    std::string line = client->buf.substr(0, nl);
+    while (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+    }
+
+    bool ok = false;
+    if (self->m_backend && line.starts_with("restore ")) {
+        const std::string app_id = line.substr(8);
+        if (tinexus::common::is_valid_ctl_app_id(app_id)) {
+            ok = self->m_backend->restore_window_by_app_id(app_id);
+        }
+    }
+    const char* reply = ok ? "OK\n" : "MISS\n";
+    (void)::send(fd, reply, std::strlen(reply), MSG_NOSIGNAL | MSG_DONTWAIT);
+    self->remove_ctl_client(client);
+    return 0;
 }
 
 bool TinexusServer::initialize() {
@@ -218,6 +404,7 @@ bool TinexusServer::initialize() {
     if (m_cmd_fifo_fd >= 0) {
         m_cmd_fifo_source = wl_event_loop_add_fd(m_wl_loop, m_cmd_fifo_fd, WL_EVENT_READABLE, handle_cmd_fifo, m_backend.get());
     }
+    setup_ctl_socket();
 
     // Ensure XDG_RUNTIME_DIR is properly configured and directory exists with mode 0700
     std::string xdg_runtime_str;

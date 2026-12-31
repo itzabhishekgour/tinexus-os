@@ -27,6 +27,7 @@
 #include <QtDBus/QDBusMessage>
 #include <QtNetwork/QLocalSocket>
 #include <common/SingleInstance.hpp>
+#include <common/RestoreClient.hpp>
 #include <common/DBusNames.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/AppId.hpp>
@@ -1276,6 +1277,24 @@ void DockBridge::activateApp(const QString& appId) {
         sendRaiseAndFocus(icon.appId);
         if (!m_reducedMotion) { icon.bounceSpring.reset(0.22, 0.0); requestAnimation(); }
         return;
+    }
+
+    if (tinexus::common::is_plain_app_launch(icon.exec.toStdString(), false)) {
+        QString candidate = icon.appId.trimmed();
+        if (candidate.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
+            candidate.chop(8);
+        }
+        if (candidate.isEmpty()) {
+            const QStringList parts = QProcess::splitCommand(icon.exec);
+            if (!parts.isEmpty()) candidate = QFileInfo(parts.first()).fileName();
+        }
+        if (!candidate.isEmpty() &&
+            tinexus::common::try_restore_app_via_compositor(candidate.toStdString())) {
+            tinexus::log::info("[DockBridge] Restored existing window for '{}' via comp-ctl", candidate.toStdString());
+            if (m_model) m_model->activateApp(icon.appId);
+            if (!m_reducedMotion) { icon.bounceSpring.reset(0.25, 0.0); requestAnimation(); }
+            return;
+        }
     }
 
     icon.needsAttention = false;

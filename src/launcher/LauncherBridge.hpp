@@ -135,7 +135,7 @@ private:
     void refreshCompositorBlurState();
     void indexUserFilesAsync();
     void setupAppAndIconWatcher();
-    void spawnApp(const QString& execCmd, bool inTerminal);
+    void spawnApp(const QString& execCmd, bool inTerminal, const QString& desktopId = QString(), bool allowRestore = false);
     QString findInstallerAppId(const LauncherItem& item) const;
     void setupIpcdClient();
     void tryConnectIpcd();

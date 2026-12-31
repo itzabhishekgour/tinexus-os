@@ -146,7 +146,7 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             if (typeof bridge !== "undefined") {
-                                bridge.launchApp(modelData.exec);
+                                bridge.launchAppWithId(modelData.exec, modelData.desktopId || "");
                                 bridge.closeAllFlyouts();
                             }
                         }

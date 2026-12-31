@@ -5,6 +5,8 @@
 #include <common/logger.hpp>
 #include <common/version.hpp>
 #include <common/DBusNames.hpp>
+#include <common/RestoreClient.hpp>
+#include <common/SingleInstance.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 
 #include <QApplication>
@@ -134,6 +136,9 @@ int main(int argc, char* argv[]) {
                 ::send(fd, payload.constData(), static_cast<size_t>(payload.size()), MSG_NOSIGNAL);
             }
             ::close(fd);
+        }
+        if (!tinexus::common::try_restore_app_via_compositor("tinexus-settings")) {
+            tinexus::common::SingleInstance::focus_app("tinexus-settings");
         }
         ::close(lockFd);
         return 0;

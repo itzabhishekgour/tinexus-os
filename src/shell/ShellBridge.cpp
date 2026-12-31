@@ -12,6 +12,7 @@
 #include <common/DBusNames.hpp>
 #include <common/NetUtils.hpp>
 #include <common/RuntimePaths.hpp>
+#include <common/RestoreClient.hpp>
 #include <common/AppId.hpp>
 #include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
@@ -2880,7 +2881,16 @@ void ShellBridge::clearNotifications() {
 }
 
 void ShellBridge::launchApp(const QString& execCmd) {
-    tinexus::log::info("[Shell] launchApp: {}", execCmd.toStdString());
+    launchAppInternal(execCmd, QString(), true);
+}
+
+void ShellBridge::launchAppWithId(const QString& execCmd, const QString& appId) {
+    launchAppInternal(execCmd, appId, true);
+}
+
+void ShellBridge::launchAppInternal(const QString& execCmd, const QString& appId, bool allowRestore) {
+    tinexus::log::info("[Shell] launchApp: exec='{}' appId='{}' allowRestore={}",
+                       execCmd.toStdString(), appId.toStdString(), allowRestore);
     QStringList parts = QProcess::splitCommand(execCmd);
     if (parts.isEmpty()) return;
     QString prog = parts.takeFirst();
@@ -2889,6 +2899,27 @@ void ShellBridge::launchApp(const QString& execCmd) {
             tinexus::log::warn("[Shell] Failed to request lock via compositor FIFO.");
         }
         return;
+    }
+
+    if (allowRestore && tinexus::common::is_plain_app_launch(execCmd.toStdString(), false)) {
+        QString candidate = appId.trimmed();
+        if (candidate.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
+            candidate.chop(8);
+        }
+        if (candidate.isEmpty()) {
+            candidate = QFileInfo(prog).fileName();
+        }
+        bool inTerminal = false;
+        if (!candidate.isEmpty()) {
+            if (auto entry = tinexus::common::DesktopEntryResolver::instance().resolve_exact(candidate.toStdString())) {
+                inTerminal = entry->terminal;
+            }
+        }
+        if (!inTerminal && !candidate.isEmpty() &&
+            tinexus::common::try_restore_app_via_compositor(candidate.toStdString())) {
+            tinexus::log::info("[Shell] Restored existing window for '{}'", candidate.toStdString());
+            return;
+        }
     }
 
     // Resolve full path if binary is in /usr/bin or /usr/local/bin
@@ -5099,7 +5130,7 @@ void ShellBridge::launchAppInWorkspaceWithId(const QString& execCmd, const QStri
                                launchId.toStdString(), workspaceId);
         }
     }
-    launchApp(execCmd);
+    launchAppInternal(execCmd, appId, workspaceId <= 0);
 }
 
 void ShellBridge::selectAltTabIndex(int index, bool commit) {

@@ -524,12 +524,12 @@ Item {
         if (!root.isSearchActive && (root.stageNavActive || onDifferentSpace)) {
             root.activateSelectedStageWorkspace();
         } else if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
-            bridge.launchApp(root.filteredApps[0].exec);
+            bridge.launchAppWithId(root.filteredApps[0].exec, root.filteredApps[0].desktopId || "");
             bridge.closeAllFlyouts();
         } else if (!root.isSearchActive && root.activeSourceList.length > 0 &&
                    root.activeSourceList[0].type !== "folder" &&
                    typeof bridge !== "undefined" && bridge) {
-            bridge.launchApp(root.activeSourceList[0].exec);
+            bridge.launchAppWithId(root.activeSourceList[0].exec, root.activeSourceList[0].desktopId || "");
             bridge.closeAllFlyouts();
         }
     }
@@ -2180,7 +2180,7 @@ Item {
                                         if (tileRoot.isFolder) {
                                             root.activeFolder = tileRoot.modelData;
                                         } else if (typeof bridge !== "undefined" && bridge) {
-                                            bridge.launchApp(tileRoot.modelData.exec);
+                                            bridge.launchAppWithId(tileRoot.modelData.exec, tileRoot.modelData.desktopId || "");
                                             bridge.closeAllFlyouts();
                                         }
                                     }
@@ -2691,7 +2691,7 @@ Item {
                                         draggingApp = false;
                                         root.finishDrag();
                                     } else if (typeof bridge !== "undefined" && bridge) {
-                                        bridge.launchApp(fAppTile.modelData.exec);
+                                        bridge.launchAppWithId(fAppTile.modelData.exec, fAppTile.modelData.desktopId || "");
                                         bridge.closeAllFlyouts();
                                     }
                                 }

@@ -20,10 +20,13 @@
 #include <QtDBus/QDBusConnection>
 #include <QtQuick/QQuickWindow>
 #include <common/AppearanceUtils.hpp>
+#include <common/AppId.hpp>
 #include <common/DBusNames.hpp>
 #include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
+#include <common/RestoreClient.hpp>
 #include <common/RuntimePaths.hpp>
+#include <common/logger.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <ui_helpers/WaylandBlurHelper.hpp>
 #include "ipcd/protocol/header.hpp"
@@ -394,7 +397,9 @@ void LauncherBridge::launchIndex(int idx) {
         return;
     }
 
-    spawnApp(item.exec, item.isTerminal);
+    const bool allowRestore = (item.kind == QStringLiteral("App")) &&
+                              tinexus::common::is_plain_app_launch(item.exec.toStdString(), item.isTerminal);
+    spawnApp(item.exec, item.isTerminal, item.desktopId, allowRestore);
     closeLauncher();
 }
 
@@ -661,7 +666,26 @@ void LauncherBridge::sendAppLaunchingIpc(const QString& appId) {
     m_ipcSocket->flush();
 }
 
-void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal) {
+void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal, const QString& desktopId, bool allowRestore) {
+    if (allowRestore && !inTerminal) {
+        QString candidate = desktopId.trimmed();
+        if (candidate.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
+            candidate.chop(8);
+        }
+        if (candidate.isEmpty()) {
+            const QStringList parts = QProcess::splitCommand(execCmd);
+            if (!parts.isEmpty()) {
+                candidate = QFileInfo(parts.first()).fileName();
+            }
+        }
+        if (!candidate.isEmpty() &&
+            candidate != QStringLiteral("tinexus-lock") &&
+            tinexus::common::try_restore_app_via_compositor(candidate.toStdString())) {
+            tinexus::log::info("[Launcher] Restored existing window for '{}'", candidate.toStdString());
+            return;
+        }
+    }
+
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     enrichEnvironmentWithRuntime(env);
 

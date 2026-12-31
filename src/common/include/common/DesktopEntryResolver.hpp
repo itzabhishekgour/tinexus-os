@@ -34,6 +34,7 @@ struct DesktopEntryInfo {
     std::string wm_class;          // StartupWMClass if present
     std::vector<std::string> mime_types; // lowercase MimeType entries
     std::vector<desktop::DesktopActionInfo> actions;
+    bool        terminal{false};
     bool        no_display{false};
 };
 
@@ -289,6 +290,7 @@ private:
         info.wm_class = std::move(parsed->wm_class);
         info.mime_types = std::move(parsed->mime_types);
         info.actions = std::move(parsed->actions);
+        info.terminal = parsed->terminal;
         info.no_display = parsed->no_display;
         return info;
     }
