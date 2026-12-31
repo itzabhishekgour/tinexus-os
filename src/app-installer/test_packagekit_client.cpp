@@ -184,6 +184,15 @@ static void pumpEvents(int ms) {
     loop.exec();
 }
 
+template <typename Pred>
+static void waitUntil(Pred pred, int maxMs = 2000) {
+    int waited = 0;
+    while (!pred() && waited < maxMs) {
+        pumpEvents(15);
+        waited += 15;
+    }
+}
+
 int main(int argc, char* argv[]) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QTemporaryDir tmpHome;
@@ -467,7 +476,7 @@ int main(int argc, char* argv[]) {
     });
     const qsizetype txJ0 = daemon.txs.size();
     debBridge.loadPackage(protDeb);
-    pumpEvents(150);
+    waitUntil([&] { return debBridge.debPlanBlocked(); });
     assert(debBridge.debPlanBlocked());
     assert(!debBridge.debAlreadyInstalled());
     assert(!debBridge.canInstall());
@@ -481,7 +490,7 @@ int main(int argc, char* argv[]) {
         return false;
     });
     debBridge.loadPackage(safeDeb);
-    pumpEvents(150);
+    waitUntil([&] { return debBridge.debAlreadyInstalled(); });
     assert(debBridge.debAlreadyInstalled());
     assert(!debBridge.debPlanBlocked());
     assert(!debBridge.canInstall());
@@ -495,7 +504,7 @@ int main(int argc, char* argv[]) {
     });
     daemon.nextMode = QStringLiteral("sim_ok");
     debBridge.loadPackage(safeDeb);
-    pumpEvents(150);
+    waitUntil([&] { return !debBridge.debAlreadyInstalled() && debBridge.debPlanBlocked(); });
     assert(!debBridge.debAlreadyInstalled());
     assert(debBridge.debPlanBlocked());
     assert(!debBridge.canInstall());
@@ -506,7 +515,7 @@ int main(int argc, char* argv[]) {
     });
     daemon.nextMode = QStringLiteral("sim_remove");
     debBridge.loadPackage(conflictDeb);
-    pumpEvents(150);
+    waitUntil([&] { return debBridge.debPlanBlocked() && debBridge.debPlanRemove().contains(QStringLiteral("firefox")); });
     assert(debBridge.debPlanBlocked());
     assert(debBridge.debPlanRemove().contains(QStringLiteral("firefox")));
     assert(!debBridge.canInstall());
@@ -520,7 +529,7 @@ int main(int argc, char* argv[]) {
     });
     daemon.nextMode = QStringLiteral("sim_downgrade");
     debBridge.loadPackage(downDeb);
-    pumpEvents(150);
+    waitUntil([&] { return debBridge.debPlanBlocked() && debBridge.debPlanDowngrade().contains(QStringLiteral("firefox")); });
     assert(debBridge.debPlanBlocked());
     assert(debBridge.debPlanDowngrade().contains(QStringLiteral("firefox")));
     assert(!debBridge.canInstall());
@@ -534,7 +543,7 @@ int main(int argc, char* argv[]) {
     });
     daemon.nextMode = QStringLiteral("sim_ok");
     debBridge.loadPackage(safeDeb);
-    pumpEvents(150);
+    waitUntil([&] { return debBridge.debPlanBlocked() && !debBridge.canInstall(); });
     assert(debBridge.debPlanBlocked());
     assert(!debBridge.canInstall());
     debBridge.startInstall();
@@ -547,7 +556,7 @@ int main(int argc, char* argv[]) {
     });
     daemon.nextMode = QStringLiteral("sim_ok");
     debBridge.loadPackage(safeDeb);
-    pumpEvents(150);
+    waitUntil([&] { return !debBridge.debPlanBlocked() && debBridge.canInstall() && debBridge.debPlanInstall() == QStringList({QStringLiteral("safe-demo")}); });
     assert(!debBridge.debPlanBlocked());
     assert(debBridge.canInstall());
     assert(debBridge.debPlanInstall() == QStringList({QStringLiteral("safe-demo")}));
