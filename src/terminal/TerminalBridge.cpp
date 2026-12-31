@@ -3,12 +3,15 @@
 #include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
 #include <common/logger.hpp>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QClipboard>
+#include <QProcess>
 #include <QtDBus/QDBusConnection>
+#include <algorithm>
 #include <unistd.h>
 #include <cerrno>
 #include <cstdlib>
@@ -16,6 +19,10 @@
 namespace tinexus::terminal {
 
 namespace {
+constexpr int kDefaultFontPt = 10;
+constexpr int kMinFontPt = 7;
+constexpr int kMaxFontPt = 32;
+
 QString& defaultWorkingDirStorage() {
     static QString s_defaultWorkingDir;
     return s_defaultWorkingDir;
@@ -23,6 +30,23 @@ QString& defaultWorkingDirStorage() {
 QStringList& initialExecArgvStorage() {
     static QStringList s_initialExecArgv;
     return s_initialExecArgv;
+}
+
+VTermModifier qtModsToVterm(int modifiers) noexcept {
+    VTermModifier vmod = VTERM_MOD_NONE;
+    const auto mods = static_cast<unsigned int>(modifiers);
+    if (mods & Qt::ShiftModifier)   vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_SHIFT);
+    if (mods & Qt::ControlModifier) vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_CTRL);
+    if (mods & Qt::AltModifier)     vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_ALT);
+    return vmod;
+}
+
+bool isWordChar(uint32_t cp) noexcept {
+    if (cp == 0 || cp == static_cast<uint32_t>(-1)) return false;
+    if (cp > 127) return true;
+    const char c = static_cast<char>(cp);
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           c == '_' || c == '-' || c == '.' || c == '/' || c == '~' || c == ':';
 }
 } // namespace
 
@@ -42,6 +66,11 @@ QStringList TerminalBridge::initialExecCommand() {
     return initialExecArgvStorage();
 }
 
+QString TerminalBridge::defaultShellPath() const {
+    const char* env_shell = std::getenv("SHELL");
+    return (env_shell && env_shell[0] != '\0') ? QString::fromUtf8(env_shell) : QStringLiteral("/bin/sh");
+}
+
 TerminalBridge::TerminalBridge(QObject* parent)
     : QObject(parent) {
     m_emulator = std::make_unique<TerminalEmulator>(m_rows, m_cols);
@@ -51,7 +80,9 @@ TerminalBridge::TerminalBridge(QObject* parent)
     };
 
     m_emulator->on_damage = [this]() {
-        emit screenDamaged();
+        if (!m_suppressDamageEmit) {
+            emit screenDamaged();
+        }
     };
 
     m_emulator->on_cursor_move = [this](int r, int c) {
@@ -60,9 +91,38 @@ TerminalBridge::TerminalBridge(QObject* parent)
         emit cursorMoved(r, c);
     };
 
+    m_emulator->on_title_change = [this](const std::string& t) {
+        const QString next = QString::fromUtf8(t.data(), static_cast<qsizetype>(t.size())).trimmed();
+        const QString effective = next.isEmpty() ? QStringLiteral("Tinexus Terminal") : next;
+        if (m_windowTitle != effective) {
+            m_windowTitle = effective;
+            emit windowTitleChanged();
+        }
+    };
+
+    m_emulator->on_cursor_visible_change = [this](bool) {
+        emit cursorStateChanged();
+    };
+
+    m_emulator->on_cursor_blink_change = [this](bool) {
+        updateBlinkTimer();
+        emit cursorStateChanged();
+    };
+
+    m_emulator->on_cursor_shape_change = [this](int) {
+        emit cursorStateChanged();
+    };
+
+    m_emulator->on_bell = [this]() {
+        emit bellRang();
+    };
+
     m_blink_timer = new QTimer(this);
     connect(m_blink_timer, &QTimer::timeout, this, &TerminalBridge::onBlinkTimerTimeout);
-    m_blink_state = false;
+    m_blink_state = true;
+
+    reloadAppearance();
+    m_emulator->set_theme_colors(m_darkMode);
 
     const QStringList initArgv = initialExecCommand();
     if (!initArgv.isEmpty()) {
@@ -75,23 +135,20 @@ TerminalBridge::TerminalBridge(QObject* parent)
         std::string cwd = defaultWorkingDirectory().toUtf8().toStdString();
         if (!cwd.empty() && !QFileInfo(defaultWorkingDirectory()).isDir()) cwd.clear();
         if (m_pty.spawn(prog, execArgs, static_cast<uint16_t>(m_cols), static_cast<uint16_t>(m_rows), cwd)) {
+            m_shellRunning = true;
+            m_exitCode = -1;
             if (m_pty.master_fd() >= 0) {
                 m_notifier = new QSocketNotifier(m_pty.master_fd(), QSocketNotifier::Read, this);
                 connect(m_notifier, &QSocketNotifier::activated, this, &TerminalBridge::onPtyReadActivated);
             }
         } else {
             tinexus::log::warn("[terminal] Failed to exec -e program '{}'; falling back to login shell", prog);
-            const char* env_shell = std::getenv("SHELL");
-            QString shell = (env_shell && env_shell[0] != '\0') ? QString::fromUtf8(env_shell) : QStringLiteral("/bin/sh");
-            startShell(shell, defaultWorkingDirectory());
+            startShell(defaultShellPath(), defaultWorkingDirectory());
         }
     } else {
-        const char* env_shell = std::getenv("SHELL");
-        QString shell = (env_shell && env_shell[0] != '\0') ? QString::fromUtf8(env_shell) : QStringLiteral("/bin/sh");
-        startShell(shell, defaultWorkingDirectory());
+        startShell(defaultShellPath(), defaultWorkingDirectory());
     }
 
-    reloadAppearance();
     const QString settingsFile = QString::fromStdString(tinexus::common::settings_toml_path());
     const QString settingsDir = QFileInfo(settingsFile).absolutePath();
     if (QDir(settingsDir).exists()) {
@@ -134,12 +191,16 @@ void TerminalBridge::reloadAppearance() {
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const int nextIndex = st.accent_index;
     const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
-    if (m_darkMode != nextDark || m_accentColor != nextAccent ||
+    const bool themeChanged = (m_darkMode != nextDark);
+    if (themeChanged || m_accentColor != nextAccent ||
         m_accentIndex != nextIndex || m_accentBtnText != nextBtnText) {
         m_darkMode = nextDark;
         m_accentColor = nextAccent;
         m_accentIndex = nextIndex;
         m_accentBtnText = nextBtnText;
+        if (themeChanged && m_emulator) {
+            m_emulator->set_theme_colors(m_darkMode);
+        }
         emit appearanceChanged();
     }
 }
@@ -170,9 +231,12 @@ void TerminalBridge::startShell(const QString& shellPath, const QString& working
         cwd.clear();
     }
     if (!m_pty.spawn(path, {"-i", "-l"}, static_cast<uint16_t>(m_cols), static_cast<uint16_t>(m_rows), cwd)) {
-        // Fallback to /bin/sh if preferred shell failed
         m_pty.spawn("/bin/sh", {"-i", "-l"}, static_cast<uint16_t>(m_cols), static_cast<uint16_t>(m_rows), cwd);
     }
+
+    m_shellRunning = (m_pty.master_fd() >= 0);
+    m_exitCode = -1;
+    emit shellStateChanged();
 
     if (m_pty.master_fd() >= 0) {
         m_notifier = new QSocketNotifier(m_pty.master_fd(), QSocketNotifier::Read, this);
@@ -180,36 +244,114 @@ void TerminalBridge::startShell(const QString& shellPath, const QString& working
     }
 }
 
+void TerminalBridge::restartShell() {
+    if (m_emulator) {
+        m_emulator->clear_scrollback();
+        // Reset screen cleanly (RIS)
+        const char* ris = "\x1b" "c";
+        m_emulator->write_input(ris, 2);
+        m_emulator->set_theme_colors(m_darkMode);
+    }
+    m_windowTitle = QStringLiteral("Tinexus Terminal");
+    emit windowTitleChanged();
+    m_lastScrollbackSize = 0;
+    m_lastScrollOffset = 0;
+    emit scrollChanged(0);
+    startShell(defaultShellPath(), defaultWorkingDirectory());
+    emit screenDamaged();
+}
+
+void TerminalBridge::openNewWindow() {
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
+}
+
 void TerminalBridge::onPtyReadActivated() {
     if (m_pty.master_fd() < 0) return;
 
     char buffer[4096];
-    ssize_t n = m_pty.read_bytes(buffer, sizeof(buffer));
-    if (n > 0) {
+    constexpr size_t kMaxBytesPerTick = 64 * 1024;
+    size_t totalRead = 0;
+    bool gotData = false;
+    bool exited = false;
+
+    m_suppressDamageEmit = true;
+    while (totalRead < kMaxBytesPerTick) {
+        ssize_t n = m_pty.read_bytes(buffer, sizeof(buffer));
+        if (n > 0) {
+            totalRead += static_cast<size_t>(n);
+            gotData = true;
+            if (m_emulator) {
+                m_emulator->write_input(buffer, static_cast<size_t>(n));
+            }
+            continue;
+        }
+        if (n == 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            }
+            if (!m_pty.is_running()) {
+                exited = true;
+            }
+            break;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        if (!m_pty.is_running()) {
+            exited = true;
+        } else if (errno == EIO) {
+            exited = true;
+        }
+        break;
+    }
+    m_suppressDamageEmit = false;
+
+    if (gotData) {
         if (m_emulator) {
-            m_emulator->write_input(buffer, static_cast<size_t>(n));
-            emit screenDamaged();
+            const int curSize = m_emulator->scrollback_size();
+            const int curOff = m_emulator->scroll_offset();
+            if (curSize != m_lastScrollbackSize || curOff != m_lastScrollOffset) {
+                m_lastScrollbackSize = curSize;
+                m_lastScrollOffset = curOff;
+                emit scrollChanged(curOff);
+            }
         }
-    } else if (n == 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK || m_pty.is_running()) {
-            return;
-        }
+        emit screenDamaged();
+    }
+
+    if (exited) {
         if (m_notifier) {
             m_notifier->setEnabled(false);
         }
-        emit childExited();
-    } else {
-        if (errno == EINTR) return;
-        if (m_notifier) {
-            m_notifier->setEnabled(false);
-        }
+        m_pty.is_running(); // ensure exit code is reaped if available
+        m_shellRunning = false;
+        m_exitCode = m_pty.exit_code();
+        emit shellStateChanged();
         emit childExited();
     }
 }
 
+void TerminalBridge::updateBlinkTimer() {
+    if (!m_blink_timer) return;
+    const bool shouldBlink = m_active_focus && cursorBlink();
+    if (shouldBlink) {
+        m_blink_state = true;
+        emit blinkStateChanged(true);
+        if (!m_blink_timer->isActive()) {
+            m_blink_timer->start(530);
+        }
+    } else {
+        m_blink_timer->stop();
+        m_blink_state = true;
+        emit blinkStateChanged(true);
+    }
+}
+
 void TerminalBridge::onBlinkTimerTimeout() {
-    if (!m_active_focus) {
+    if (!m_active_focus || !cursorBlink()) {
         if (m_blink_timer) m_blink_timer->stop();
+        m_blink_state = true;
+        emit blinkStateChanged(true);
         return;
     }
     m_blink_state = !m_blink_state;
@@ -219,23 +361,41 @@ void TerminalBridge::onBlinkTimerTimeout() {
 void TerminalBridge::setActiveFocus(bool focused) {
     if (m_active_focus == focused) return;
     m_active_focus = focused;
-    emit activeFocusChanged(focused);
-    if (m_blink_timer) {
-        if (focused) {
-            m_blink_state = true;
-            emit blinkStateChanged(true);
-            m_blink_timer->start(500);
-        } else {
-            m_blink_timer->stop();
-            m_blink_state = false;
-            emit blinkStateChanged(false);
-        }
+    if (m_emulator) {
+        m_emulator->send_focus(focused);
     }
+    emit activeFocusChanged(focused);
+    updateBlinkTimer();
 }
 
-void TerminalBridge::resizeTerminal(int rows, int cols) {
+void TerminalBridge::setFontSize(int pt) {
+    const int clamped = std::clamp(pt, kMinFontPt, kMaxFontPt);
+    if (m_fontSize == clamped) return;
+    m_fontSize = clamped;
+    emit fontSizeChanged(m_fontSize);
+}
+
+void TerminalBridge::zoomIn() {
+    setFontSize(m_fontSize + 1);
+}
+
+void TerminalBridge::zoomOut() {
+    setFontSize(m_fontSize - 1);
+}
+
+void TerminalBridge::zoomReset() {
+    setFontSize(kDefaultFontPt);
+}
+
+void TerminalBridge::resizeTerminal(int rows, int cols, int xpixel, int ypixel) {
     if (rows <= 0 || cols <= 0) return;
-    if (rows == m_rows && cols == m_cols) return;
+    if (rows == m_rows && cols == m_cols) {
+        if (xpixel > 0 && ypixel > 0) {
+            m_pty.set_window_size(static_cast<uint16_t>(cols), static_cast<uint16_t>(rows),
+                                  static_cast<uint16_t>(xpixel), static_cast<uint16_t>(ypixel));
+        }
+        return;
+    }
 
     m_rows = rows;
     m_cols = cols;
@@ -243,25 +403,31 @@ void TerminalBridge::resizeTerminal(int rows, int cols) {
     if (m_emulator) {
         m_emulator->resize(rows, cols);
     }
-    m_pty.set_window_size(static_cast<uint16_t>(cols), static_cast<uint16_t>(rows));
+    m_pty.set_window_size(static_cast<uint16_t>(cols), static_cast<uint16_t>(rows),
+                          static_cast<uint16_t>(std::max(0, xpixel)),
+                          static_cast<uint16_t>(std::max(0, ypixel)));
     emit terminalResized(rows, cols);
     emit screenDamaged();
 }
 
 void TerminalBridge::sendKey(int key, int modifiers, const QString& text) {
-    if (!m_emulator) return;
+    if (!m_emulator || !m_shellRunning) return;
 
     // Any user typing resets scrollback to live view
     if (m_emulator->scroll_offset() > 0) {
         m_emulator->reset_scroll();
+        m_lastScrollOffset = 0;
         emit scrollChanged(0);
     }
 
-    VTermModifier vmod = VTERM_MOD_NONE;
     const auto mods = static_cast<unsigned int>(modifiers);
-    if (mods & Qt::ShiftModifier)   vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_SHIFT);
-    if (mods & Qt::ControlModifier) vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_CTRL);
-    if (mods & Qt::AltModifier)     vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_ALT);
+    const VTermModifier vmod = qtModsToVterm(modifiers);
+
+    // Qt sends Shift+Tab as Qt::Key_Backtab
+    if (key == Qt::Key_Backtab) {
+        m_emulator->send_key(VTERM_KEY_TAB, static_cast<VTermModifier>(vmod | VTERM_MOD_SHIFT));
+        return;
+    }
 
     VTermKey vkey = VTERM_KEY_NONE;
     switch (key) {
@@ -300,15 +466,40 @@ void TerminalBridge::sendKey(int key, int modifiers, const QString& text) {
         return;
     }
 
-    // Control key sequences (Ctrl+A .. Ctrl+Z, optionally with Alt -> ESC prefix)
-    if ((mods & Qt::ControlModifier) && key >= Qt::Key_A && key <= Qt::Key_Z) {
-        if (mods & Qt::AltModifier) {
-            const char esc = '\x1b';
-            m_pty.write_bytes(&esc, 1);
+    // Control key sequences (Ctrl+A..Z and Ctrl+Space/[/\/]/^/_)
+    if (mods & Qt::ControlModifier) {
+        char ctrl = 0;
+        bool matched = false;
+        if (key >= Qt::Key_A && key <= Qt::Key_Z) {
+            ctrl = static_cast<char>(key - Qt::Key_A + 1);
+            matched = true;
+        } else if (key == Qt::Key_Space || key == Qt::Key_At) {
+            ctrl = '\x00';
+            matched = true;
+        } else if (key == Qt::Key_BracketLeft) {
+            ctrl = '\x1b';
+            matched = true;
+        } else if (key == Qt::Key_Backslash) {
+            ctrl = '\x1c';
+            matched = true;
+        } else if (key == Qt::Key_BracketRight) {
+            ctrl = '\x1d';
+            matched = true;
+        } else if (key == Qt::Key_AsciiCircum || key == Qt::Key_6) {
+            ctrl = '\x1e';
+            matched = true;
+        } else if (key == Qt::Key_Underscore) {
+            ctrl = '\x1f';
+            matched = true;
         }
-        char ctrl = static_cast<char>(key - Qt::Key_A + 1);
-        m_pty.write_bytes(&ctrl, 1);
-        return;
+        if (matched) {
+            if (mods & Qt::AltModifier) {
+                const char esc = '\x1b';
+                m_pty.write_bytes(&esc, 1);
+            }
+            m_pty.write_bytes(&ctrl, 1);
+            return;
+        }
     }
 
     if (!text.isEmpty()) {
@@ -328,52 +519,96 @@ void TerminalBridge::sendKey(int key, int modifiers, const QString& text) {
 }
 
 void TerminalBridge::sendInput(const QString& text) {
-    if (text.isEmpty()) return;
+    if (text.isEmpty() || !m_shellRunning) return;
     QByteArray utf8 = text.toUtf8();
     m_pty.write_bytes(utf8.constData(), static_cast<size_t>(utf8.size()));
+}
+
+void TerminalBridge::sendMouseButton(int row, int col, int button, bool pressed, int modifiers) {
+    if (!m_emulator || !m_shellRunning) return;
+    m_emulator->send_mouse_button(row, col, button, pressed, qtModsToVterm(modifiers));
+}
+
+void TerminalBridge::sendMouseMove(int row, int col, int modifiers) {
+    if (!m_emulator || !m_shellRunning) return;
+    m_emulator->send_mouse_move(row, col, qtModsToVterm(modifiers));
 }
 
 void TerminalBridge::scrollUp(int lines) {
     if (m_emulator) {
         m_emulator->scroll_up(lines);
-        emit scrollChanged(m_emulator->scroll_offset());
-        emit screenDamaged();
+        m_lastScrollOffset = m_emulator->scroll_offset();
+        emit scrollChanged(m_lastScrollOffset);
     }
 }
 
 void TerminalBridge::scrollDown(int lines) {
     if (m_emulator) {
         m_emulator->scroll_down(lines);
-        emit scrollChanged(m_emulator->scroll_offset());
-        emit screenDamaged();
+        m_lastScrollOffset = m_emulator->scroll_offset();
+        emit scrollChanged(m_lastScrollOffset);
+    }
+}
+
+void TerminalBridge::setScrollOffset(int offset) {
+    if (m_emulator) {
+        m_emulator->set_scroll_offset(offset);
+        m_lastScrollOffset = m_emulator->scroll_offset();
+        emit scrollChanged(m_lastScrollOffset);
+    }
+}
+
+void TerminalBridge::scrollToTop() {
+    if (m_emulator) {
+        m_emulator->set_scroll_offset(m_emulator->scrollback_size());
+        m_lastScrollOffset = m_emulator->scroll_offset();
+        emit scrollChanged(m_lastScrollOffset);
     }
 }
 
 void TerminalBridge::resetScroll() {
     if (m_emulator && m_emulator->scroll_offset() > 0) {
         m_emulator->reset_scroll();
+        m_lastScrollOffset = 0;
         emit scrollChanged(0);
-        emit screenDamaged();
     }
 }
 
-void TerminalBridge::copyToClipboard(const QString& text) {
+void TerminalBridge::clearScrollback() {
+    if (m_emulator) {
+        m_emulator->clear_scrollback();
+        m_lastScrollbackSize = 0;
+        m_lastScrollOffset = 0;
+        emit scrollChanged(0);
+    }
+}
+
+void TerminalBridge::copyToClipboard(const QString& text, bool clipboardToo) {
     if (text.isEmpty()) return;
     QClipboard* clipboard = QGuiApplication::clipboard();
     if (clipboard) {
-        clipboard->setText(text, QClipboard::Clipboard);
+        if (clipboardToo) {
+            clipboard->setText(text, QClipboard::Clipboard);
+        }
         clipboard->setText(text, QClipboard::Selection);
     }
 }
 
-void TerminalBridge::pasteFromClipboard() {
+void TerminalBridge::pasteFromClipboard(bool usePrimary) {
+    if (!m_emulator || !m_shellRunning) return;
     QClipboard* clipboard = QGuiApplication::clipboard();
-    if (clipboard) {
-        QString text = clipboard->text();
-        if (!text.isEmpty()) {
-            sendInput(text);
-        }
+    if (!clipboard) return;
+    const QString text = clipboard->text(usePrimary ? QClipboard::Selection : QClipboard::Clipboard);
+    if (text.isEmpty()) return;
+
+    if (m_emulator->scroll_offset() > 0) {
+        m_emulator->reset_scroll();
+        m_lastScrollOffset = 0;
+        emit scrollChanged(0);
     }
+
+    const QByteArray utf8 = text.toUtf8();
+    m_emulator->paste_text(utf8.constData(), static_cast<size_t>(utf8.size()));
 }
 
 QString TerminalBridge::getSelectedText(int startRow, int startCol, int endRow, int endCol) const {
@@ -391,23 +626,68 @@ QString TerminalBridge::getSelectedText(int startRow, int startCol, int endRow, 
 
     QString result;
     for (int r = startRow; r <= endRow; ++r) {
-        int c_start = (r == startRow) ? startCol : 0;
-        int c_end   = (r == endRow)   ? endCol   : (m_cols - 1);
+        const int c_start = (r == startRow) ? startCol : 0;
+        const int c_end   = (r == endRow)   ? endCol   : (m_cols - 1);
 
+        QString line;
         for (int c = c_start; c <= c_end; ++c) {
-            auto cell = m_emulator->get_cell(r, c);
+            const auto cell = m_emulator->get_cell(r, c);
+            if (cell.is_continuation()) {
+                continue;
+            }
             if (cell.codepoint != 0) {
-                const char32_t cp = static_cast<char32_t>(cell.codepoint);
-                result.append(QString::fromUcs4(&cp, 1));
+                for (uint32_t cp : cell.chars) {
+                    if (cp == 0 || cp == static_cast<uint32_t>(-1)) break;
+                    const char32_t u = static_cast<char32_t>(cp);
+                    line.append(QString::fromUcs4(&u, 1));
+                }
             } else {
-                result.append(QLatin1Char(' '));
+                line.append(QLatin1Char(' '));
             }
         }
+        while (line.endsWith(QLatin1Char(' '))) {
+            line.chop(1);
+        }
+        result.append(line);
         if (r < endRow) {
             result.append(QLatin1Char('\n'));
         }
     }
     return result;
+}
+
+QVariantMap TerminalBridge::wordBoundsAt(int row, int col) const {
+    QVariantMap out;
+    if (!m_emulator || m_rows <= 0 || m_cols <= 0) {
+        out.insert(QStringLiteral("startCol"), col);
+        out.insert(QStringLiteral("endCol"), col);
+        return out;
+    }
+    row = std::clamp(row, 0, m_rows - 1);
+    col = std::clamp(col, 0, m_cols - 1);
+
+    auto cpAt = [&](int c) -> uint32_t {
+        const auto cell = m_emulator->get_cell(row, c);
+        if (cell.is_continuation() && c > 0) {
+            return m_emulator->get_cell(row, c - 1).codepoint;
+        }
+        return cell.codepoint;
+    };
+
+    if (!isWordChar(cpAt(col))) {
+        out.insert(QStringLiteral("startCol"), col);
+        out.insert(QStringLiteral("endCol"), col);
+        return out;
+    }
+
+    int start = col;
+    while (start > 0 && isWordChar(cpAt(start - 1))) --start;
+    int end = col;
+    while (end + 1 < m_cols && isWordChar(cpAt(end + 1))) ++end;
+
+    out.insert(QStringLiteral("startCol"), start);
+    out.insert(QStringLiteral("endCol"), end);
+    return out;
 }
 
 } // namespace tinexus::terminal
