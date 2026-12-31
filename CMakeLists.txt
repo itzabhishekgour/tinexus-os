@@ -50,6 +50,17 @@ if(PKG_CONFIG_FOUND)
 endif()
 add_compile_definitions(TINEXUS_PLATFORM_VERSION="${TINEXUS_VERSION}")
 
+# Strip builder filesystem paths from __FILE__, asserts, debug info, and sd-journal CODE_FILE
+add_compile_definitions(SD_JOURNAL_SUPPRESS_LOCATION)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(
+        "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=."
+        "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build"
+        "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=."
+        "-fmacro-prefix-map=${CMAKE_BINARY_DIR}=build"
+    )
+endif()
+
 # Interface target for warning flags
 add_library(tinexus_warnings INTERFACE)
 target_compile_options(tinexus_warnings INTERFACE
