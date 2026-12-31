@@ -1189,98 +1189,162 @@ Item {
 
                 Item { Layout.preferredHeight: 2 }
 
-                // Mode selector (Off / Manual)
-                Text {
-                    text: qsTr("Mode")
-                    color: root.pal.textSecondary
-                    font.pixelSize: Theme.sp(12)
-                    font.weight: Font.DemiBold
-                    Layout.leftMargin: 4
-                }
-
+                // Mode selector row with compact inset segmented control (Off / Manual)
                 TinexusCard {
                     Layout.fillWidth: true
-                    implicitHeight: modeRow.implicitHeight + 12
+                    implicitHeight: modeSettingRow.implicitHeight + 16
 
                     RowLayout {
-                        id: modeRow
+                        id: modeSettingRow
                         anchors.fill: parent
-                        anchors.margins: 6
-                        spacing: 6
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 14
+                        anchors.topMargin: 8
+                        anchors.bottomMargin: 8
+                        spacing: 12
 
-                        Rectangle {
-                            id: offModeBtn
-                            objectName: "proxyModeOffBtn"
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            implicitHeight: Math.round(34 * Math.max(1.0, Theme.fontScale * 0.92))
-                            radius: 8
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.RadioButton
-                            Accessible.name: qsTr("Proxy Off")
-                            color: !proxyScroll.isManual
-                                   ? root.acc.selected_tint
-                                   : (offModeArea.containsMouse ? root.pal.hoverFill : "transparent")
-                            border.color: offModeBtn.activeFocus
-                                          ? root.acc.focus_ring
-                                          : (!proxyScroll.isManual ? root.acc.primary : "transparent")
-                            border.width: (!proxyScroll.isManual || offModeBtn.activeFocus) ? 1.5 : 0
-
-                            Keys.onReturnPressed: (event) => { proxyScroll.draftMode = "off"; event.accepted = true }
-                            Keys.onEnterPressed: (event) => { proxyScroll.draftMode = "off"; event.accepted = true }
-                            Keys.onSpacePressed: (event) => { proxyScroll.draftMode = "off"; event.accepted = true }
+                            Layout.minimumWidth: 120
+                            spacing: 2
 
                             Text {
-                                anchors.centerIn: parent
-                                text: qsTr("Off")
-                                color: !proxyScroll.isManual ? root.pal.textPrimary : root.pal.textSecondary
+                                text: qsTr("Proxy Mode")
+                                color: root.pal.textPrimary
                                 font.pixelSize: Theme.sp(13)
-                                font.weight: !proxyScroll.isManual ? Font.DemiBold : Font.Medium
+                                font.weight: Font.Medium
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
 
-                            MouseArea {
-                                id: offModeArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: proxyScroll.draftMode = "off"
+                            Text {
+                                text: proxyScroll.isManual
+                                      ? qsTr("Route network requests through the servers below")
+                                      : qsTr("Connect directly without a system proxy")
+                                color: root.pal.textSecondary
+                                font.pixelSize: Theme.sp(11)
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
                         }
 
                         Rectangle {
-                            id: manualModeBtn
-                            objectName: "proxyModeManualBtn"
-                            Layout.fillWidth: true
-                            implicitHeight: Math.round(34 * Math.max(1.0, Theme.fontScale * 0.92))
+                            id: modeTrack
+                            readonly property int segW: Math.round(78 * Math.max(1.0, Theme.fontScale * 0.92))
+                            readonly property int segH: Math.round(28 * Math.max(1.0, Theme.fontScale * 0.92))
+                            readonly property bool reduceMotion: (typeof bridge !== "undefined" && bridge.reducedMotion === true)
+
+                            Layout.preferredWidth: segW * 2 + 6
+                            Layout.preferredHeight: segH + 6
                             radius: 8
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.RadioButton
-                            Accessible.name: qsTr("Manual Proxy")
-                            color: proxyScroll.isManual
-                                   ? root.acc.selected_tint
-                                   : (manualModeArea.containsMouse ? root.pal.hoverFill : "transparent")
-                            border.color: manualModeBtn.activeFocus
-                                          ? root.acc.focus_ring
-                                          : (proxyScroll.isManual ? root.acc.primary : "transparent")
-                            border.width: (proxyScroll.isManual || manualModeBtn.activeFocus) ? 1.5 : 0
+                            color: root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.06)
+                            border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.07)
+                            border.width: 1
 
-                            Keys.onReturnPressed: (event) => { proxyScroll.draftMode = "manual"; event.accepted = true }
-                            Keys.onEnterPressed: (event) => { proxyScroll.draftMode = "manual"; event.accepted = true }
-                            Keys.onSpacePressed: (event) => { proxyScroll.draftMode = "manual"; event.accepted = true }
+                            // Sliding elevated active thumb
+                            Rectangle {
+                                id: modeThumb
+                                x: proxyScroll.isManual ? (modeTrack.segW + 3) : 3
+                                y: 3
+                                width: modeTrack.segW
+                                height: modeTrack.segH
+                                radius: 6
+                                color: root.isDark ? "#38383C" : "#FFFFFF"
+                                border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.09)
+                                border.width: 1
 
-                            Text {
-                                anchors.centerIn: parent
-                                text: qsTr("Manual")
-                                color: proxyScroll.isManual ? root.pal.textPrimary : root.pal.textSecondary
-                                font.pixelSize: Theme.sp(13)
-                                font.weight: proxyScroll.isManual ? Font.DemiBold : Font.Medium
+                                Behavior on x {
+                                    enabled: !modeTrack.reduceMotion
+                                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                                }
                             }
 
-                            MouseArea {
-                                id: manualModeArea
+                            Row {
                                 anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: proxyScroll.draftMode = "manual"
+                                anchors.margins: 3
+                                spacing: 0
+
+                                Item {
+                                    id: offModeBtn
+                                    objectName: "proxyModeOffBtn"
+                                    width: modeTrack.segW
+                                    height: modeTrack.segH
+                                    activeFocusOnTab: true
+                                    Accessible.role: Accessible.RadioButton
+                                    Accessible.name: qsTr("Proxy Off")
+
+                                    Keys.onReturnPressed: (event) => { proxyScroll.draftMode = "off"; event.accepted = true }
+                                    Keys.onEnterPressed: (event) => { proxyScroll.draftMode = "off"; event.accepted = true }
+                                    Keys.onSpacePressed: (event) => { proxyScroll.draftMode = "off"; event.accepted = true }
+                                    Keys.onRightPressed: (event) => { proxyScroll.draftMode = "manual"; manualModeBtn.forceActiveFocus(); event.accepted = true }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 6
+                                        color: (offModeArea.containsMouse && proxyScroll.isManual)
+                                               ? (root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04))
+                                               : "transparent"
+                                        border.color: offModeBtn.activeFocus ? root.acc.focus_ring : "transparent"
+                                        border.width: offModeBtn.activeFocus ? 2 : 0
+                                    }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: qsTr("Off")
+                                        color: !proxyScroll.isManual ? root.pal.textPrimary : root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(12)
+                                        font.weight: !proxyScroll.isManual ? Font.DemiBold : Font.Medium
+                                    }
+
+                                    MouseArea {
+                                        id: offModeArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: proxyScroll.draftMode = "off"
+                                    }
+                                }
+
+                                Item {
+                                    id: manualModeBtn
+                                    objectName: "proxyModeManualBtn"
+                                    width: modeTrack.segW
+                                    height: modeTrack.segH
+                                    activeFocusOnTab: true
+                                    Accessible.role: Accessible.RadioButton
+                                    Accessible.name: qsTr("Manual Proxy")
+
+                                    Keys.onReturnPressed: (event) => { proxyScroll.draftMode = "manual"; event.accepted = true }
+                                    Keys.onEnterPressed: (event) => { proxyScroll.draftMode = "manual"; event.accepted = true }
+                                    Keys.onSpacePressed: (event) => { proxyScroll.draftMode = "manual"; event.accepted = true }
+                                    Keys.onLeftPressed: (event) => { proxyScroll.draftMode = "off"; offModeBtn.forceActiveFocus(); event.accepted = true }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 6
+                                        color: (manualModeArea.containsMouse && !proxyScroll.isManual)
+                                               ? (root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04))
+                                               : "transparent"
+                                        border.color: manualModeBtn.activeFocus ? root.acc.focus_ring : "transparent"
+                                        border.width: manualModeBtn.activeFocus ? 2 : 0
+                                    }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: qsTr("Manual")
+                                        color: proxyScroll.isManual ? root.pal.textPrimary : root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(12)
+                                        font.weight: proxyScroll.isManual ? Font.DemiBold : Font.Medium
+                                    }
+
+                                    MouseArea {
+                                        id: manualModeArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: proxyScroll.draftMode = "manual"
+                                    }
+                                }
                             }
                         }
                     }
