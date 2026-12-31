@@ -7,6 +7,7 @@ namespace tinexus::terminal {
 
 static VTermScreenCallbacks s_screen_callbacks = {};
 static VTermStateFallbacks s_state_fallbacks = {};
+static VTermSelectionCallbacks s_selection_callbacks = {};
 
 namespace {
 std::string decode_percent_uri(const std::string& input) {
@@ -29,45 +30,6 @@ std::string decode_percent_uri(const std::string& input) {
             }
         }
         out.push_back(input[i]);
-    }
-    return out;
-}
-
-std::string decode_base64(const std::string& in) {
-    static constexpr int8_t kTable[256] = {
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
-        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-2,-1,-1,
-        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
-        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
-        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
-        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-    };
-    std::string out;
-    out.reserve((in.size() * 3) / 4);
-    int val = 0;
-    int bits = -8;
-    for (char ch : in) {
-        const auto c = static_cast<unsigned char>(ch);
-        if (std::isspace(c)) continue;
-        const int8_t d = kTable[c];
-        if (d == -2) break; // '=' padding
-        if (d < 0) return {};
-        val = (val << 6) + d;
-        bits += 6;
-        if (bits >= 0) {
-            out.push_back(static_cast<char>((val >> bits) & 0xFF));
-            bits -= 8;
-        }
     }
     return out;
 }
@@ -133,6 +95,11 @@ TerminalEmulator::TerminalEmulator(int rows, int cols) {
     vterm_screen_set_callbacks(m_screen, &s_screen_callbacks, this);
     s_state_fallbacks.osc = osc_fallback_cb;
     vterm_screen_set_unrecognised_fallbacks(m_screen, &s_state_fallbacks, this);
+    s_selection_callbacks.set = selection_set_cb;
+    s_selection_callbacks.query = nullptr; // write-only OSC 52 for security
+    m_osc52_scratch.resize(65536);
+    vterm_state_set_selection_callbacks(m_state, &s_selection_callbacks, this,
+                                        m_osc52_scratch.data(), m_osc52_scratch.size());
     vterm_screen_reset(m_screen, 1);
 
     set_theme_colors(true);
@@ -489,7 +456,7 @@ std::vector<SearchMatch> TerminalEmulator::find_text(const std::string& needle, 
 int TerminalEmulator::osc_fallback_cb(int command, VTermStringFragment frag, void* user) {
     auto* em = static_cast<TerminalEmulator*>(user);
     if (!em) return 0;
-    if (command != 7 && command != 52) {
+    if (command != 7) {
         return 0;
     }
 
@@ -524,22 +491,30 @@ int TerminalEmulator::osc_fallback_cb(int command, VTermStringFragment frag, voi
         return 1;
     }
 
-    if (command == 52) {
-        // Write-only OSC 52: <sel>;<base64>. Never answer '?' read queries.
-        const size_t semi = payload.find(';');
-        if (semi == std::string::npos) return 1;
-        const std::string_view sel = std::string_view(payload).substr(0, semi);
-        const std::string b64 = payload.substr(semi + 1);
-        if (b64.empty() || b64 == "?") return 1;
-        const std::string decoded = decode_base64(b64);
-        if (!decoded.empty() && em->on_clipboard_set) {
-            const bool usePrimary = (sel.find('p') != std::string_view::npos &&
-                                     sel.find('c') == std::string_view::npos);
-            em->on_clipboard_set(decoded, usePrimary);
-        }
-        return 1;
-    }
     return 0;
+}
+
+int TerminalEmulator::selection_set_cb(VTermSelectionMask mask, VTermStringFragment frag, void* user) {
+    auto* em = static_cast<TerminalEmulator*>(user);
+    if (!em) return 0;
+    constexpr size_t kMaxClipBytes = 1024 * 1024;
+    if (frag.initial) {
+        em->m_sel_osc52_mask = mask;
+        em->m_sel_osc52_buf.clear();
+    }
+    if (frag.str && frag.len > 0 && em->m_sel_osc52_buf.size() < kMaxClipBytes) {
+        const size_t take = std::min(frag.len, kMaxClipBytes - em->m_sel_osc52_buf.size());
+        em->m_sel_osc52_buf.append(frag.str, take);
+    }
+    if (!frag.final) return 1;
+    const std::string payload = std::move(em->m_sel_osc52_buf);
+    em->m_sel_osc52_buf.clear();
+    if (!payload.empty() && em->on_clipboard_set) {
+        const bool usePrimary = ((em->m_sel_osc52_mask & VTERM_SELECTION_PRIMARY) != 0) &&
+                                ((em->m_sel_osc52_mask & VTERM_SELECTION_CLIPBOARD) == 0);
+        em->on_clipboard_set(payload, usePrimary);
+    }
+    return 1;
 }
 
 int TerminalEmulator::damage_cb(VTermRect rect, void* user) {

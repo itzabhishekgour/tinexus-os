@@ -147,11 +147,15 @@ private:
     static int sb_popline_cb(int cols, VTermScreenCell* cells, void* user);
     static int sb_clear_cb(void* user);
     static int osc_fallback_cb(int command, VTermStringFragment frag, void* user);
+    static int selection_set_cb(VTermSelectionMask mask, VTermStringFragment frag, void* user);
     static void output_cb(const char *s, size_t len, void *user);
 
     int m_max_scrollback{MAX_SCROLLBACK};
     std::string m_osc_buf;
     int m_osc_cmd{-1};
+    std::string m_sel_osc52_buf;
+    std::vector<char> m_osc52_scratch;
+    VTermSelectionMask m_sel_osc52_mask{};
 
     TerminalCell convert_vterm_cell(const VTermScreenCell& vcell) const;
     // Helper to read a cell from the scrollback deque (no libvterm involved)

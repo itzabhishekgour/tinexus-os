@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "terminal/TerminalEmulator.hpp"
 #include "terminal/pty_process.hpp"
+#include "TerminalConfig.hpp"
 #include <cassert>
 #include <cerrno>
 #include <iostream>
@@ -234,6 +235,70 @@ static void test_colorterm_and_exit_code() {
     std::cout << "[PASS] test_colorterm_and_exit_code\n";
 }
 
+static void test_osc7_and_osc52_and_search() {
+    tinexus::terminal::TerminalEmulator emu(5, 40);
+    std::string gotCwd;
+    std::string gotClip;
+    bool gotPrimary = true;
+    emu.on_cwd_change = [&](const std::string& p) { gotCwd = p; };
+    emu.on_clipboard_set = [&](const std::string& t, bool prim) {
+        gotClip = t;
+        gotPrimary = prim;
+    };
+
+    // OSC 7 with percent-encoded space
+    const std::string osc7 = "\x1b]7;file://host/tmp/my%20dir\x07";
+    emu.write_input(osc7.c_str(), osc7.size());
+    assert(gotCwd == "/tmp/my dir");
+
+    // OSC 52 read query '?' MUST be ignored (security)
+    const std::string osc52Query = "\x1b]52;c;?\x07";
+    emu.write_input(osc52Query.c_str(), osc52Query.size());
+    assert(gotClip.empty());
+
+    // OSC 52 write base64("hello") == "aGVsbG8="
+    const std::string osc52Write = "\x1b]52;c;aGVsbG8=\x07";
+    emu.write_input(osc52Write.c_str(), osc52Write.size());
+    assert(gotClip == "hello" && !gotPrimary);
+
+    // Scrollback search (case-insensitive & case-sensitive)
+    for (int i = 0; i < 12; ++i) {
+        const std::string l = (i == 2 ? "Found NEEDLE here\r\n" : (i == 9 ? "Another needle\r\n" : "filler line\r\n"));
+        emu.write_input(l.c_str(), l.size());
+    }
+    const auto ci = emu.find_text("needle", false);
+    assert(ci.size() == 2);
+    const auto cs = emu.find_text("NEEDLE", true);
+    assert(cs.size() == 1);
+    emu.scroll_to_abs_row(cs[0].abs_row, 5);
+    assert(emu.scroll_offset() > 0);
+    std::cout << "[PASS] test_osc7_and_osc52_and_search\n";
+}
+
+static void test_terminal_config_parser() {
+    const std::string raw = R"(
+        # comment
+        font_family = "Fira Code" # trailing comment
+        font_size = 99
+        scrollback = 50
+        padding_x = 16
+        padding_y = 12
+        cursor_shape = "bar"
+        cursor_blink = false
+        opacity = 0.2
+    )";
+    const auto cfg = tinexus::terminal::parse_terminal_config(raw);
+    assert(cfg.font_family == "Fira Code");
+    assert(cfg.font_size == 32);     // clamped max
+    assert(cfg.scrollback == 1000);  // clamped min
+    assert(cfg.padding_x == 16);
+    assert(cfg.padding_y == 12);
+    assert(cfg.cursor_shape == "bar");
+    assert(!cfg.cursor_blink);
+    assert(cfg.opacity >= 0.59 && cfg.opacity <= 0.61); // clamped min 0.60
+    std::cout << "[PASS] test_terminal_config_parser\n";
+}
+
 int main() {
     test_scrollback_resize_no_hang();
     test_dirty_rects_bounded();
@@ -244,5 +309,7 @@ int main() {
     test_bracketed_paste();
     test_scrollback_anchor_and_clear();
     test_colorterm_and_exit_code();
+    test_osc7_and_osc52_and_search();
+    test_terminal_config_parser();
     return 0;
 }
