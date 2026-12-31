@@ -333,6 +333,28 @@ static void test_abs_row_access_and_eviction() {
     std::cout << "[PASS] test_abs_row_access_and_eviction\n";
 }
 
+static void test_scrollback_wide_resize_default_bg() {
+    // Regression: after widening/maximizing, scrollback rows saved at the old narrower
+    // width have fewer columns than the new viewport. Cells past line.size() MUST
+    // report default_bg=true (never default_bg=false + RGB 0,0,0 solid black box!).
+    tinexus::terminal::TerminalEmulator emu(6, 40);
+    for (int i = 0; i < 20; ++i) {
+        const std::string l = "line " + std::to_string(i) + "\r\n";
+        emu.write_input(l.c_str(), l.size());
+    }
+    emu.resize(10, 120);
+    emu.scroll_up(8);
+    const auto pastEnd = emu.get_cell(0, 80);
+    assert(pastEnd.attrs.default_fg);
+    assert(pastEnd.attrs.default_bg);
+    const auto pastEndAbs = emu.get_cell_abs(0, 80);
+    assert(pastEndAbs.attrs.default_fg);
+    assert(pastEndAbs.attrs.default_bg);
+    (void)pastEnd;
+    (void)pastEndAbs;
+    std::cout << "[PASS] test_scrollback_wide_resize_default_bg\n";
+}
+
 int main() {
     test_scrollback_resize_no_hang();
     test_dirty_rects_bounded();
@@ -346,5 +368,6 @@ int main() {
     test_osc7_and_osc52_and_search();
     test_terminal_config_parser();
     test_abs_row_access_and_eviction();
+    test_scrollback_wide_resize_default_bg();
     return 0;
 }

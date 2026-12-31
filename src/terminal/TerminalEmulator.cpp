@@ -233,12 +233,14 @@ TerminalCell TerminalEmulator::convert_vterm_cell(const VTermScreenCell& vcell) 
     if (VTERM_COLOR_IS_DEFAULT_FG(&vcell.fg)) {
         tcell.attrs.default_fg = true;
     } else if (VTERM_COLOR_IS_INDEXED(&vcell.fg)) {
+        tcell.attrs.default_fg = false;
         VTermColor pal_fg = vcell.fg;
         vterm_state_get_palette_color(m_state, pal_fg.indexed.idx, &pal_fg);
         tcell.attrs.fg_red = pal_fg.rgb.red;
         tcell.attrs.fg_green = pal_fg.rgb.green;
         tcell.attrs.fg_blue = pal_fg.rgb.blue;
     } else {
+        tcell.attrs.default_fg = false;
         tcell.attrs.fg_red = vcell.fg.rgb.red;
         tcell.attrs.fg_green = vcell.fg.rgb.green;
         tcell.attrs.fg_blue = vcell.fg.rgb.blue;
@@ -247,12 +249,14 @@ TerminalCell TerminalEmulator::convert_vterm_cell(const VTermScreenCell& vcell) 
     if (VTERM_COLOR_IS_DEFAULT_BG(&vcell.bg)) {
         tcell.attrs.default_bg = true;
     } else if (VTERM_COLOR_IS_INDEXED(&vcell.bg)) {
+        tcell.attrs.default_bg = false;
         VTermColor pal_bg = vcell.bg;
         vterm_state_get_palette_color(m_state, pal_bg.indexed.idx, &pal_bg);
         tcell.attrs.bg_red = pal_bg.rgb.red;
         tcell.attrs.bg_green = pal_bg.rgb.green;
         tcell.attrs.bg_blue = pal_bg.rgb.blue;
     } else {
+        tcell.attrs.default_bg = false;
         tcell.attrs.bg_red = vcell.bg.rgb.red;
         tcell.attrs.bg_green = vcell.bg.rgb.green;
         tcell.attrs.bg_blue = vcell.bg.rgb.blue;
