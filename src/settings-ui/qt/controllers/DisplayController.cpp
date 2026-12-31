@@ -8,6 +8,7 @@
 #include <ipcd/protocol/display_protocol.hpp>
 #include <QDateTime>
 #include <QTimer>
+#include <cerrno>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -95,16 +96,23 @@ DisplayController::DisplayController(QObject* parent)
         }
     });
 
+    m_keepTimeoutTimer = new QTimer(this);
+    m_keepTimeoutTimer->setSingleShot(true);
+    m_keepTimeoutTimer->setInterval(3000);
+    connect(m_keepTimeoutTimer, &QTimer::timeout, this, [this]() {
+        if (m_keepAwaitingResult) {
+            m_keepAwaitingResult = false;
+            emit toastRequested(QStringLiteral("Timed out waiting for display save confirmation"), true);
+        }
+    });
+
     refreshHardware();
     m_brightness = hardware::BacklightUtils::get_brightness_percent();
     m_compositorInfo = QString::fromStdString(hardware::DisplayUtils::get_compositor_version_string());
 }
 
 DisplayController::~DisplayController() {
-    if (m_ipcFd >= 0) {
-        ::close(m_ipcFd);
-        m_ipcFd = -1;
-    }
+    closeIpcSocket();
 }
 
 void DisplayController::rebuildModeLists(int activeW, int activeH, int activeMhz) {
@@ -179,7 +187,9 @@ void DisplayController::rebuildModeLists(int activeW, int activeH, int activeMhz
 void DisplayController::parseOutputsTelemetry() {
     const QString prevConnector = m_connectorName;
     m_outputs.clear();
+    m_hasOutputsTelemetry = false;
     int parsedProjection = -1;
+    bool sawRevertPending = false;
 
     const std::string userOutputs = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
     std::ifstream ifs(userOutputs);
@@ -189,7 +199,6 @@ void DisplayController::parseOutputsTelemetry() {
 
     if (ifs.is_open()) {
         std::string line;
-        bool sawRevertPending = false;
         while (std::getline(ifs, line)) {
             if (line.starts_with("revert_pending|")) {
                 try {
@@ -285,6 +294,7 @@ void DisplayController::parseOutputsTelemetry() {
             }
 
             m_outputs.push_back(std::move(snap));
+            m_hasOutputsTelemetry = true;
         }
         if (!sawRevertPending && (m_pendingConfirm || m_revertSecondsRemaining != 0)) {
             m_pendingConfirm = false;
@@ -422,6 +432,10 @@ void DisplayController::parseOutputsTelemetry() {
     }
     m_selectedDisplayIndex = chosenIdx;
     applySelectedOutput(false);
+    // Track committed scale only when compositor telemetry has no pending confirmation.
+    if (m_hasOutputsTelemetry && !sawRevertPending) {
+        m_committedScaleIndex = m_displayScaleIndex;
+    }
 }
 
 void DisplayController::applySelectedOutput(bool emitSideSignals) {
@@ -618,27 +632,36 @@ void DisplayController::keepDisplayChanges() {
     hdr.version = TINEXUS_IPC_VERSION_1;
     hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_KEEP_CHANGES);
     hdr.payload_len = 0;
-    if (sendIpcPacket(&hdr, sizeof(hdr))) {
-        m_pendingConfirm = false;
-        m_revertSecondsRemaining = 0;
-        if (m_confirmPollTimer) m_confirmPollTimer->stop();
-        emit confirmStateChanged();
-        emit toastRequested(QStringLiteral("Display settings saved"), false);
+    if (!sendIpcPacket(&hdr, sizeof(hdr))) {
+        m_keepAwaitingResult = false;
+        if (m_keepTimeoutTimer) m_keepTimeoutTimer->stop();
+        emit toastRequested(QStringLiteral("Couldn't reach compositor to save display settings"), true);
+        return;
     }
-    QTimer::singleShot(180, this, &DisplayController::refreshHardware);
+    // Wait for compositor DISPLAY_CONFIG_RESULT before claiming "saved" or committing scale.
+    m_keepAwaitingResult = true;
+    if (m_keepTimeoutTimer) m_keepTimeoutTimer->start();
 }
 
 void DisplayController::revertDisplayChanges() {
     using namespace tinexus::ipcd::protocol;
+    m_keepAwaitingResult = false;
+    if (m_keepTimeoutTimer) m_keepTimeoutTimer->stop();
     Header hdr{};
     hdr.magic = TINEXUS_IPC_MAGIC;
     hdr.version = TINEXUS_IPC_VERSION_1;
     hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_REVERT_CHANGES);
     hdr.payload_len = 0;
     if (sendIpcPacket(&hdr, sizeof(hdr))) {
+        m_displayScaleIndex = m_committedScaleIndex;
+        if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].scaleIndex = m_committedScaleIndex;
+        }
         m_pendingConfirm = false;
         m_revertSecondsRemaining = 0;
         if (m_confirmPollTimer) m_confirmPollTimer->stop();
+        emit displayScaleIndexChanged();
+        emit displayHardwareChanged();
         emit confirmStateChanged();
         emit toastRequested(QStringLiteral("Reverted display settings"), false);
     }
@@ -803,7 +826,111 @@ void DisplayController::refreshHardware() {
     emit compositorInfoChanged();
 }
 
+void DisplayController::closeIpcSocket() {
+    m_ipcNotifier.reset();
+    m_ipcRxBuffer.clear();
+    if (m_ipcFd >= 0) {
+        ::close(m_ipcFd);
+        m_ipcFd = -1;
+    }
+}
+
+void DisplayController::handleDisplayConfigResult(bool ok,
+                                                  bool pendingConfirm,
+                                                  int revertSecs,
+                                                  bool reverted,
+                                                  const QString& message) {
+    if (m_keepAwaitingResult) {
+        if (ok && !pendingConfirm && !reverted) {
+            m_keepAwaitingResult = false;
+            if (m_keepTimeoutTimer) m_keepTimeoutTimer->stop();
+            m_committedScaleIndex = m_displayScaleIndex;
+            m_pendingConfirm = false;
+            m_revertSecondsRemaining = 0;
+            if (m_confirmPollTimer) m_confirmPollTimer->stop();
+            emit confirmStateChanged();
+            emit toastRequested(
+                message.isEmpty() ? QStringLiteral("Display settings saved") : message,
+                false);
+            QTimer::singleShot(180, this, &DisplayController::refreshHardware);
+            return;
+        }
+        if (!ok) {
+            m_keepAwaitingResult = false;
+            if (m_keepTimeoutTimer) m_keepTimeoutTimer->stop();
+            m_pendingConfirm = pendingConfirm;
+            m_revertSecondsRemaining = revertSecs;
+            emit confirmStateChanged();
+            emit toastRequested(
+                message.isEmpty() ? QStringLiteral("Display settings were not saved") : message,
+                true);
+            return;
+        }
+    }
+
+    m_pendingConfirm = pendingConfirm;
+    m_revertSecondsRemaining = pendingConfirm ? revertSecs : 0;
+    if (!pendingConfirm && m_confirmPollTimer) {
+        m_confirmPollTimer->stop();
+    }
+    emit confirmStateChanged();
+    if (!ok && !message.isEmpty()) {
+        emit toastRequested(message, true);
+    }
+}
+
+void DisplayController::readIpcResponses() {
+    using namespace tinexus::ipcd::protocol;
+    if (m_ipcFd < 0) return;
+
+    char buf[1024];
+    for (;;) {
+        const ssize_t n = ::recv(m_ipcFd, buf, sizeof(buf), MSG_DONTWAIT);
+        if (n > 0) {
+            m_ipcRxBuffer.append(buf, static_cast<qsizetype>(n));
+        } else if (n == 0) {
+            closeIpcSocket();
+            return;
+        } else if (errno == EINTR) {
+            continue;
+        } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            break;
+        } else {
+            closeIpcSocket();
+            return;
+        }
+    }
+
+    while (m_ipcRxBuffer.size() >= static_cast<qsizetype>(sizeof(Header))) {
+        Header hdr{};
+        std::memcpy(&hdr, m_ipcRxBuffer.constData(), sizeof(hdr));
+        if (hdr.magic != TINEXUS_IPC_MAGIC || hdr.payload_len > 65536u) {
+            m_ipcRxBuffer.clear();
+            return;
+        }
+        const qsizetype frameSize = static_cast<qsizetype>(sizeof(Header)) +
+                                    static_cast<qsizetype>(hdr.payload_len);
+        if (m_ipcRxBuffer.size() < frameSize) {
+            return;
+        }
+        if (hdr.msg_type == static_cast<uint16_t>(DisplayMessageType::DISPLAY_CONFIG_RESULT) &&
+            hdr.payload_len == sizeof(DisplayConfigResultPayload)) {
+            DisplayConfigResultPayload pld{};
+            std::memcpy(&pld, m_ipcRxBuffer.constData() + sizeof(Header), sizeof(pld));
+            pld.message[sizeof(pld.message) - 1] = '\0';
+            handleDisplayConfigResult(
+                pld.ok != 0,
+                pld.pending_confirmation != 0,
+                static_cast<int>(pld.revert_seconds_remaining),
+                pld.reverted != 0,
+                QString::fromUtf8(pld.message));
+        }
+        m_ipcRxBuffer.remove(0, frameSize);
+    }
+}
+
 bool DisplayController::sendIpcPacket(const void* data, size_t len) {
+    using namespace tinexus::ipcd::protocol;
     const std::string sock_path = tinexus::common::RuntimePaths::get_ipc_socket_path();
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (m_ipcFd < 0) {
@@ -813,17 +940,29 @@ bool DisplayController::sendIpcPacket(const void* data, size_t len) {
             addr.sun_family = AF_UNIX;
             std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
             if (::connect(m_ipcFd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
-                ::close(m_ipcFd);
-                m_ipcFd = -1;
+                closeIpcSocket();
                 break;
             }
+            struct {
+                Header hdr;
+                uint16_t topic;
+            } __attribute__((packed)) sub{};
+            sub.hdr.magic = TINEXUS_IPC_MAGIC;
+            sub.hdr.version = TINEXUS_IPC_VERSION_1;
+            sub.hdr.msg_type = static_cast<uint16_t>(MessageType::SYS_SUBSCRIBE_TOPIC);
+            sub.hdr.payload_len = sizeof(sub.topic);
+            sub.topic = static_cast<uint16_t>(DisplayMessageType::DISPLAY_CONFIG_RESULT);
+            (void)::send(m_ipcFd, &sub, sizeof(sub), MSG_NOSIGNAL);
+
+            m_ipcNotifier = std::make_unique<QSocketNotifier>(m_ipcFd, QSocketNotifier::Read, this);
+            connect(m_ipcNotifier.get(), &QSocketNotifier::activated,
+                    this, &DisplayController::readIpcResponses);
         }
         ssize_t n = ::send(m_ipcFd, data, len, MSG_NOSIGNAL);
         if (n == static_cast<ssize_t>(len)) {
             return true;
         }
-        ::close(m_ipcFd);
-        m_ipcFd = -1;
+        closeIpcSocket();
     }
     return false;
 }
@@ -869,8 +1008,21 @@ void DisplayController::setDisplayScaleIndex(int index) {
         }
         emit displayScaleIndexChanged();
         emit displayHardwareChanged();
-        emit settingModified(QStringLiteral("display_scale_idx"), index);
+        // displays.toml is the single source of truth: never persist scale before Keep.
         applyFullLayout(true);
+    }
+}
+
+void DisplayController::applyLoadedScaleIndex(int index) {
+    index = std::clamp(index, 0, 3);
+    m_committedScaleIndex = index;
+    if (m_displayScaleIndex != index) {
+        m_displayScaleIndex = index;
+        if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].scaleIndex = index;
+        }
+        emit displayScaleIndexChanged();
+        emit displayHardwareChanged();
     }
 }
 
@@ -978,6 +1130,13 @@ void DisplayController::setNightLight(bool enabled) {
     }
 }
 
+void DisplayController::setNightLightSilent(bool enabled) {
+    if (m_nightLight != enabled) {
+        m_nightLight = enabled;
+        emit nightLightChanged();
+    }
+}
+
 void DisplayController::setNightLightDragging(bool dragging) {
     m_nightLightDragging = dragging;
     if (!dragging) {
@@ -1044,6 +1203,17 @@ void DisplayController::setVrrEnabled(bool enabled) {
         emit vrrEnabledChanged();
         emit displayHardwareChanged();
         emit settingModified(QStringLiteral("vrr_enabled"), enabled);
+    }
+}
+
+void DisplayController::setVrrEnabledSilent(bool enabled) {
+    if (m_vrrEnabled != enabled) {
+        m_vrrEnabled = enabled;
+        if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].vrrEnabled = enabled;
+        }
+        emit vrrEnabledChanged();
+        emit displayHardwareChanged();
     }
 }
 

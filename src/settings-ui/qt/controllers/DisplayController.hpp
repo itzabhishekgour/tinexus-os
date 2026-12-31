@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <QByteArray>
 #include <QObject>
+#include <QSocketNotifier>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <QVariant>
 #include <QVariantList>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace tinexus::settings_ui {
@@ -88,15 +91,20 @@ public slots:
     void revertDisplayChanges();
     void identifyDisplays();
     void setDisplayScaleIndex(int index);
+    void applyLoadedScaleIndex(int index);
+    [[nodiscard]] int committedScaleIndex() const noexcept { return m_committedScaleIndex; }
+    [[nodiscard]] bool hasOutputsTelemetry() const noexcept { return m_hasOutputsTelemetry; }
     void setResolutionIndex(int index);
     void setRefreshIndex(int index);
     void setBrightness(int percent);
     void setNightLight(bool enabled);
+    void setNightLightSilent(bool enabled);
     void setNightLightDragging(bool dragging);
     void previewNightLightTemp(int kelvin);
     void setNightLightTemp(int kelvin);
     void setNightLightTempSilent(int kelvin);
     void setVrrEnabled(bool enabled);
+    void setVrrEnabledSilent(bool enabled);
     void applyLoadedMode(const QString& resolution, int refreshMhz);
     void refreshHardware();
 
@@ -142,12 +150,21 @@ private:
     };
 
     bool sendIpcPacket(const void* data, size_t len);
+    void closeIpcSocket();
+    void readIpcResponses();
+    void handleDisplayConfigResult(bool ok,
+                                   bool pendingConfirm,
+                                   int revertSecs,
+                                   bool reverted,
+                                   const QString& message);
     void sendDisplayIpc(uint8_t flags);
     void parseOutputsTelemetry();
     void applySelectedOutput(bool emitSideSignals);
     void rebuildModeLists(int activeW, int activeH, int activeMhz);
 
     int m_displayScaleIndex{0};
+    int m_committedScaleIndex{0};
+    bool m_hasOutputsTelemetry{false};
     int m_brightness{100};
     bool m_nightLight{false};
     int m_nightLightTemp{4000};
@@ -188,6 +205,10 @@ private:
     int m_requestedHeight{0};
     int m_requestedRefreshMhz{0};
     mutable int m_ipcFd{-1};
+    std::unique_ptr<QSocketNotifier> m_ipcNotifier;
+    QByteArray m_ipcRxBuffer;
+    bool m_keepAwaitingResult{false};
+    QTimer* m_keepTimeoutTimer{nullptr};
     bool m_nightLightDragging{false};
     qint64 m_nightLightSuppressUntilMs{0};
     QTimer* m_nightLightPreviewTimer{nullptr};

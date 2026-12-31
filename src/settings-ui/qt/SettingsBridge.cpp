@@ -228,6 +228,7 @@ void SettingsBridge::selectPage(int page) {
 }
 
 void SettingsBridge::syncSettingToDaemon(const QString& key, const QVariant& value) {
+    if (m_loadingConfig) return;
     saveConfig();
 
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -271,9 +272,9 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
             m_personalization->setFontSizeIndexSilent(idx);
         }
     } else if (lower == QStringLiteral("display_scale_idx")) {
-        bool ok = false;
-        int idx = val.toInt(&ok);
-        if (ok && idx != m_display->displayScaleIndex()) m_display->setDisplayScaleIndex(idx);
+        // displays.toml (via compositor outputs telemetry) is the single source of truth for scale.
+        // Ignore stale daemon broadcasts so settings.toml can never override or trigger layout applies.
+        (void)val;
     } else if (lower == QStringLiteral("battery_pct_mode")) {
         bool ok = false;
         int mode = val.toInt(&ok);
@@ -327,6 +328,12 @@ void SettingsBridge::loadConfig() {
     std::ifstream in(config_path);
     if (!in.is_open()) return;
 
+    struct LoadingGuard {
+        bool& flag;
+        explicit LoadingGuard(bool& f) : flag(f) { flag = true; }
+        ~LoadingGuard() { flag = false; }
+    } guard(m_loadingConfig);
+
     int loadedAccentIdx = 0;
     int loadedWallIdx = 0;
     QString loadedTheme = QStringLiteral("Dark");
@@ -340,102 +347,127 @@ void SettingsBridge::loadConfig() {
     bool sawLegacyDockIndicators = false;
     bool legacyDockIndicators = true;
 
+    std::string section = "root";
     std::string line;
     while (std::getline(in, line)) {
-        auto pos = line.find('=');
+        const auto firstNonWs = line.find_first_not_of(" \t\r");
+        if (firstNonWs == std::string::npos) continue;
+        std::string trimmed = line.substr(firstNonWs);
+        const auto lastNonWs = trimmed.find_last_not_of(" \t\r");
+        if (lastNonWs != std::string::npos) trimmed.resize(lastNonWs + 1);
+        if (trimmed.empty() || trimmed[0] == '#') continue;
+        if (trimmed.front() == '[' && trimmed.back() == ']') {
+            section = trimmed.substr(1, trimmed.size() - 2);
+            continue;
+        }
+        auto pos = trimmed.find('=');
         if (pos == std::string::npos) continue;
+        std::string key = trimmed.substr(0, pos);
+        const auto kEnd = key.find_last_not_of(" \t");
+        key = (kEnd == std::string::npos) ? "" : key.substr(0, kEnd + 1);
+        std::string rawVal = trimmed.substr(pos + 1);
 
         auto stripQuotes = [](const std::string& raw) -> QString {
             return QString::fromStdString(tinexus::common::detail::unquote_toml(raw));
         };
 
-        if (line.starts_with("accent_index")) {
-            try { loadedAccentIdx = std::stoi(line.substr(pos + 1)); } catch (...) {}
-        } else if (line.starts_with("font_size_idx")) {
-            try { m_personalization->setFontSizeIndexSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("selected_wallpaper_idx")) {
-            try { loadedWallIdx = std::stoi(line.substr(pos + 1)); } catch (...) {}
-        } else if (line.starts_with("wallpaper_light_path")) {
-            loadedWallLightPath = stripQuotes(line.substr(pos + 1));
-        } else if (line.starts_with("wallpaper_dark_path")) {
-            loadedWallDarkPath = stripQuotes(line.substr(pos + 1));
-        } else if (line.starts_with("wallpaper_mode")) {
-            m_personalization->setWallpaperModeSilent(stripQuotes(line.substr(pos + 1)));
-        } else if (line.starts_with("wallpaper_path")) {
-            loadedWallPath = stripQuotes(line.substr(pos + 1));
-        } else if (line.starts_with("theme_mode")) {
-            QString tm = stripQuotes(line.substr(pos + 1));
+        // Accept root keys from both [root] (fixed format) and legacy broken [wallpaper]
+        // so existing user settings.toml files never lose any value on upgrade.
+        const bool isRootOrLegacyWallpaper = (section == "root" || section == "wallpaper");
+        if (section == "wallpaper" && key == "path") {
+            if (loadedWallPath.isEmpty()) loadedWallPath = stripQuotes(rawVal);
+        } else if (section == "wallpaper" && key == "mode") {
+            m_personalization->setWallpaperModeSilent(stripQuotes(rawVal));
+        } else if (key == "accent_index" && section == "root") {
+            try { loadedAccentIdx = std::stoi(rawVal); } catch (...) {}
+        } else if (key == "font_size_idx" && section == "root") {
+            try { m_personalization->setFontSizeIndexSilent(std::stoi(rawVal)); } catch (...) {}
+        } else if (key == "selected_wallpaper_idx" && (section == "root" || section == "personalization")) {
+            try { loadedWallIdx = std::stoi(rawVal); } catch (...) {}
+        } else if (key == "wallpaper_light_path" && (section == "root" || section == "personalization")) {
+            loadedWallLightPath = stripQuotes(rawVal);
+        } else if (key == "wallpaper_dark_path" && (section == "root" || section == "personalization")) {
+            loadedWallDarkPath = stripQuotes(rawVal);
+        } else if (key == "wallpaper_mode" && (section == "root" || section == "personalization")) {
+            m_personalization->setWallpaperModeSilent(stripQuotes(rawVal));
+        } else if (key == "wallpaper_path" && (section == "root" || section == "personalization")) {
+            loadedWallPath = stripQuotes(rawVal);
+        } else if (key == "theme_mode" && isRootOrLegacyWallpaper) {
+            QString tm = stripQuotes(rawVal);
             if (!tm.isEmpty()) loadedTheme = tm;
-        } else if (line.starts_with("display_scale_idx")) {
-            try { m_display->setDisplayScaleIndex(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("resolution")) {
-            QString r = stripQuotes(line.substr(pos + 1));
-            if (!r.isEmpty()) loadedResolution = r;
-        } else if (line.starts_with("refresh_mhz")) {
-            try { loadedRefreshMhz = std::stoi(line.substr(pos + 1)); } catch (...) {}
-        } else if (line.starts_with("night_light_temp")) {
-            try { m_display->setNightLightTempSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("night_light")) {
-            m_display->setNightLight(line.find("true") != std::string::npos);
-        } else if (line.starts_with("vrr_enabled")) {
-            if (m_display->vrrSupported()) {
-                m_display->setVrrEnabled(line.find("true") != std::string::npos);
+        } else if (key == "display_scale_idx" && isRootOrLegacyWallpaper) {
+            // Live compositor telemetry (backed by displays.toml) wins over legacy settings.toml.
+            if (!m_display->hasOutputsTelemetry()) {
+                try { m_display->applyLoadedScaleIndex(std::stoi(rawVal)); } catch (...) {}
             }
-        } else if (line.starts_with("ask_to_join")) {
-            try { m_network->setAskToJoinModeSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("screen_timeout_min")) {
-            try { m_system->setScreenTimeoutMin(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("sleep_after_min")) {
-            try { m_system->setSleepAfterMin(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("power_profile_idx")) {
-            try { m_system->applyLoadedPowerProfile(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("battery_pct_mode")) {
-            try { m_system->setBatteryPctModeSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("lock_on_sleep")) {
-            m_system->setLockOnSleep(line.find("true") != std::string::npos);
-        } else if (line.starts_with("pam_auth")) {
-            m_system->setPamAuth(line.find("true") != std::string::npos);
-        } else if (line.starts_with("clipboard_history_size")) {
-            try { m_system->setClipboardHistorySize(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("guard_enabled")) {
-            m_privacy->setGuardEnabled(line.find("true") != std::string::npos);
-        } else if (line.starts_with("sandbox_enabled")) {
-            m_privacy->setSandboxEnabled(line.find("true") != std::string::npos);
-        } else if (line.starts_with("dock_icon_size")) {
-            try { m_dock->setDockIconSizeSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("dock_magnification")) {
-            m_dock->setDockMagnificationSilent(line.find("true") != std::string::npos);
-        } else if (line.starts_with("dock_magnify_scale")) {
-            try { m_dock->setDockMagnifyScaleSilent(std::stod(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("dock_auto_hide")) {
-            m_dock->setDockAutoHideSilent(line.find("true") != std::string::npos);
-        } else if (line.starts_with("dock_show_hover_title")) {
-            m_dock->setDockShowHoverTitleSilent(line.find("true") != std::string::npos);
+        } else if (key == "resolution" && isRootOrLegacyWallpaper) {
+            QString r = stripQuotes(rawVal);
+            if (!r.isEmpty()) loadedResolution = r;
+        } else if (key == "refresh_mhz" && isRootOrLegacyWallpaper) {
+            try { loadedRefreshMhz = std::stoi(rawVal); } catch (...) {}
+        } else if (key == "night_light_temp" && isRootOrLegacyWallpaper) {
+            try { m_display->setNightLightTempSilent(std::stoi(rawVal)); } catch (...) {}
+        } else if (key == "night_light" && isRootOrLegacyWallpaper) {
+            m_display->setNightLightSilent(rawVal.find("true") != std::string::npos);
+        } else if (key == "vrr_enabled" && isRootOrLegacyWallpaper) {
+            if (m_display->vrrSupported()) {
+                m_display->setVrrEnabledSilent(rawVal.find("true") != std::string::npos);
+            }
+        } else if (key == "ask_to_join" && isRootOrLegacyWallpaper) {
+            try { m_network->setAskToJoinModeSilent(std::stoi(rawVal)); } catch (...) {}
+        } else if (key == "screen_timeout_min" && isRootOrLegacyWallpaper) {
+            try { m_system->setScreenTimeoutMin(std::stoi(rawVal)); } catch (...) {}
+        } else if (key == "sleep_after_min" && isRootOrLegacyWallpaper) {
+            try { m_system->setSleepAfterMin(std::stoi(rawVal)); } catch (...) {}
+        } else if (key == "power_profile_idx" && isRootOrLegacyWallpaper) {
+            try { m_system->applyLoadedPowerProfile(std::stoi(rawVal)); } catch (...) {}
+        } else if (key == "battery_pct_mode" && isRootOrLegacyWallpaper) {
+            try { m_system->setBatteryPctModeSilent(std::stoi(rawVal)); } catch (...) {}
+        } else if (key == "lock_on_sleep" && isRootOrLegacyWallpaper) {
+            m_system->setLockOnSleep(rawVal.find("true") != std::string::npos);
+        } else if (key == "pam_auth" && isRootOrLegacyWallpaper) {
+            m_system->setPamAuth(rawVal.find("true") != std::string::npos);
+        } else if (key == "clipboard_history_size" && isRootOrLegacyWallpaper) {
+            try { m_system->setClipboardHistorySize(std::stoi(rawVal)); } catch (...) {}
+        } else if (key == "guard_enabled" && isRootOrLegacyWallpaper) {
+            m_privacy->setGuardEnabled(rawVal.find("true") != std::string::npos);
+        } else if (key == "sandbox_enabled" && isRootOrLegacyWallpaper) {
+            m_privacy->setSandboxEnabled(rawVal.find("true") != std::string::npos);
+        } else if (key == "dock_icon_size" && (section == "dock" || section == "root")) {
+            try { m_dock->setDockIconSizeSilent(std::stoi(rawVal)); } catch (...) {}
+        } else if (key == "dock_magnification" && (section == "dock" || section == "root")) {
+            m_dock->setDockMagnificationSilent(rawVal.find("true") != std::string::npos);
+        } else if (key == "dock_magnify_scale" && (section == "dock" || section == "root")) {
+            try { m_dock->setDockMagnifyScaleSilent(std::stod(rawVal)); } catch (...) {}
+        } else if (key == "dock_auto_hide" && (section == "dock" || section == "root")) {
+            m_dock->setDockAutoHideSilent(rawVal.find("true") != std::string::npos);
+        } else if (key == "dock_show_hover_title" && (section == "dock" || section == "root")) {
+            m_dock->setDockShowHoverTitleSilent(rawVal.find("true") != std::string::npos);
             sawDockHoverTitle = true;
-        } else if (line.starts_with("dock_show_running_indicators")) {
-            m_dock->setDockShowRunningIndicatorsSilent(line.find("true") != std::string::npos);
+        } else if (key == "dock_show_running_indicators" && (section == "dock" || section == "root")) {
+            m_dock->setDockShowRunningIndicatorsSilent(rawVal.find("true") != std::string::npos);
             sawDockRunningIndicators = true;
-        } else if (line.starts_with("dock_show_indicators")) {
-            legacyDockIndicators = (line.find("true") != std::string::npos);
+        } else if (key == "dock_show_indicators" && (section == "dock" || section == "root")) {
+            legacyDockIndicators = (rawVal.find("true") != std::string::npos);
             sawLegacyDockIndicators = true;
-        } else if (line.starts_with("clock_24h")) {
-            m_dateTime->setClock24hSilent(line.find("true") != std::string::npos);
-        } else if (line.starts_with("alttab_style")) {
-            const bool isStage = (line.find("stage") != std::string::npos);
+        } else if (key == "clock_24h" && isRootOrLegacyWallpaper) {
+            m_dateTime->setClock24hSilent(rawVal.find("true") != std::string::npos);
+        } else if (key == "alttab_style" && isRootOrLegacyWallpaper) {
+            const bool isStage = (rawVal.find("stage") != std::string::npos);
             m_personalization->setAlttabStyleSilent(isStage ? QStringLiteral("stage") : QStringLiteral("grid"));
-        } else if (line.starts_with("reduced_motion")) {
-            const bool rm = (line.find("true") != std::string::npos || line.find("= 1") != std::string::npos || line.find("=1") != std::string::npos);
+        } else if (key == "reduced_motion" && isRootOrLegacyWallpaper) {
+            const bool rm = (rawVal.find("true") != std::string::npos || rawVal.find("1") != std::string::npos);
             m_personalization->setReducedMotionSilent(rm);
-        } else if (line.starts_with("num_lock_startup")) {
-            if (line.find("\"on\"") != std::string::npos || line.find("= on") != std::string::npos) {
+        } else if (key == "num_lock_startup" && isRootOrLegacyWallpaper) {
+            if (rawVal.find("on") != std::string::npos) {
                 m_shortcuts->setNumLockStartupSilent(QStringLiteral("on"));
-            } else if (line.find("\"off\"") != std::string::npos || line.find("= off") != std::string::npos) {
+            } else if (rawVal.find("off") != std::string::npos) {
                 m_shortcuts->setNumLockStartupSilent(QStringLiteral("off"));
             } else {
                 m_shortcuts->setNumLockStartupSilent(QStringLiteral("last"));
             }
-        } else if (line.starts_with("disable_while_typing")) {
-            const bool dwt = !(line.find("false") != std::string::npos || line.find("= 0") != std::string::npos || line.find("=0") != std::string::npos);
+        } else if (key == "disable_while_typing" && isRootOrLegacyWallpaper) {
+            const bool dwt = !(rawVal.find("false") != std::string::npos || rawVal.find("0") != std::string::npos);
             m_shortcuts->setDisableWhileTypingSilent(dwt);
         }
     }
@@ -495,30 +527,23 @@ void SettingsBridge::saveConfig() {
         }
         if (wall_light.empty()) wall_light = wall_path;
         if (wall_dark.empty()) wall_dark = wall_path;
+        std::string esc_wall, esc_light, esc_dark, esc_mode;
         if (!wall_path.empty()) {
             const std::string wall_mode = tinexus::common::normalize_wallpaper_mode(
                 m_personalization->wallpaperMode().toStdString());
-            const std::string esc_wall = tinexus::common::toml_escape(wall_path);
-            const std::string esc_light = tinexus::common::toml_escape(wall_light);
-            const std::string esc_dark = tinexus::common::toml_escape(wall_dark);
-            const std::string esc_mode = tinexus::common::toml_escape(wall_mode);
+            esc_wall = tinexus::common::toml_escape(wall_path);
+            esc_light = tinexus::common::toml_escape(wall_light);
+            esc_dark = tinexus::common::toml_escape(wall_dark);
+            esc_mode = tinexus::common::toml_escape(wall_mode);
             out << "wallpaper_path = \"" << esc_wall << "\"\n";
             out << "wallpaper_light_path = \"" << esc_light << "\"\n";
             out << "wallpaper_dark_path = \"" << esc_dark << "\"\n";
             out << "wallpaper_mode = \"" << esc_mode << "\"\n";
-            out << "\n[personalization]\n";
-            out << "wallpaper_path = \"" << esc_wall << "\"\n";
-            out << "wallpaper_light_path = \"" << esc_light << "\"\n";
-            out << "wallpaper_dark_path = \"" << esc_dark << "\"\n";
-            out << "wallpaper_mode = \"" << esc_mode << "\"\n";
-            out << "selected_wallpaper_idx = " << wallIdx << "\n";
-            out << "\n[wallpaper]\n";
-            out << "path = \"" << esc_wall << "\"\n";
-            out << "mode = \"" << esc_mode << "\"\n";
         }
+        // Emit all root-level settings BEFORE any [section] table header (valid TOML scoping).
         out << "theme_mode = \"" << tinexus::common::toml_escape(m_personalization->themeMode().toStdString()) << "\"\n";
         out << "theme = \"" << tinexus::common::toml_escape(m_personalization->themeMode().toLower().toStdString()) << "\"\n";
-        out << "display_scale_idx = " << m_display->displayScaleIndex() << "\n";
+        out << "display_scale_idx = " << m_display->committedScaleIndex() << "\n";
         out << "resolution = \"" << tinexus::common::toml_escape(resStr.toStdString()) << "\"\n";
         if (rateMhz > 0) out << "refresh_mhz = " << rateMhz << "\n";
         out << "night_light = " << (m_display->nightLight() ? "true" : "false") << "\n";
@@ -538,8 +563,19 @@ void SettingsBridge::saveConfig() {
         out << "pam_auth = " << (m_system->pamAuth() ? "true" : "false") << "\n";
         out << "clipboard_history_size = " << m_system->clipboardHistorySize() << "\n";
         out << "guard_enabled = " << (m_privacy->guardEnabled() ? "true" : "false") << "\n";
-        out << "sandbox_enabled = " << (m_privacy->sandboxEnabled() ? "true" : "false") << "\n\n";
-        out << "[dock]\n";
+        out << "sandbox_enabled = " << (m_privacy->sandboxEnabled() ? "true" : "false") << "\n";
+        if (!wall_path.empty()) {
+            out << "\n[personalization]\n";
+            out << "wallpaper_path = \"" << esc_wall << "\"\n";
+            out << "wallpaper_light_path = \"" << esc_light << "\"\n";
+            out << "wallpaper_dark_path = \"" << esc_dark << "\"\n";
+            out << "wallpaper_mode = \"" << esc_mode << "\"\n";
+            out << "selected_wallpaper_idx = " << wallIdx << "\n";
+            out << "\n[wallpaper]\n";
+            out << "path = \"" << esc_wall << "\"\n";
+            out << "mode = \"" << esc_mode << "\"\n";
+        }
+        out << "\n[dock]\n";
         out << "dock_icon_size = " << m_dock->dockIconSize() << "\n";
         out << "dock_magnification = " << (m_dock->dockMagnification() ? "true" : "false") << "\n";
         out << "dock_magnify_scale = " << m_dock->dockMagnifyScale() << "\n";

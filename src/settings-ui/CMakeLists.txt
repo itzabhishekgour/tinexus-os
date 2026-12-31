@@ -63,9 +63,78 @@ if(Qt6_FOUND)
         tinexus_warnings
         tinexus-guard
     )
-    install(TARGETS tinexus-settings-ui RUNTIME DESTINATION bin)
+    if(TARGET tinexus-settings-ui)
+        install(TARGETS tinexus-settings-ui RUNTIME DESTINATION bin)
+    endif()
+
+    add_executable(test-settings-bridge-critical
+        qt/test_settings_bridge_critical.cpp
+        qt/SettingsBridge.cpp
+        qt/SettingsAdaptor.cpp
+        qt/SettingsAdaptor.hpp
+        include/settings-ui/SettingsAdaptor.hpp
+        ${SETTINGS_CONTROLLER_SRCS}
+        WifiManager.cpp
+    )
+    set_target_properties(test-settings-bridge-critical PROPERTIES
+        AUTOMOC ON
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    )
+    target_include_directories(test-settings-bridge-critical PRIVATE include qt ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/ipcd/include)
+    target_compile_definitions(test-settings-bridge-critical PRIVATE TINEXUS_SRC_DIR="${CMAKE_SOURCE_DIR}")
+    target_link_libraries(test-settings-bridge-critical PRIVATE
+        tinexus_common
+        tinexus-guard
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Qml
+        Qt6::Quick
+        Qt6::QuickControls2
+        Qt6::Widgets
+        Qt6::DBus
+        Qt6::Svg
+    )
+    if(PAM_LIBRARY AND PAM_INCLUDE_DIR)
+        target_include_directories(test-settings-bridge-critical PRIVATE ${PAM_INCLUDE_DIR})
+        target_link_libraries(test-settings-bridge-critical PRIVATE ${PAM_LIBRARY})
+        target_compile_definitions(test-settings-bridge-critical PRIVATE TINEXUS_SETTINGS_HAS_PAM=1)
+    endif()
+    add_test(NAME test_settings_toml_scoping COMMAND test-settings-bridge-critical toml-scoping)
+    add_test(NAME test_settings_load_no_rewrite COMMAND test-settings-bridge-critical load-no-rewrite)
+    add_test(NAME test_settings_async_safety COMMAND test-settings-bridge-critical async-safety)
 
     # Qt6 Visual Test Renderers
+    add_executable(test-display-scale-persistence
+        qt/test_display_scale_persistence.cpp
+        qt/SettingsBridge.cpp
+        qt/SettingsAdaptor.cpp
+        qt/SettingsAdaptor.hpp
+        include/settings-ui/SettingsAdaptor.hpp
+        WifiManager.cpp
+        ${SETTINGS_CONTROLLER_SRCS}
+    )
+    set_target_properties(test-display-scale-persistence PROPERTIES
+        AUTOMOC ON
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    )
+    target_include_directories(test-display-scale-persistence PRIVATE include qt ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/ipcd/include)
+    target_link_libraries(test-display-scale-persistence PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Quick
+        Qt6::Qml
+        Qt6::QuickControls2
+        Qt6::DBus
+        Qt6::Svg
+        tinexus_common
+        tinexus_warnings
+        tinexus-guard
+    )
+    add_test(NAME test_display_scale_persistence COMMAND test-display-scale-persistence)
+
     add_executable(test-settings-render
         test_settings_render.cpp
         qt/SettingsBridge.cpp

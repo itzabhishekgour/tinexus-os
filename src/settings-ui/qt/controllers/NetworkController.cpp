@@ -127,21 +127,19 @@ void NetworkController::disconnectWifi() {
 
 void NetworkController::forgetWifi(const QString& ssid) {
     if (ssid.trimmed().isEmpty()) return;
-    QPointer<NetworkController> self(this);
+    auto dispatch = m_uiDispatch;
     const std::string target = ssid.toStdString();
-    std::thread([self, target, ssid]() {
+    std::thread([dispatch, target, ssid]() {
         std::string err;
         const bool ok = tinexus::net::nmcli_forget_wifi(target, err);
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, ssid, ok, err]() {
-            if (!self) return;
-            emit self->toastRequested(
+        dispatch->post<NetworkController>([ssid, ok, err](NetworkController* s) {
+            emit s->toastRequested(
                 ok ? QStringLiteral("Forgot Wi-Fi network \"%1\"").arg(ssid)
                    : QString::fromStdString(err.empty() ? "Could not remove saved network" : err),
                 !ok);
-            self->refreshNetworkInterfaces();
-            emit self->wifiNetworksChanged();
-        }, Qt::QueuedConnection);
+            s->refreshNetworkInterfaces();
+            emit s->wifiNetworksChanged();
+        });
     }).detach();
 }
 
@@ -167,39 +165,35 @@ void NetworkController::setAskToJoinModeSilent(int mode) {
 void NetworkController::connectEthernet(const QString& device) {
     if (device.isEmpty()) return;
     emit toastRequested(QStringLiteral("Connecting Ethernet (%1)...").arg(device), false);
-    QPointer<NetworkController> self(this);
+    auto dispatch = m_uiDispatch;
     const std::string dev = device.toStdString();
-    std::thread([self, dev, device]() {
+    std::thread([dispatch, dev, device]() {
         std::string err;
         const bool ok = tinexus::net::nmcli_set_device_connected(dev, true, err);
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, device, ok, err]() {
-            if (!self) return;
-            emit self->toastRequested(
+        dispatch->post<NetworkController>([device, ok, err](NetworkController* s) {
+            emit s->toastRequested(
                 ok ? QStringLiteral("Ethernet %1 connected").arg(device)
                    : QString::fromStdString(err.empty() ? "Ethernet activation failed" : err),
                 !ok);
-            self->refreshNetworkInterfaces();
-        }, Qt::QueuedConnection);
+            s->refreshNetworkInterfaces();
+        });
     }).detach();
 }
 
 void NetworkController::disconnectEthernet(const QString& device) {
     if (device.isEmpty()) return;
-    QPointer<NetworkController> self(this);
+    auto dispatch = m_uiDispatch;
     const std::string dev = device.toStdString();
-    std::thread([self, dev, device]() {
+    std::thread([dispatch, dev, device]() {
         std::string err;
         const bool ok = tinexus::net::nmcli_set_device_connected(dev, false, err);
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, device, ok, err]() {
-            if (!self) return;
-            emit self->toastRequested(
+        dispatch->post<NetworkController>([device, ok, err](NetworkController* s) {
+            emit s->toastRequested(
                 ok ? QStringLiteral("Ethernet %1 disconnected").arg(device)
                    : QString::fromStdString(err.empty() ? "Ethernet disconnect failed" : err),
                 !ok);
-            self->refreshNetworkInterfaces();
-        }, Qt::QueuedConnection);
+            s->refreshNetworkInterfaces();
+        });
     }).detach();
 }
 
@@ -219,10 +213,10 @@ void NetworkController::refreshNetworkInterfaces() {
     }
     emit networkInterfacesChanged();
 
-    QPointer<NetworkController> self(this);
+    auto dispatch = m_uiDispatch;
     const std::string wifiIface = activeInterface().toStdString();
     const std::string curSsid = connectedSsid().toStdString();
-    std::thread([self, wifiIface, curSsid]() {
+    std::thread([dispatch, wifiIface, curSsid]() {
         auto eths = tinexus::net::get_ethernet_devices();
         QVariantList ethList;
         for (const auto& e : eths) {
@@ -299,26 +293,24 @@ void NetworkController::refreshNetworkInterfaces() {
         wifiDetMap[QStringLiteral("dns")] = dns;
         wifiDetMap[QStringLiteral("mac")] = mac;
 
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, ethList, savedList, gw, dns, mac, wifiDetMap]() {
-            if (!self) return;
-            if (self->m_ethernetDevices != ethList) {
-                self->m_ethernetDevices = ethList;
-                emit self->ethernetDevicesChanged();
+        dispatch->post<NetworkController>([ethList, savedList, gw, dns, mac, wifiDetMap](NetworkController* s) {
+            if (s->m_ethernetDevices != ethList) {
+                s->m_ethernetDevices = ethList;
+                emit s->ethernetDevicesChanged();
             }
-            if (self->m_savedWifiNetworks != savedList) {
-                self->m_savedWifiNetworks = savedList;
-                emit self->savedWifiNetworksChanged();
-                emit self->wifiNetworksChanged();
+            if (s->m_savedWifiNetworks != savedList) {
+                s->m_savedWifiNetworks = savedList;
+                emit s->savedWifiNetworksChanged();
+                emit s->wifiNetworksChanged();
             }
-            if (self->m_wifiGateway != gw || self->m_wifiDns != dns || self->m_wifiMac != mac || self->m_wifiDetails != wifiDetMap) {
-                self->m_wifiGateway = gw;
-                self->m_wifiDns = dns;
-                self->m_wifiMac = mac;
-                self->m_wifiDetails = wifiDetMap;
-                emit self->wifiDetailsChanged();
+            if (s->m_wifiGateway != gw || s->m_wifiDns != dns || s->m_wifiMac != mac || s->m_wifiDetails != wifiDetMap) {
+                s->m_wifiGateway = gw;
+                s->m_wifiDns = dns;
+                s->m_wifiMac = mac;
+                s->m_wifiDetails = wifiDetMap;
+                emit s->wifiDetailsChanged();
             }
-        }, Qt::QueuedConnection);
+        });
     }).detach();
 }
 

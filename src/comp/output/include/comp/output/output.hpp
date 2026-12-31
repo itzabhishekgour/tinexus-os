@@ -48,6 +48,7 @@ public:
     virtual bool step_global_animations(const struct timespec& /*now*/, double /*first_frame_dt*/) { return false; }
     virtual void reset_global_anim_clock() noexcept {}
     virtual bool is_session_active() const noexcept { return true; }
+    virtual void on_output_config_applied(struct wlr_output* /*output*/, uint8_t /*flags*/) {}
 };
 
 class TinexusOutput {
@@ -97,6 +98,7 @@ private:
         uint8_t flags{0};
         uint16_t night_light_temp{4000};
         uint8_t transform{0};
+        uint8_t retries_left{0};
         std::function<void(bool)> on_applied;
     };
 

@@ -40,11 +40,15 @@ option(TINEXUS_BUILD_QT_APPS "Build Qt6-based desktop applications and test harn
 # Dynamically query wlroots package version to inject into compositor and UI string queries
 find_package(PkgConfig QUIET)
 if(PKG_CONFIG_FOUND)
-    pkg_check_modules(WLROOTS_GLOBAL QUIET wlroots-0.19 wlroots-0.18 wlroots)
-    if(WLROOTS_GLOBAL_FOUND AND WLROOTS_GLOBAL_VERSION)
-        add_compile_definitions(TINEXUS_WLROOTS_VERSION="${WLROOTS_GLOBAL_VERSION}")
-    endif()
+    foreach(_wlr_pc IN ITEMS wlroots-0.19 wlroots-0.18 wlroots)
+        pkg_check_modules(WLROOTS_GLOBAL QUIET ${_wlr_pc})
+        if(WLROOTS_GLOBAL_FOUND AND WLROOTS_GLOBAL_VERSION)
+            add_compile_definitions(TINEXUS_WLROOTS_VERSION="${WLROOTS_GLOBAL_VERSION}")
+            break()
+        endif()
+    endforeach()
 endif()
+add_compile_definitions(TINEXUS_PLATFORM_VERSION="${TINEXUS_VERSION}")
 
 # Interface target for warning flags
 add_library(tinexus_warnings INTERFACE)

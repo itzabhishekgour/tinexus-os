@@ -161,8 +161,33 @@ class SettingsBridge : public QObject {
 
     // ── About & System Specs ──────────────────────────────────────────────
     Q_PROPERTY(QString osVersion READ osVersion NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString osName READ osName NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString kernelVersion READ kernelVersion NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString kernelRelease READ kernelRelease NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString osArch READ osArch NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString releaseChannel READ releaseChannel NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString releaseCodename READ releaseCodename NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString osType READ osType NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString windowingSystem READ windowingSystem NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString hardwareModel READ hardwareModel NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString virtualization READ virtualization NOTIFY aboutInfoChanged)
+    Q_PROPERTY(int cpuCores READ cpuCores NOTIFY aboutInfoChanged)
+    Q_PROPERTY(int cpuPhysicalCores READ cpuPhysicalCores NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString cpuModel READ cpuModel NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString cpuDisplayName READ cpuDisplayName NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString cpuTopologyText READ cpuTopologyText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString cpuFrequencyText READ cpuFrequencyText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString cpuCacheText READ cpuCacheText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString cpuSteppingText READ cpuSteppingText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString cpuMicrocodeText READ cpuMicrocodeText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString memTotalText READ memTotalText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString memUsedText READ memUsedText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(int memUsedPercent READ memUsedPercent NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString memInfo READ memInfo NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString diskCapacityText READ diskCapacityText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString diskUsedText READ diskUsedText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString diskFreeText READ diskFreeText NOTIFY aboutInfoChanged)
+    Q_PROPERTY(int diskUsedPercent READ diskUsedPercent NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString storageInfo READ storageInfo NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString displayInfo READ displayInfo NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString graphicsEngine READ graphicsEngine NOTIFY aboutInfoChanged)
@@ -170,6 +195,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QString osReleaseVersion READ osReleaseVersion NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString deviceHostname READ deviceHostname NOTIFY aboutInfoChanged)
+    Q_PROPERTY(bool hostnameChanging READ hostnameChanging NOTIFY hostnameChangingChanged)
     Q_PROPERTY(QString systemReportText READ systemReportText NOTIFY systemReportChanged)
     Q_PROPERTY(bool updateChecking READ updateChecking NOTIFY updateStateChanged)
     Q_PROPERTY(bool updateInstalling READ updateInstalling NOTIFY updateStateChanged)
@@ -353,8 +379,33 @@ public:
 
     // About
     QString osVersion() const { return m_about->osVersion(); }
+    QString osName() const { return m_about->osName(); }
+    QString kernelVersion() const { return m_about->kernelVersion(); }
+    QString kernelRelease() const { return m_about->kernelRelease(); }
+    QString osArch() const { return m_about->osArch(); }
+    QString releaseChannel() const { return m_about->releaseChannel(); }
+    QString releaseCodename() const { return m_about->releaseCodename(); }
+    QString osType() const { return m_about->osType(); }
+    QString windowingSystem() const { return m_about->windowingSystem(); }
+    QString hardwareModel() const { return m_about->hardwareModel(); }
+    QString virtualization() const { return m_about->virtualization(); }
+    int cpuCores() const { return m_about->cpuCores(); }
+    int cpuPhysicalCores() const { return m_about->cpuPhysicalCores(); }
     QString cpuModel() const { return m_about->cpuModel(); }
+    QString cpuDisplayName() const { return m_about->cpuDisplayName(); }
+    QString cpuTopologyText() const { return m_about->cpuTopologyText(); }
+    QString cpuFrequencyText() const { return m_about->cpuFrequencyText(); }
+    QString cpuCacheText() const { return m_about->cpuCacheText(); }
+    QString cpuSteppingText() const { return m_about->cpuSteppingText(); }
+    QString cpuMicrocodeText() const { return m_about->cpuMicrocodeText(); }
+    QString memTotalText() const { return m_about->memTotalText(); }
+    QString memUsedText() const { return m_about->memUsedText(); }
+    int memUsedPercent() const { return m_about->memUsedPercent(); }
     QString memInfo() const { return m_about->memInfo(); }
+    QString diskCapacityText() const { return m_about->diskCapacityText(); }
+    QString diskUsedText() const { return m_about->diskUsedText(); }
+    QString diskFreeText() const { return m_about->diskFreeText(); }
+    int diskUsedPercent() const { return m_about->diskUsedPercent(); }
     QString storageInfo() const { return m_about->storageInfo(); }
     QString displayInfo() const { return m_about->displayInfo(); }
     QString graphicsEngine() const { return m_about->graphicsEngine(); }
@@ -362,6 +413,7 @@ public:
     QString appVersion() const { return m_about->platformVersion(); }
     QString osReleaseVersion() const { return m_about->osReleaseVersion(); }
     QString deviceHostname() const { return m_about->deviceHostname(); }
+    bool hostnameChanging() const { return m_about->hostnameChanging(); }
     QString systemReportText() const { return m_about->systemReportText(); }
     bool updateChecking() const { return m_about->updateChecking(); }
     bool updateInstalling() const { return m_about->updateInstalling(); }
@@ -541,8 +593,13 @@ public slots:
     void refreshSystemReport() { m_about->refreshSystemReport(); }
     void refreshAbout() { m_about->refreshSystemInfo(); m_about->refreshSystemReport(); }
     void copySystemReport() { m_about->copySystemReport(); }
+    void copyVersionString() { m_about->copyVersionString(); }
+    void copySoftwareDetails() { m_about->copySoftwareDetails(); }
+    void copyHardwareDetails() { m_about->copyHardwareDetails(); }
+    void copyProcessorDetails() { m_about->copyProcessorDetails(); }
     void checkForUpdates() { m_about->checkForUpdates(); }
     void installUpdates() { m_about->installUpdates(); }
+    void setDeviceHostname(const QString& newName) { m_about->setDeviceHostname(newName); }
 
     // Search
     void setSearchQuery(const QString& query) { m_search->setSearchQuery(query); }
@@ -654,6 +711,7 @@ signals:
     void systemUsersChanged();
 
     void aboutInfoChanged();
+    void hostnameChangingChanged();
     void systemReportChanged();
     void updateStateChanged();
     void userInfoChanged();
@@ -684,6 +742,7 @@ private:
     void syncSettingToDaemon(const QString& key, const QVariant& value);
 
     int m_currentPage{0};
+    bool m_loadingConfig{false};
 
     std::unique_ptr<DisplayController> m_display;
     std::unique_ptr<AudioController> m_audio;

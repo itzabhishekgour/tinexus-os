@@ -3,6 +3,7 @@
 #include <common/BacklightUtils.hpp>
 #include <common/AudioUtils.hpp>
 #include <common/DisplayUtils.hpp>
+#include <common/version.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/MemoryInfo.hpp>
 #include <cassert>
@@ -199,7 +200,7 @@ void test_display_utils_mock() {
     assert(DisplayUtils::sanitize_gpu_name("llvmpipe (LLVM 15.0.6, 256 bits)") ==
            "Software Rasterizer (LLVMpipe)");
 
-    // Test /etc/os-release parsing
+    // Test /etc/os-release parsing & missing-file build-time fallback (no hardcoded 1.0)
     std::string mock_os = "/tmp/test_tinexus_os_release";
     {
         std::ofstream osf(mock_os);
@@ -207,6 +208,19 @@ void test_display_utils_mock() {
     }
     assert(DisplayUtils::get_os_pretty_name(mock_os) == "Tinexus OS 1.0 (Aura)");
     std::filesystem::remove(mock_os);
+    const std::string fallback_os = DisplayUtils::get_os_pretty_name("/tmp/definitely_missing_tinexus_os_release");
+    assert(fallback_os == (std::string(tinexus::PLATFORM_NAME) + " " + std::string(tinexus::VERSION_STRING)));
+
+    // Test Zink/NVK nested-parenthetical GPU sanitizer
+    assert(DisplayUtils::sanitize_gpu_name("zink Vulkan 1.4(NVIDIA GeForce GTX 1650 Ti (NVK TU117) (MESA_NVK))") ==
+           "NVIDIA GeForce GTX 1650 Ti");
+
+    // Ensure renderer string never fabricates "Direct Scanout"
+    const std::string ren_str = DisplayUtils::get_renderer_backend_string();
+    assert(ren_str.find("Direct Scanout") == std::string::npos);
+    const std::string comp_str = DisplayUtils::get_compositor_version_string();
+    assert(comp_str.find("Direct Scanout") == std::string::npos);
+    assert(comp_str.find("tinexus-comp (wlroots") == 0);
 
     // Test shared /proc/meminfo parser (MemTotal - MemAvailable)
     std::string mock_mem = "/tmp/test_tinexus_meminfo";

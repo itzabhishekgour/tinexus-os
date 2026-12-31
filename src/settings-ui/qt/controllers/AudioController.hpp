@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "AsyncUiDispatch.hpp"
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -28,7 +29,7 @@ class AudioController : public QObject {
 
 public:
     explicit AudioController(QObject* parent = nullptr);
-    ~AudioController() override = default;
+    ~AudioController() override { m_uiDispatch->invalidate(); }
 
     int volume() const { return m_volume; }
     bool muted() const { return m_muted; }
@@ -83,6 +84,7 @@ private:
     QTimer m_volumeApplyTimer;
     int m_pendingVolume{-1};
     std::shared_ptr<std::atomic<bool>> m_audioBusy{std::make_shared<std::atomic<bool>>(false)};
+    std::shared_ptr<AsyncUiDispatch> m_uiDispatch{std::make_shared<AsyncUiDispatch>(this)};
 };
 
 } // namespace tinexus::settings_ui

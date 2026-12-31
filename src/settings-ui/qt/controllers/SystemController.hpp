@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "AsyncUiDispatch.hpp"
 #include <QObject>
 #include <QString>
 #include <QVariant>
@@ -26,7 +27,7 @@ class SystemController : public QObject {
 
 public:
     explicit SystemController(QObject* parent = nullptr);
-    ~SystemController() override = default;
+    ~SystemController() override { m_uiDispatch->invalidate(); }
 
     int screenTimeoutMin() const { return m_screenTimeoutMin; }
     int sleepAfterMin() const { return m_sleepAfterMin; }
@@ -92,6 +93,7 @@ private:
     int m_batteryPercent{100};
     QString m_batteryState{"AC Power"};
     bool m_onBattery{false};
+    std::shared_ptr<AsyncUiDispatch> m_uiDispatch{std::make_shared<AsyncUiDispatch>(this)};
 };
 
 } // namespace tinexus::settings_ui

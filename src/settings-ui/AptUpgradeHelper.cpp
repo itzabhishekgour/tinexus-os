@@ -31,6 +31,7 @@ int main(int argc, char* /*argv*/[]) {
     char opt_val2[] = "Dpkg::Options::=--force-confdef";
     char opt_flag3[] = "-o";
     char opt_val3[] = "Dpkg::Options::=--force-confold";
+    char with_new[] = "--with-new-pkgs";
     char cmd[] = "upgrade";
     char yes[] = "-y";
     char* const exec_argv[] = {
@@ -38,7 +39,7 @@ int main(int argc, char* /*argv*/[]) {
         opt_flag1, opt_val1,
         opt_flag2, opt_val2,
         opt_flag3, opt_val3,
-        cmd, yes,
+        with_new, cmd, yes,
         nullptr
     };
 

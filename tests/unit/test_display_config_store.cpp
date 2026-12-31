@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
@@ -142,6 +143,120 @@ int main() {
         };
         DisplayConfigStore::normalize_profile_projection(p_invalid);
         CHECK(p_invalid.projection_mode == static_cast<uint8_t>(DisplayProjectionMode::Extend));
+    }
+
+    // 7. Single-source-of-truth scale lookup & legacy settings.toml healing
+    {
+        auto sc_exact = loaded.find_output_scale(id_b, "HDMI-A-1", {id_a, id_b, id_c});
+        CHECK(sc_exact.has_value() && std::fabs(*sc_exact - 1.25f) < 0.01f);
+        auto sc_missing = loaded.find_output_scale("conn:DP-99", "DP-99");
+        CHECK(!sc_missing.has_value());
+
+        CHECK(DisplayConfigStore::nearest_scale_index(1.0f) == 0);
+        CHECK(DisplayConfigStore::nearest_scale_index(1.25f) == 1);
+        CHECK(DisplayConfigStore::nearest_scale_index(1.5f) == 2);
+        CHECK(DisplayConfigStore::nearest_scale_index(2.0f) == 3);
+
+        const std::string heal_path = dir + "/settings_heal.toml";
+        {
+            std::ofstream out(heal_path);
+            out << "# keep comment\n"
+                << "theme_mode = \"Light\"\n"
+                << "display_scale_idx = 2\n"
+                << "[wallpaper]\n"
+                << "path = \"/usr/share/tinexus/wallpapers/test.png\"\n"
+                << "[display]\n"
+                << "scale = 1.5\n"
+                << "resolution = \"auto\"\n"
+                << "[dock]\n"
+                << "dock_icon_size = 66\n";
+        }
+        // First call heals 1.5 (idx 2) -> 1.0 (idx 0)
+        CHECK(DisplayConfigStore::sync_legacy_scale_in_settings(heal_path, 1.0f));
+        {
+            std::ifstream in(heal_path);
+            std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            CHECK(body.find("# keep comment") != std::string::npos);
+            CHECK(body.find("theme_mode = \"Light\"") != std::string::npos);
+            CHECK(body.find("display_scale_idx = 0") != std::string::npos);
+            CHECK(body.find("scale = 1\n") != std::string::npos);
+            CHECK(body.find("dock_icon_size = 66") != std::string::npos);
+            CHECK(body.find("display_scale_idx = 2") == std::string::npos);
+        }
+        // Second call is a no-op (zero rewrite)
+        CHECK(!DisplayConfigStore::sync_legacy_scale_in_settings(heal_path, 1.0f));
+        // Missing file returns false without creating it
+        const std::string missing_path = dir + "/does_not_exist.toml";
+        CHECK(!DisplayConfigStore::sync_legacy_scale_in_settings(missing_path, 1.0f));
+        CHECK(!std::filesystem::exists(missing_path, ec));
+    }
+
+    // 8. Forced save failure must log failing step + errno and clean up .tmp
+    {
+        auto run_capturing_logs = [&](auto&& fn) -> std::string {
+            const std::string log_path = dir + "/captured_log.txt";
+            std::fflush(stdout);
+            std::fflush(stderr);
+            const int saved_out = ::dup(STDOUT_FILENO);
+            const int saved_err = ::dup(STDERR_FILENO);
+            const int lfd = ::open(log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+            CHECK(saved_out >= 0 && saved_err >= 0 && lfd >= 0);
+            ::dup2(lfd, STDOUT_FILENO);
+            ::dup2(lfd, STDERR_FILENO);
+            ::close(lfd);
+            fn();
+            std::fflush(stdout);
+            std::fflush(stderr);
+            ::dup2(saved_out, STDOUT_FILENO);
+            ::dup2(saved_err, STDERR_FILENO);
+            ::close(saved_out);
+            ::close(saved_err);
+            std::ifstream in(log_path);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+
+        // 8a. Target path is a directory -> open/write/fchmod/fsync succeed, rename() fails with EISDIR (21)
+        const std::string target_is_dir = dir + "/target_dir_displays.toml";
+        std::filesystem::create_directories(target_is_dir, ec);
+        bool ok = true;
+        const std::string rename_logs = run_capturing_logs([&]() {
+            ok = store.save_atomic(target_is_dir);
+        });
+        CHECK(!ok);
+        CHECK(!std::filesystem::exists(target_is_dir + ".tmp", ec));
+        if (rename_logs.find("rename") == std::string::npos ||
+            rename_logs.find("errno=21") == std::string::npos) {
+            std::fprintf(stderr, "FAIL: save_atomic() rename failure did not log step+errno. Got: '%s'\n",
+                         rename_logs.c_str());
+            std::filesystem::remove_all(dir, ec);
+            return 1;
+        }
+
+        // 8b. sync_legacy_scale_in_settings() fails when settings.toml.tmp is a directory -> logs open + errno=21
+        const std::string sync_fail_path = dir + "/settings_sync_fail.toml";
+        {
+            std::ofstream out(sync_fail_path);
+            out << "display_scale_idx = 2\n[display]\nscale = 1.5\n";
+        }
+        std::filesystem::create_directories(sync_fail_path + ".tmp", ec);
+        bool sync_ok = true;
+        const std::string sync_logs = run_capturing_logs([&]() {
+            sync_ok = DisplayConfigStore::sync_legacy_scale_in_settings(sync_fail_path, 1.0f);
+        });
+        CHECK(!sync_ok);
+        if (sync_logs.find("open") == std::string::npos ||
+            sync_logs.find("errno=21") == std::string::npos) {
+            std::fprintf(stderr, "FAIL: sync_legacy_scale_in_settings() failure did not log step+errno. Got: '%s'\n",
+                         sync_logs.c_str());
+            std::filesystem::remove_all(dir, ec);
+            return 1;
+        }
+        // Original settings file must remain untouched.
+        {
+            std::ifstream in(sync_fail_path);
+            const std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            CHECK(body.find("display_scale_idx = 2") != std::string::npos);
+        }
     }
 
     std::filesystem::remove_all(dir, ec);

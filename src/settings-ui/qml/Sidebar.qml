@@ -15,10 +15,12 @@ Rectangle {
     readonly property int curPage: (typeof bridge !== "undefined") ? bridge.currentPage : 0
     readonly property var searchMatches: (root.isSearching && typeof bridge !== "undefined") ? bridge.searchResults : []
 
-    readonly property color quietActiveBg: root.isDark ? Qt.rgba(1, 1, 1, 0.085) : "#FFFFFF"
-    readonly property color quietActiveBorder: root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.09)
+    readonly property color quietActiveBg: root.acc.selected_tint
+    readonly property color quietActiveHoverBg: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, root.isDark ? 0.21 : 0.14)
+    readonly property color quietActivePressedBg: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, root.isDark ? 0.26 : 0.18)
+    readonly property color quietActiveBorder: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, root.isDark ? 0.30 : 0.22)
     readonly property color softFieldBg: root.isDark ? Qt.rgba(1, 1, 1, 0.055) : Qt.rgba(0, 0, 0, 0.045)
-    readonly property color softFieldBorder: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+    readonly property color softFieldBorder: root.isDark ? Qt.rgba(1, 1, 1, 0.085) : Qt.rgba(0, 0, 0, 0.085)
     readonly property color profileIdleBg: root.isDark ? Qt.rgba(1, 1, 1, 0.035) : Qt.rgba(1, 1, 1, 0.65)
 
     // Layer 1 (Base Panel): solid opaque gutter flush with left window frame
@@ -143,17 +145,17 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.topMargin: 12
-        anchors.bottomMargin: 8
+        anchors.topMargin: 0
+        anchors.bottomMargin: 12
         anchors.leftMargin: 12
         anchors.rightMargin: 13
-        spacing: 7
+        spacing: 0
 
-        // ── Top Header: Drag Area & App Title ────────────────────────────
+        // ── Top Header: Drag Area & App Title (aligned with right 48px header bar) ──
         Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: 22
-            Layout.leftMargin: 3
+            Layout.preferredHeight: 48
+            Layout.leftMargin: 4
 
             MouseArea {
                 anchors.fill: parent
@@ -167,7 +169,7 @@ Rectangle {
 
             RowLayout {
                 anchors.fill: parent
-                spacing: 7
+                spacing: 8
 
                 Image {
                     Layout.preferredWidth: 18
@@ -197,8 +199,9 @@ Rectangle {
             id: searchBox
             objectName: "sidebarSearchBox"
             Layout.fillWidth: true
-            Layout.preferredHeight: 30
-            radius: 7
+            Layout.preferredHeight: 32
+            Layout.bottomMargin: 10
+            radius: 8
             color: searchInput.activeFocus ? root.pal.inputBg : root.softFieldBg
             border.color: searchInput.activeFocus ? root.acc.focus_ring : root.softFieldBorder
             border.width: searchInput.activeFocus ? 2 : 1
@@ -211,9 +214,9 @@ Rectangle {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 9
-                anchors.rightMargin: 8
-                spacing: 6
+                anchors.leftMargin: 10
+                anchors.rightMargin: 7
+                spacing: 8
 
                 Image {
                     Layout.preferredWidth: 13
@@ -299,8 +302,8 @@ Rectangle {
                 Rectangle {
                     visible: !searchInput.text && !searchInput.activeFocus
                     Layout.preferredHeight: 18
-                    Layout.preferredWidth: hintLabel.implicitWidth + 8
-                    radius: 4
+                    Layout.preferredWidth: hintLabel.implicitWidth + 10
+                    radius: 5
                     color: root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05)
                     border.color: root.softFieldBorder
                     border.width: 1
@@ -355,18 +358,21 @@ Rectangle {
             objectName: "sidebarProfileCard"
             visible: !root.isSearching
             Layout.fillWidth: true
-            Layout.preferredHeight: 42
-            radius: 8
+            Layout.preferredHeight: 46
+            Layout.bottomMargin: 12
+            radius: 10
             activeFocusOnTab: visible
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Users and Accounts")
 
             readonly property bool isSelected: root.curPage === 9
 
-            color: profileArea.pressed
-                   ? root.pal.pressedFill
-                   : (profileCard.isSelected
-                      ? root.quietActiveBg
+            color: profileCard.isSelected
+                   ? (profileArea.pressed
+                      ? root.quietActivePressedBg
+                      : (profileArea.containsMouse ? root.quietActiveHoverBg : root.quietActiveBg))
+                   : (profileArea.pressed
+                      ? root.pal.pressedFill
                       : (profileArea.containsMouse ? root.pal.hoverFill : root.profileIdleBg))
             border.color: profileCard.activeFocus
                           ? root.acc.focus_ring
@@ -386,9 +392,9 @@ Rectangle {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                spacing: 8
+                anchors.leftMargin: 9
+                anchors.rightMargin: 10
+                spacing: 10
 
                 Rectangle {
                     Layout.preferredWidth: 28
@@ -407,7 +413,7 @@ Rectangle {
                 }
 
                 ColumnLayout {
-                    spacing: 0
+                    spacing: 2
                     Layout.fillWidth: true
 
                     Text {
@@ -471,13 +477,13 @@ Rectangle {
                     text: qsTr("MATCHING CATEGORIES")
                     color: root.acc.primary
                     font.family: "Inter"
-                    font.pixelSize: 9
+                    font.pixelSize: Theme.sp(10)
                     font.weight: Font.DemiBold
-                    font.letterSpacing: 0.7
+                    font.letterSpacing: 0.6
                     visible: root.isSearching && navRepeater.count > 0
-                    Layout.leftMargin: 8
+                    Layout.leftMargin: 10
                     Layout.topMargin: 2
-                    Layout.bottomMargin: 3
+                    Layout.bottomMargin: 4
                 }
 
                 Repeater {
@@ -502,32 +508,37 @@ Rectangle {
                             text: navEntry.modelData.group
                             color: root.pal.textSecondary
                             font.family: "Inter"
-                            font.pixelSize: 9
+                            font.pixelSize: Theme.sp(10)
                             font.weight: Font.DemiBold
-                            font.letterSpacing: 0.7
-                            opacity: 0.75
+                            font.letterSpacing: 0.6
+                            opacity: 0.72
                             Layout.fillWidth: true
-                            Layout.leftMargin: 9
-                            Layout.topMargin: navEntry.index === 0 ? 1 : 7
-                            Layout.bottomMargin: 3
+                            Layout.leftMargin: 10
+                            Layout.topMargin: navEntry.index === 0 ? 2 : 12
+                            Layout.bottomMargin: 4
                         }
 
                         Rectangle {
                             id: rowBox
                             objectName: "sidebarNavBtn_" + navEntry.modelData.page
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 27
-                            Layout.bottomMargin: 1
-                            radius: 7
+                            Layout.preferredHeight: Math.round(30 * Math.max(1.0, Theme.fontScale))
+                            Layout.bottomMargin: 2
+                            radius: 8
                             activeFocusOnTab: true
                             Accessible.role: Accessible.ListItem
                             Accessible.name: navEntry.modelData.name
 
                             readonly property bool isSelected: root.curPage === navEntry.modelData.page
+                            property bool forceHovered: false
 
                             color: rowBox.isSelected
-                                   ? root.quietActiveBg
-                                   : (itemArea.pressed ? root.pal.pressedFill : (itemArea.containsMouse ? root.pal.hoverFill : "transparent"))
+                                   ? (itemArea.pressed
+                                      ? root.quietActivePressedBg
+                                      : ((itemArea.containsMouse || rowBox.forceHovered) ? root.quietActiveHoverBg : root.quietActiveBg))
+                                   : (itemArea.pressed
+                                      ? root.pal.pressedFill
+                                      : ((itemArea.containsMouse || rowBox.forceHovered) ? root.pal.hoverFill : "transparent"))
                             border.color: rowBox.activeFocus
                                           ? root.acc.focus_ring
                                           : (rowBox.isSelected ? root.quietActiveBorder : "transparent")
@@ -573,9 +584,9 @@ Rectangle {
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 9
-                                anchors.rightMargin: 8
-                                spacing: 9
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                spacing: 10
 
                                 Image {
                                     Layout.preferredWidth: 15
@@ -631,13 +642,13 @@ Rectangle {
                     text: qsTr("MATCHED SETTINGS")
                     color: root.pal.textSecondary
                     font.family: "Inter"
-                    font.pixelSize: 9
+                    font.pixelSize: Theme.sp(10)
                     font.weight: Font.DemiBold
-                    font.letterSpacing: 0.7
+                    font.letterSpacing: 0.6
                     visible: root.isSearching && subRepeater.count > 0
-                    Layout.leftMargin: 8
-                    Layout.topMargin: 8
-                    Layout.bottomMargin: 3
+                    Layout.leftMargin: 10
+                    Layout.topMargin: 12
+                    Layout.bottomMargin: 4
                 }
 
                 Repeater {
@@ -650,8 +661,9 @@ Rectangle {
                         required property int index
 
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 40
-                        radius: 7
+                        Layout.preferredHeight: 42
+                        Layout.bottomMargin: 2
+                        radius: 8
                         activeFocusOnTab: true
                         Accessible.role: Accessible.ListItem
                         Accessible.name: subRow.modelData.title
@@ -753,13 +765,14 @@ Rectangle {
 
         Text {
             Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 8
             text: qsTr("Tinexus Settings v%1").arg(
                       (typeof bridge !== "undefined" && bridge.appVersion && bridge.appVersion.length > 0)
                       ? bridge.appVersion : "0.1.0")
             color: root.pal.textSecondary
             font.family: "Inter"
             font.pixelSize: Theme.sp(10)
-            opacity: 0.72
+            opacity: 0.68
         }
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "AsyncUiDispatch.hpp"
 #include <QObject>
 #include <QString>
 #include <QVariant>
@@ -33,7 +34,7 @@ class NetworkController : public QObject {
 
 public:
     explicit NetworkController(QObject* parent = nullptr);
-    ~NetworkController() override = default;
+    ~NetworkController() override { m_uiDispatch->invalidate(); }
 
     bool wifiEnabled() const;
     bool isScanning() const;
@@ -106,6 +107,7 @@ private:
     int m_lastBars{0};
     QVariantList m_lastWifiNets;
     int m_pollTick{0};
+    std::shared_ptr<AsyncUiDispatch> m_uiDispatch{std::make_shared<AsyncUiDispatch>(this)};
 };
 
 } // namespace tinexus::settings_ui

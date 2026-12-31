@@ -4,11 +4,15 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "../../common/qml"
 
-ScrollView {
+Item {
     id: root
     objectName: "networkPage"
-    clip: true
-    contentWidth: availableWidth
+
+    // Drill-down subpage contract read by MainWindow header
+    readonly property int subPageDepth: pageStack.depth
+    readonly property string subPageTitle: pageStack.currentSubTitle
+    function popSubPage() { pageStack.popSubPage() }
+    function resetSubPage() { pageStack.resetToRoot() }
 
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
@@ -197,9 +201,24 @@ ScrollView {
         }
     }
 
+    TinexusPageStack {
+        id: pageStack
+        anchors.fill: parent
+        initialItem: networkRootPage
+    }
+
+    Component {
+        id: networkRootPage
+
+        ScrollView {
+            id: netRootScroll
+            clip: true
+            contentWidth: availableWidth
+            readonly property string subTitle: ""
+
     ColumnLayout {
         id: pageColumn
-        width: Math.max(300, Math.min(root.availableWidth - 48, 680))
+        width: Math.max(300, Math.min(netRootScroll.availableWidth - 48, 680))
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: 10
 
@@ -812,87 +831,26 @@ ScrollView {
             }
 
             // 4. Saved Wi-Fi Networks
-            ColumnLayout {
+            TinexusCard {
                 Layout.fillWidth: true
-                spacing: 6
                 visible: root.curWifiEnabled && root.curSavedWifiNets.length > 0
+                implicitHeight: savedNavCol.implicitHeight
 
-                Text {
-                    text: "Saved Networks"
-                    color: root.pal.textSecondary
-                    font.pixelSize: Theme.sp(12)
-                    font.weight: Font.DemiBold
-                    Layout.leftMargin: 4
-                }
+                ColumnLayout {
+                    id: savedNavCol
+                    anchors.fill: parent
+                    spacing: 0
 
-                TinexusCard {
-                    Layout.fillWidth: true
-                    implicitHeight: savedCol.implicitHeight
-
-                    ColumnLayout {
-                        id: savedCol
-                        anchors.fill: parent
-                        spacing: 0
-
-                        Repeater {
-                            model: root.curSavedWifiNets
-
-                            delegate: Item {
-                                required property var modelData
-                                required property int index
-                                Layout.fillWidth: true
-                                height: Math.round(44 * Math.max(1.0, Theme.fontScale * 0.94))
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 16
-                                    anchors.rightMargin: 12
-                                    spacing: 10
-
-                                    Image {
-                                        width: 14
-                                        height: 14
-                                        sourceSize: Qt.size(14, 14)
-                                        fillMode: Image.PreserveAspectFit
-                                        source: "image://tinexus/"
-                                                + (modelData.connected ? "emblem-ok-symbolic" : "network-wireless-signal-good-symbolic")
-                                                + "?color=" + encodeURIComponent(modelData.connected ? root.pal.success : root.pal.textSecondary)
-                                    }
-
-                                    Text {
-                                        text: modelData.name
-                                        textFormat: Text.PlainText
-                                        color: root.pal.textPrimary
-                                        font.pixelSize: Theme.sp(13)
-                                        font.weight: modelData.connected ? Font.DemiBold : Font.Normal
-                                        Layout.fillWidth: true
-                                        elide: Text.ElideRight
-                                    }
-
-                                    TinexusButton {
-                                        visible: !modelData.connected
-                                        text: "Connect"
-                                        onClicked: if (typeof bridge !== "undefined") bridge.connectWifi(modelData.name, "")
-                                    }
-
-                                    TinexusButton {
-                                        text: "Forget"
-                                        iconName: "window-close-symbolic"
-                                        onClicked: if (typeof bridge !== "undefined") bridge.forgetWifi(modelData.name)
-                                    }
-                                }
-
-                                Rectangle {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 16
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    height: 1
-                                    color: root.pal.borderSubtle
-                                    visible: index < root.curSavedWifiNets.length - 1
-                                }
-                            }
-                        }
+                    TinexusNavRow {
+                        title: qsTr("Saved Networks")
+                        subtitle: qsTr("Manage previously joined Wi-Fi profiles")
+                        iconName: "network-wireless-signal-good-symbolic"
+                        iconColor: root.acc.primary
+                        valueText: qsTr("%1 saved").arg(root.curSavedWifiNets.length)
+                        isFirst: true
+                        isLast: true
+                        showSeparator: false
+                        onClicked: pageStack.pushSubPage(savedNetworksSubPage)
                     }
                 }
             }
@@ -1115,6 +1073,117 @@ ScrollView {
         }
 
         Item { height: 14 }
+    }
+        }
+    }
+
+    // ── Subpage: Saved Wi-Fi Networks ──────────────────────────────────────
+    Component {
+        id: savedNetworksSubPage
+
+        ScrollView {
+            id: savedNetScroll
+            clip: true
+            contentWidth: availableWidth
+            readonly property string subTitle: qsTr("Saved Networks")
+
+            ColumnLayout {
+                width: Math.max(300, Math.min(savedNetScroll.availableWidth - 48, 680))
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 12
+
+                Item { height: 2 }
+
+                Text {
+                    text: qsTr("Known Wi-Fi Profiles")
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(12)
+                    font.weight: Font.DemiBold
+                    Layout.leftMargin: 4
+                }
+
+                TinexusCard {
+                    Layout.fillWidth: true
+                    implicitHeight: savedSubCol.implicitHeight
+
+                    ColumnLayout {
+                        id: savedSubCol
+                        anchors.fill: parent
+                        spacing: 0
+
+                        Text {
+                            visible: root.curSavedWifiNets.length === 0
+                            text: qsTr("No saved Wi-Fi networks yet.")
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(12)
+                            Layout.margins: 16
+                        }
+
+                        Repeater {
+                            model: root.curSavedWifiNets
+
+                            delegate: Item {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                height: Math.round(48 * Math.max(1.0, Theme.fontScale * 0.94))
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 16
+                                    anchors.rightMargin: 12
+                                    spacing: 10
+
+                                    Image {
+                                        width: 15
+                                        height: 15
+                                        sourceSize: Qt.size(30, 30)
+                                        fillMode: Image.PreserveAspectFit
+                                        source: "image://tinexus/"
+                                                + (modelData.connected ? "emblem-ok-symbolic" : "network-wireless-signal-good-symbolic")
+                                                + "?color=" + encodeURIComponent(modelData.connected ? root.pal.success : root.pal.textSecondary)
+                                    }
+
+                                    Text {
+                                        text: modelData.name
+                                        textFormat: Text.PlainText
+                                        color: root.pal.textPrimary
+                                        font.pixelSize: Theme.sp(13)
+                                        font.weight: modelData.connected ? Font.DemiBold : Font.Normal
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+
+                                    TinexusButton {
+                                        visible: !modelData.connected
+                                        text: qsTr("Connect")
+                                        onClicked: if (typeof bridge !== "undefined") bridge.connectWifi(modelData.name, "")
+                                    }
+
+                                    TinexusButton {
+                                        text: qsTr("Forget")
+                                        iconName: "window-close-symbolic"
+                                        onClicked: if (typeof bridge !== "undefined") bridge.forgetWifi(modelData.name)
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 16
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 1
+                                    color: root.pal.borderSubtle
+                                    visible: index < root.curSavedWifiNets.length - 1
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item { height: 14 }
+            }
+        }
     }
 
     // ── Scrollable Network Properties Popup (All Dynamic Hardware & IP Fields)

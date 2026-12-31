@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -70,7 +71,7 @@ std::string sanitize_id_part(const std::string& raw) {
     return trim(out);
 }
 
-bool write_all_fd(int fd, const std::string& data) {
+bool write_all_fd(int fd, const std::string& data, int& out_errno) {
     size_t sent = 0;
     while (sent < data.size()) {
         const ssize_t n = ::write(fd, data.data() + sent, data.size() - sent);
@@ -79,8 +80,69 @@ bool write_all_fd(int fd, const std::string& data) {
         } else if (n < 0 && errno == EINTR) {
             continue;
         } else {
+            out_errno = (n < 0) ? errno : EIO;
             return false;
         }
+    }
+    return true;
+}
+
+bool atomic_write_file(const std::string& target_path,
+                       const std::string& content,
+                       const char* label,
+                       std::string* error_out) {
+    auto record_error = [&](const char* step, int err_code, const std::string& path) {
+        const std::string msg = std::string(step) + " failed (errno=" + std::to_string(err_code) +
+                                ": " + std::strerror(err_code) + ")";
+        log::error("[DisplayStore] Failed to save {} '{}' at step {} (errno={}: {})",
+                   label, path, step, err_code, std::strerror(err_code));
+        if (error_out) {
+            *error_out = msg;
+        }
+    };
+
+    const std::string tmp = target_path + ".tmp";
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        record_error("open", errno, tmp);
+        return false;
+    }
+
+    int io_err = 0;
+    std::error_code ec;
+    if (!write_all_fd(fd, content, io_err)) {
+        ::close(fd);
+        std::filesystem::remove(tmp, ec);
+        record_error("write", io_err, tmp);
+        return false;
+    }
+    if (::fchmod(fd, 0644) != 0) {
+        io_err = errno;
+        ::close(fd);
+        std::filesystem::remove(tmp, ec);
+        record_error("fchmod", io_err, tmp);
+        return false;
+    }
+    if (::fsync(fd) != 0) {
+        io_err = errno;
+        ::close(fd);
+        std::filesystem::remove(tmp, ec);
+        record_error("fsync", io_err, tmp);
+        return false;
+    }
+    if (::close(fd) != 0) {
+        io_err = errno;
+        std::filesystem::remove(tmp, ec);
+        record_error("close", io_err, tmp);
+        return false;
+    }
+    std::filesystem::rename(tmp, target_path, ec);
+    if (ec) {
+        const int ren_err = ec.value() != 0 ? ec.value() : EIO;
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
+        record_error("rename", ren_err, target_path);
+        return false;
     }
     return true;
 }
@@ -388,12 +450,22 @@ bool DisplayConfigStore::load(const std::string& path) {
     return true;
 }
 
-bool DisplayConfigStore::save_atomic(const std::string& path) const {
+bool DisplayConfigStore::save_atomic(const std::string& path, std::string* error_out) const {
+    if (error_out) error_out->clear();
     const std::string p = path.empty() ? default_config_path() : path;
     std::error_code ec;
     const auto parent = std::filesystem::path(p).parent_path();
     if (!parent.empty()) {
         std::filesystem::create_directories(parent, ec);
+        if (ec) {
+            const int mk_err = ec.value() != 0 ? ec.value() : EIO;
+            log::error("[DisplayStore] Failed to save displays.toml '{}' at step mkdir (errno={}: {})",
+                       parent.string(), mk_err, std::strerror(mk_err));
+            if (error_out) {
+                *error_out = "mkdir failed (errno=" + std::to_string(mk_err) + ": " + std::strerror(mk_err) + ")";
+            }
+            return false;
+        }
     }
 
     std::ostringstream oss;
@@ -421,24 +493,156 @@ bool DisplayConfigStore::save_atomic(const std::string& path) const {
         }
     }
 
-    const std::string tmp = p + ".tmp";
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        log::warn("[DisplayStore] Failed to open temp config '{}': errno={}", tmp, errno);
-        return false;
+    return atomic_write_file(p, oss.str(), "displays.toml", error_out);
+}
+
+int DisplayConfigStore::nearest_scale_index(float scale) noexcept {
+    static constexpr float kScales[] = {1.0f, 1.25f, 1.5f, 2.0f};
+    const float clamped = std::clamp(scale, 0.5f, 4.0f);
+    int best = 0;
+    float best_diff = std::fabs(clamped - kScales[0]);
+    for (int i = 1; i < 4; ++i) {
+        const float d = std::fabs(clamped - kScales[i]);
+        if (d < best_diff) {
+            best_diff = d;
+            best = i;
+        }
     }
-    const bool ok = write_all_fd(fd, oss.str()) && (::fchmod(fd, 0644) == 0) && (::fsync(fd) == 0);
-    ::close(fd);
-    if (!ok) {
-        std::filesystem::remove(tmp, ec);
-        return false;
+    return best;
+}
+
+bool DisplayConfigStore::sync_legacy_scale_in_settings(const std::string& settings_path,
+                                                       float canonical_scale,
+                                                       std::string* error_out) {
+    if (error_out) error_out->clear();
+    if (settings_path.empty()) return false;
+    std::ifstream in(settings_path);
+    if (!in.is_open()) return false;
+
+    const float clamped = std::clamp(canonical_scale, 0.5f, 4.0f);
+    const int canonical_idx = nearest_scale_index(clamped);
+    std::ostringstream scale_ss;
+    scale_ss << clamped;
+    const std::string canonical_scale_str = scale_ss.str();
+    const std::string canonical_idx_str = std::to_string(canonical_idx);
+
+    std::string section = "root";
+    std::ostringstream out;
+    std::string line;
+    bool changed = false;
+    bool first = true;
+
+    while (std::getline(in, line)) {
+        if (!first) out << '\n';
+        first = false;
+
+        const std::string t = trim(line);
+        if (!t.empty() && t.front() == '[' && t.back() == ']') {
+            section = trim(t.substr(1, t.size() - 2));
+            out << line;
+            continue;
+        }
+        if (t.empty() || t.front() == '#') {
+            out << line;
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) {
+            out << line;
+            continue;
+        }
+        const std::string k = trim(line.substr(0, eq));
+        const std::string v = unquote(line.substr(eq + 1));
+
+        auto replace_value = [&](const std::string& new_val, bool& did_change) {
+            if (v != new_val) {
+                did_change = true;
+                out << line.substr(0, eq + 1) << ' ' << new_val;
+            } else {
+                out << line;
+            }
+        };
+
+        if (k == "display_scale_idx" && (section == "root" || section == "wallpaper")) {
+            replace_value(canonical_idx_str, changed);
+        } else if (k == "display_scale" && (section == "root" || section == "wallpaper")) {
+            try {
+                if (std::fabs(std::stof(v) - clamped) > 0.005f) {
+                    changed = true;
+                    out << line.substr(0, eq + 1) << ' ' << canonical_scale_str;
+                } else {
+                    out << line;
+                }
+            } catch (...) {
+                changed = true;
+                out << line.substr(0, eq + 1) << ' ' << canonical_scale_str;
+            }
+        } else if (k == "scale" && section == "display") {
+            try {
+                if (std::fabs(std::stof(v) - clamped) > 0.005f) {
+                    changed = true;
+                    out << line.substr(0, eq + 1) << ' ' << canonical_scale_str;
+                } else {
+                    out << line;
+                }
+            } catch (...) {
+                changed = true;
+                out << line.substr(0, eq + 1) << ' ' << canonical_scale_str;
+            }
+        } else {
+            out << line;
+        }
     }
-    std::filesystem::rename(tmp, p, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return false;
+    in.close();
+    if (!changed) return false;
+    out << '\n';
+
+    return atomic_write_file(settings_path, out.str(), "settings.toml", error_out);
+}
+
+const OutputProfileEntry* DisplayConfigStore::find_output_entry(
+    const std::string& id,
+    const std::string& connector,
+    const std::vector<std::string>& connected_ids) const noexcept {
+    auto match_in_profile = [&](const DisplayLayoutProfile& p) -> const OutputProfileEntry* {
+        for (const auto& e : p.entries) {
+            if (!id.empty() && e.id == id) return &e;
+        }
+        for (const auto& e : p.entries) {
+            if (!connector.empty() && e.connector == connector) return &e;
+        }
+        return nullptr;
+    };
+
+    if (!connected_ids.empty()) {
+        const std::string key = make_profile_key(connected_ids);
+        if (const auto* exact = find_profile(key)) {
+            if (const auto* e = match_in_profile(*exact)) return e;
+        }
     }
-    return true;
+
+    if (connected_ids.size() <= 1) {
+        for (const auto& p : m_profiles) {
+            if (p.entries.size() == 1) {
+                if (const auto* e = match_in_profile(p)) return e;
+            }
+        }
+    }
+
+    for (const auto& p : m_profiles) {
+        if (const auto* e = match_in_profile(p)) return e;
+    }
+    return nullptr;
+}
+
+std::optional<float> DisplayConfigStore::find_output_scale(
+    const std::string& id,
+    const std::string& connector,
+    const std::vector<std::string>& connected_ids) const noexcept {
+    if (const auto* e = find_output_entry(id, connector, connected_ids)) {
+        return std::clamp(e->scale, 0.5f, 4.0f);
+    }
+    return std::nullopt;
 }
 
 const DisplayLayoutProfile* DisplayConfigStore::find_profile(const std::string& profile_key) const noexcept {

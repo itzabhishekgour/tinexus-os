@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "SettingsBridge.hpp"
+#include <common/DisplayUtils.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
@@ -27,10 +28,11 @@ int main(int argc, char* argv[]) {
     // Verify against actual system calls
     struct utsname uts;
     uname(&uts);
+    const std::string expected_os = tinexus::hardware::DisplayUtils::get_os_pretty_name();
     std::string expected_release = uts.release;
-    if (bridge.osVersion().toStdString().find("Tinexus OS 1.0 (Aura)") == std::string::npos ||
+    if (bridge.osVersion().toStdString().find(expected_os) == std::string::npos ||
         bridge.osVersion().toStdString().find(expected_release) == std::string::npos) {
-        std::cerr << "FAIL: osVersion does not contain Tinexus OS 1.0 (Aura) + uname release (" << expected_release << "): "
+        std::cerr << "FAIL: osVersion does not contain " << expected_os << " + uname release (" << expected_release << "): "
                   << bridge.osVersion().toStdString() << std::endl;
         return 1;
     }
@@ -53,7 +55,7 @@ int main(int argc, char* argv[]) {
 
     struct statvfs vfs;
     if (statvfs("/", &vfs) == 0) {
-        if (bridge.storageInfo().isEmpty() || bridge.storageInfo().toStdString().find("GB") == std::string::npos) {
+        if (bridge.storageInfo().isEmpty() || bridge.storageInfo().toStdString().find("GiB") == std::string::npos) {
             std::cerr << "FAIL: storageInfo invalid: " << bridge.storageInfo().toStdString() << std::endl;
             return 1;
         }

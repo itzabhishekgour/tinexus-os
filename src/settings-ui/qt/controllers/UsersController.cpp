@@ -264,8 +264,8 @@ void UsersController::createUser(const QString& username, const QString& fullNam
     safeReal.remove(QLatin1Char('\n'));
     safeReal.remove(QLatin1Char('\r'));
 
-    QPointer<UsersController> self(this);
-    std::thread([self, uname, safeReal, password, isAdmin]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch, uname, safeReal, password, isAdmin]() {
         const QString groups = resolveValidUserGroups(isAdmin);
         QByteArray pwPayload = (uname + QLatin1Char(':') + password + QLatin1Char('\n')).toUtf8();
         QString err;
@@ -305,17 +305,14 @@ void UsersController::createUser(const QString& username, const QString& fullNam
             pwPayload.clear();
         }
 
-        if (self) {
-            QMetaObject::invokeMethod(self, [self, uname, okCreated, err]() {
-                if (!self) return;
-                self->refreshUsers();
-                const QString failMsg = err.isEmpty()
-                    ? QStringLiteral("Failed to create account '%1'").arg(uname)
-                    : err;
-                emit self->toastRequested(okCreated ? QStringLiteral("Account '%1' created").arg(uname) : failMsg,
-                                          !okCreated);
-            }, Qt::QueuedConnection);
-        }
+        dispatch->post<UsersController>([uname, okCreated, err](UsersController* s) {
+            s->refreshUsers();
+            const QString failMsg = err.isEmpty()
+                ? QStringLiteral("Failed to create account '%1'").arg(uname)
+                : err;
+            emit s->toastRequested(okCreated ? QStringLiteral("Account '%1' created").arg(uname) : failMsg,
+                                   !okCreated);
+        });
     }).detach();
 }
 
@@ -337,8 +334,8 @@ void UsersController::changePassword(const QString& username,
     }
 
     const bool selfChange = (uname == m_currentUser);
-    QPointer<UsersController> self(this);
-    std::thread([self, uname, selfChange, currentPassword, newPassword]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch, uname, selfChange, currentPassword, newPassword]() {
 #if TINEXUS_SETTINGS_HAS_PAM
         // Unprivileged UID 1000 can only invoke /sbin/unix_chkpwd for its own UID.
         // Changing another user's password is authorized by Polkit / sudo via runPrivileged().
@@ -349,12 +346,9 @@ void UsersController::changePassword(const QString& username,
                 ::explicit_bzero(curPass.data(), curPass.size());
             }
             if (!verified) {
-                if (self) {
-                    QMetaObject::invokeMethod(self, [self]() {
-                        if (!self) return;
-                        emit self->toastRequested(QStringLiteral("Current password verification failed"), true);
-                    }, Qt::QueuedConnection);
-                }
+                dispatch->post<UsersController>([](UsersController* s) {
+                    emit s->toastRequested(QStringLiteral("Current password verification failed"), true);
+                });
                 return;
             }
         }
@@ -380,16 +374,13 @@ void UsersController::changePassword(const QString& username,
             ::explicit_bzero(pwPayload.data(), static_cast<size_t>(pwPayload.size()));
             pwPayload.clear();
         }
-        if (self) {
-            QMetaObject::invokeMethod(self, [self, uname, ok, err]() {
-                if (!self) return;
-                const QString failMsg = err.isEmpty()
-                    ? QStringLiteral("Failed to update password")
-                    : QStringLiteral("Password update failed: %1").arg(err);
-                emit self->toastRequested(ok ? QStringLiteral("Updated password for '%1'").arg(uname)
-                                             : failMsg, !ok);
-            }, Qt::QueuedConnection);
-        }
+        dispatch->post<UsersController>([uname, ok, err](UsersController* s) {
+            const QString failMsg = err.isEmpty()
+                ? QStringLiteral("Failed to update password")
+                : QStringLiteral("Password update failed: %1").arg(err);
+            emit s->toastRequested(ok ? QStringLiteral("Updated password for '%1'").arg(uname)
+                                      : failMsg, !ok);
+        });
     }).detach();
 }
 
@@ -401,8 +392,8 @@ void UsersController::setUserAdmin(const QString& username, bool isAdmin) {
         return;
     }
 
-    QPointer<UsersController> self(this);
-    std::thread([self, uname, isAdmin]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch, uname, isAdmin]() {
         QString err;
         bool ok = false;
         if (isAdmin) {
@@ -414,19 +405,16 @@ void UsersController::setUserAdmin(const QString& username, bool isAdmin) {
                 {QStringLiteral("/usr/bin/gpasswd"), QStringLiteral("-d"), uname, QStringLiteral("sudo")},
                 {}, err, 6000);
         }
-        if (self) {
-            QMetaObject::invokeMethod(self, [self, uname, isAdmin, ok, err]() {
-                if (!self) return;
-                self->refreshUsers();
-                const QString failMsg = err.isEmpty()
-                    ? QStringLiteral("Failed to update role for '@%1'").arg(uname)
-                    : err;
-                emit self->toastRequested(
-                    ok ? QStringLiteral("@%1 is now %2").arg(uname, isAdmin ? QStringLiteral("Administrator") : QStringLiteral("Standard User"))
-                       : failMsg,
-                    !ok);
-            }, Qt::QueuedConnection);
-        }
+        dispatch->post<UsersController>([uname, isAdmin, ok, err](UsersController* s) {
+            s->refreshUsers();
+            const QString failMsg = err.isEmpty()
+                ? QStringLiteral("Failed to update role for '@%1'").arg(uname)
+                : err;
+            emit s->toastRequested(
+                ok ? QStringLiteral("@%1 is now %2").arg(uname, isAdmin ? QStringLiteral("Administrator") : QStringLiteral("Standard User"))
+                   : failMsg,
+                !ok);
+        });
     }).detach();
 }
 
@@ -443,25 +431,22 @@ void UsersController::setUserFullName(const QString& username, const QString& fu
         return;
     }
 
-    QPointer<UsersController> self(this);
-    std::thread([self, uname, safeName]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch, uname, safeName]() {
         QString err;
         const bool ok = runPrivileged(
             {QStringLiteral("/usr/sbin/usermod"), QStringLiteral("-c"), safeName, uname},
             {}, err, 6000);
-        if (self) {
-            QMetaObject::invokeMethod(self, [self, uname, safeName, ok, err]() {
-                if (!self) return;
-                self->refreshUsers();
-                if (ok && uname == self->m_currentUser) {
-                    emit self->userProfileUpdated();
-                }
-                const QString failMsg = err.isEmpty()
-                    ? QStringLiteral("Failed to update display name for '@%1'").arg(uname)
-                    : err;
-                emit self->toastRequested(ok ? QStringLiteral("Updated display name") : failMsg, !ok);
-            }, Qt::QueuedConnection);
-        }
+        dispatch->post<UsersController>([uname, safeName, ok, err](UsersController* s) {
+            s->refreshUsers();
+            if (ok && uname == s->m_currentUser) {
+                emit s->userProfileUpdated();
+            }
+            const QString failMsg = err.isEmpty()
+                ? QStringLiteral("Failed to update display name for '@%1'").arg(uname)
+                : err;
+            emit s->toastRequested(ok ? QStringLiteral("Updated display name") : failMsg, !ok);
+        });
     }).detach();
 }
 
@@ -472,23 +457,20 @@ void UsersController::deleteUser(const QString& username) {
         return;
     }
 
-    QPointer<UsersController> self(this);
-    std::thread([self, uname]() {
+    auto dispatch = m_uiDispatch;
+    std::thread([dispatch, uname]() {
         QString err;
         const bool ok = runPrivileged(
             {QStringLiteral("/usr/sbin/userdel"), QStringLiteral("-r"), uname},
             {}, err, 8000);
-        if (self) {
-            QMetaObject::invokeMethod(self, [self, uname, ok, err]() {
-                if (!self) return;
-                self->refreshUsers();
-                const QString failMsg = err.isEmpty()
-                    ? QStringLiteral("Failed to remove account '@%1'").arg(uname)
-                    : err;
-                emit self->toastRequested(ok ? QStringLiteral("Removed account '@%1'").arg(uname)
-                                             : failMsg, !ok);
-            }, Qt::QueuedConnection);
-        }
+        dispatch->post<UsersController>([uname, ok, err](UsersController* s) {
+            s->refreshUsers();
+            const QString failMsg = err.isEmpty()
+                ? QStringLiteral("Failed to remove account '@%1'").arg(uname)
+                : err;
+            emit s->toastRequested(ok ? QStringLiteral("Removed account '@%1'").arg(uname)
+                                      : failMsg, !ok);
+        });
     }).detach();
 }
 
