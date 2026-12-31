@@ -2200,6 +2200,28 @@ void FilesBridge::selectColumnItem(int colIdx, int itemIdx) {
     selectItem(targetPath);
 
     if (isDir) {
+        const QFileInfo targetInfo(targetPath);
+        const QString targetCanon = targetInfo.canonicalFilePath();
+        bool createsCycle = (targetInfo.isSymLink() && targetCanon.isEmpty());
+        if (!createsCycle && !targetCanon.isEmpty()) {
+            for (int c = 0; c <= colIdx; ++c) {
+                const QString colPath = newCols[c].toMap().value(QStringLiteral("path")).toString();
+                if (colPath.isEmpty()) continue;
+                const QString colCanon = QFileInfo(colPath).canonicalFilePath();
+                if (!colCanon.isEmpty() && colCanon == targetCanon) {
+                    createsCycle = true;
+                    break;
+                }
+            }
+        }
+        if (createsCycle) {
+            ensureColumnModelCount(colIdx + 1);
+            m_columnsData = newCols;
+            m_activeColumnIndex = colIdx;
+            m_columnsVersion++;
+            emit columnsDataChanged();
+            return;
+        }
         std::vector<FileEntryRecord> subRecs = getFolderEntryRecords(targetPath);
         ensureColumnModelCount(colIdx + 2);
         m_columnModels[static_cast<size_t>(colIdx + 1)]->resetEntries(subRecs);

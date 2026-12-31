@@ -260,6 +260,60 @@ private slots:
         QVERIFY(!fs::exists(root / "nested.txt"));
     }
 
+    void testColumnViewSymlinkCycleGuard() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path binDir = root / "real_bin";
+        const fs::path otherDir = root / "other";
+        fs::create_directories(binDir);
+        fs::create_directories(otherDir);
+        writeBytes(otherDir / "hello.txt", "hi");
+        fs::create_directory_symlink(binDir, root / "bin");
+        fs::create_directory_symlink(".", binDir / "X11");
+        fs::create_directory_symlink(root, binDir / "to_root");
+        fs::create_directory_symlink(otherDir, binDir / "to_other");
+
+        FilesBridge bridge(QString::fromStdString(root.string()));
+        bridge.setViewMode(2); // Column View
+
+        auto findRow = [&](int colIdx, const QString& name) -> int {
+            const QVariantList items = bridge.columnItemsAt(colIdx);
+            for (int i = 0; i < items.size(); ++i) {
+                if (items[i].toMap().value(QStringLiteral("name")).toString() == name) {
+                    return i;
+                }
+            }
+            return -1;
+        };
+
+        // 1. Non-loop symlink to sibling folder (root/bin -> root/real_bin) MUST still open normally.
+        const int binRow = findRow(0, QStringLiteral("bin"));
+        QVERIFY(binRow >= 0);
+        bridge.selectColumnItem(0, binRow);
+        QCOMPARE(bridge.columnsData().size(), 2);
+
+        // 2. Self-referencing symlink (real_bin/X11 -> .) MUST NOT append a duplicate column.
+        const int x11Row = findRow(1, QStringLiteral("X11"));
+        QVERIFY(x11Row >= 0);
+        bridge.selectColumnItem(1, x11Row);
+        QCOMPARE(bridge.columnsData().size(), 2);
+        QCOMPARE(bridge.getColumnSelectedIndex(1), x11Row);
+
+        // 3. Ancestor symlink (real_bin/to_root -> root) MUST NOT append a cyclic column.
+        const int rootRow = findRow(1, QStringLiteral("to_root"));
+        QVERIFY(rootRow >= 0);
+        bridge.selectColumnItem(1, rootRow);
+        QCOMPARE(bridge.columnsData().size(), 2);
+
+        // 4. Non-loop symlink inside col 1 (real_bin/to_other -> other) MUST open col 2 normally.
+        const int otherRow = findRow(1, QStringLiteral("to_other"));
+        QVERIFY(otherRow >= 0);
+        bridge.selectColumnItem(1, otherRow);
+        QCOMPARE(bridge.columnsData().size(), 3);
+        QVERIFY(findRow(2, QStringLiteral("hello.txt")) >= 0);
+    }
+
     void testH16H17_GalleryAndFileUrlEncoding() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
