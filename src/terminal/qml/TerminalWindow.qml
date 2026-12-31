@@ -362,7 +362,7 @@ Window {
                             Text {
                                 text: modelData.label
                                 textFormat: Text.PlainText
-                                color: modelData.enabled ? root.pal.textPrimary : root.pal.textMuted
+                                color: modelData.enabled ? root.pal.textPrimary : root.pal.textDisabled
                                 font { family: "Inter"; pixelSize: 12 }
                                 anchors {
                                     left: parent.left
@@ -375,7 +375,7 @@ Window {
                                 visible: modelData.shortcut !== ""
                                 text: modelData.shortcut
                                 textFormat: Text.PlainText
-                                color: root.pal.textMuted
+                                color: root.pal.textSecondary
                                 font { family: "Inter"; pixelSize: 10 }
                                 anchors {
                                     right: parent.right
