@@ -38,12 +38,13 @@ struct LauncherItem {
     bool    isTerminal{false};
     QString keywords{};
     QString desktopId{};
+    bool    singleMainWindow{false};
 
     LauncherItem() = default;
-    LauncherItem(QString n, QString e, QString d, QString i, QString k, bool t = false, QString kw = {}, QString did = {})
+    LauncherItem(QString n, QString e, QString d, QString i, QString k, bool t = false, QString kw = {}, QString did = {}, bool smw = false)
         : name(std::move(n)), exec(std::move(e)), description(std::move(d)),
           icon(std::move(i)), kind(std::move(k)), isTerminal(t), keywords(std::move(kw)),
-          desktopId(std::move(did)) {}
+          desktopId(std::move(did)), singleMainWindow(smw) {}
 };
 
 class LauncherBridge : public QObject {
@@ -137,7 +138,7 @@ private:
     void refreshCompositorBlurState();
     void indexUserFilesAsync();
     void setupAppAndIconWatcher();
-    void spawnApp(const QString& execCmd, bool inTerminal, const QString& desktopId = QString(), bool allowRestore = false);
+    void spawnApp(const QString& execCmd, bool inTerminal, const QString& desktopId = QString(), bool allowRestore = false, bool singleMainWindow = false);
     QString findInstallerAppId(const LauncherItem& item) const;
     void setupIpcdClient();
     void tryConnectIpcd();

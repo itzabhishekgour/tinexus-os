@@ -4,6 +4,8 @@
 // ============================================================================
 #include "AboutBridge.hpp"
 #include <common/logger.hpp>
+#include <common/RestoreClient.hpp>
+#include <common/SingleInstance.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtCore/QFileInfo>
 #include <QtCore/QUrl>
@@ -16,6 +18,14 @@
 int main(int argc, char* argv[]) {
     tinexus::log::set_component_name("about");
     tinexus::log::info("Starting tinexus-about (Qt6)...");
+
+    tinexus::common::SingleInstance singleInstance("tinexus-about");
+    if (!singleInstance.is_primary()) {
+        if (!tinexus::common::try_restore_app_via_compositor("tinexus-about")) {
+            tinexus::common::SingleInstance::focus_app("tinexus-about");
+        }
+        return 0;
+    }
 
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("tinexus-about"));

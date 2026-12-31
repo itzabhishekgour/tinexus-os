@@ -2916,25 +2916,12 @@ void ShellBridge::launchAppInternal(const QString& execCmd, const QString& appId
         return;
     }
 
-    if (allowRestore && tinexus::common::is_plain_app_launch(execCmd.toStdString(), false)) {
-        QString candidate = appId.trimmed();
-        if (candidate.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
-            candidate.chop(8);
-        }
-        if (candidate.isEmpty()) {
-            candidate = QFileInfo(prog).fileName();
-        }
-        bool inTerminal = false;
-        if (!candidate.isEmpty()) {
-            if (auto entry = tinexus::common::DesktopEntryResolver::instance().resolve_exact(candidate.toStdString())) {
-                inTerminal = entry->terminal;
-            }
-        }
-        if (!inTerminal && !candidate.isEmpty() &&
-            tinexus::common::try_restore_app_via_compositor(candidate.toStdString())) {
-            tinexus::log::info("[Shell] Restored existing window for '{}'", candidate.toStdString());
-            return;
-        }
+    if (allowRestore &&
+        tinexus::common::try_restore_single_instance_on_launch(
+            appId.toStdString(), execCmd.toStdString(), false, false)) {
+        tinexus::log::info("[Shell] Restored existing single-instance window for '{}'",
+                           appId.isEmpty() ? prog.toStdString() : appId.toStdString());
+        return;
     }
 
     // Resolve full path if binary is in /usr/bin or /usr/local/bin

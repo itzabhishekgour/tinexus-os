@@ -56,6 +56,43 @@ static void test_ctl_app_id_validation() {
     assert(!is_valid_ctl_app_id(std::string(300, 'a')));
 }
 
+static void test_single_instance_policy() {
+    using tinexus::common::should_restore_existing_window;
+    using tinexus::common::try_restore_single_instance_on_launch;
+
+    // Exact allowlisted Tinexus single-instance apps
+    assert(should_restore_existing_window("tinexus-settings"));
+    assert(should_restore_existing_window("tinexus-settings.desktop"));
+    assert(should_restore_existing_window("tinexus-settings-ui"));
+    assert(should_restore_existing_window("io.tinexus.shell.Settings"));
+    assert(should_restore_existing_window("tinexus-about"));
+    assert(should_restore_existing_window("/usr/bin/tinexus-about"));
+    assert(should_restore_existing_window("tinexus-monitor"));
+    assert(should_restore_existing_window("tinexus-monitor.desktop"));
+
+    // Third-party SingleMainWindow=true
+    assert(should_restore_existing_window("custom-single-app", true));
+
+    // Everything else MUST spawn normally (no substring false positives)
+    assert(!should_restore_existing_window("google-chrome"));
+    assert(!should_restore_existing_window("tinexus-files"));
+    assert(!should_restore_existing_window("tinexus-terminal"));
+    assert(!should_restore_existing_window("tinexus-edit"));
+    assert(!should_restore_existing_window("tinexus-calc"));
+    assert(!should_restore_existing_window("gnome-system-monitor"));
+    assert(!should_restore_existing_window("my-about-app"));
+    assert(!should_restore_existing_window("dconf-settings"));
+    assert(!should_restore_existing_window(""));
+
+    // Non-single-instance or non-plain launches never restore
+    assert(!try_restore_single_instance_on_launch("google-chrome", "/usr/bin/google-chrome"));
+    assert(!try_restore_single_instance_on_launch("tinexus-files", "/usr/bin/tinexus-files"));
+    assert(!try_restore_single_instance_on_launch("tinexus-terminal", "/usr/bin/tinexus-terminal"));
+    assert(!try_restore_single_instance_on_launch("tinexus-settings", "/usr/bin/tinexus-settings-ui --page sound"));
+    assert(!try_restore_single_instance_on_launch("custom-single-app", "/usr/bin/true file.txt", false, true));
+    assert(!try_restore_single_instance_on_launch("custom-single-app", "/usr/bin/true", true, true));
+}
+
 static void test_desktop_actions_and_exact_matching() {
     const fs::path tmp = fs::temp_directory_path() / "tinexus_test_desktop_actions";
     std::error_code ec;
@@ -117,6 +154,15 @@ static void test_desktop_actions_and_exact_matching() {
                "StartupWMClass=heaptrack_gui\n"
                "Terminal=false\n");
 
+    write_file(apps_dir / "single-main-demo.desktop",
+               "[Desktop Entry]\n"
+               "Type=Application\n"
+               "Name=Single Main Demo\n"
+               "Exec=/usr/bin/true %U\n"
+               "StartupWMClass=SingleMainDemoWM\n"
+               "SingleMainWindow=true\n"
+               "Terminal=false\n");
+
     ::setenv("XDG_DATA_HOME", tmp.c_str(), 1);
     ::setenv("XDG_DATA_DIRS", tmp.c_str(), 1);
 
@@ -159,12 +205,21 @@ static void test_desktop_actions_and_exact_matching() {
     assert(!resolver.matches_app_id_exact("files-helper", "tinexus-files"));
     assert(!resolver.matches_app_id_exact("", "tinexus-files"));
 
+    // SingleMainWindow=true parsed accurately
+    auto smw_entry = resolver.resolve_exact("single-main-demo");
+    assert(smw_entry.has_value());
+    assert(smw_entry->single_main_window == true);
+    auto chrome_like = resolver.resolve_exact("demo-browser");
+    assert(chrome_like.has_value());
+    assert(chrome_like->single_main_window == false);
+
     fs::remove_all(tmp, ec);
 }
 
 int main() {
     test_plain_app_launch();
     test_ctl_app_id_validation();
+    test_single_instance_policy();
     test_desktop_actions_and_exact_matching();
     std::printf("PASS: unit_test_desktop_actions\n");
     return 0;

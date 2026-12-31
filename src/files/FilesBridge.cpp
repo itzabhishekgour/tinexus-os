@@ -3068,16 +3068,11 @@ void FilesBridge::openItem(const QString& path, bool isDir) {
         QString launchId;
         if (desktop_file_is_application(path, &launchId)) {
             const auto parsed = tinexus::common::desktop::parse_desktop_entry(std::filesystem::path(path.toStdString()));
-            if (parsed && tinexus::common::is_plain_app_launch(parsed->exec, parsed->terminal)) {
-                QString restoreKey = launchId;
-                if (restoreKey.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
-                    restoreKey.chop(8);
-                }
-                if (!restoreKey.isEmpty() &&
-                    tinexus::common::try_restore_app_via_compositor(restoreKey.toStdString())) {
-                    tinexus::log::info("[files] Restored existing window for '{}'", restoreKey.toStdString());
-                    return;
-                }
+            if (parsed &&
+                tinexus::common::try_restore_single_instance_on_launch(
+                    launchId.toStdString(), parsed->exec, parsed->terminal, parsed->single_main_window)) {
+                tinexus::log::info("[files] Restored existing single-instance window for '{}'", launchId.toStdString());
+                return;
             }
             notify_app_launch_started_ipc(launchId);
         }

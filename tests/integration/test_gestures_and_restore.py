@@ -159,6 +159,14 @@ static struct fh_rec *find_by_title(const char *title) {
     return NULL;
 }
 
+static int count_by_app_prefix(const char *aid) {
+    int n = 0;
+    for (int i = 0; i < g_fh_n; ++i) {
+        if (!g_fhs[i].closed && strcasestr(g_fhs[i].app_id, aid) != NULL) ++n;
+    }
+    return n;
+}
+
 static struct fh_rec *find_by_app_prefix(const char *aid) {
     for (int i = g_fh_n - 1; i >= 0; --i) {
         if (!g_fhs[i].closed && strcasestr(g_fhs[i].app_id, aid) != NULL) return &g_fhs[i];
@@ -221,24 +229,83 @@ static bool send_ctl_restore(const char *sock_path, const char *app_id, char *re
     return true;
 }
 
-static int run_settings_relaunch_mode(struct wl_display *dpy, const char *ctl_sock, const char *settings_bin) {
-    (void)ctl_sock;
+static int run_single_app_mode(struct wl_display *dpy, const char *app_bin, const char *match_prefix,
+                               const char *label, const char *extra_arg1, const char *extra_arg2,
+                               bool double_launch) {
+    // Launch first process (and optionally a second immediately to test quick double-launch race).
+    pid_t p1 = fork();
+    if (p1 == 0) {
+        execl(app_bin, app_bin, (char *)NULL);
+        _exit(127);
+    }
+    pid_t p2 = -1;
+    if (double_launch) {
+        p2 = fork();
+        if (p2 == 0) {
+            execl(app_bin, app_bin, (char *)NULL);
+            _exit(127);
+        }
+    }
+
     struct fh_rec *sf = NULL;
     for (int i = 0; i < 200; ++i) {
         usleep(50000);
         wl_display_roundtrip(dpy);
-        sf = find_by_app_prefix("settings");
+        sf = find_by_app_prefix(match_prefix);
         if (sf) break;
     }
-    if (!sf) { fprintf(stderr, "FAIL: settings window never mapped\n"); return 20; }
+    if (!sf) {
+        fprintf(stderr, "FAIL: %s window never mapped\n", label);
+        kill(p1, SIGTERM); waitpid(p1, NULL, 0);
+        if (p2 > 0) { kill(p2, SIGKILL); waitpid(p2, NULL, 0); }
+        return 20;
+    }
+    pid_t primary = p1;
+    if (p2 > 0) {
+        // Either p1 or p2 may win the SingleInstance flock in a 0 ms race;
+        // verify the loser exits 0 quickly and the winner keeps exactly 1 window open.
+        int st1 = 0, st2 = 0;
+        pid_t loser = -1;
+        int loser_st = 0;
+        for (int i = 0; i < 60; ++i) {
+            pid_t w1 = waitpid(p1, &st1, WNOHANG);
+            if (w1 == p1) { loser = p1; loser_st = st1; primary = p2; break; }
+            pid_t w2 = waitpid(p2, &st2, WNOHANG);
+            if (w2 == p2) { loser = p2; loser_st = st2; primary = p1; break; }
+            usleep(50000);
+            wl_display_roundtrip(dpy);
+        }
+        if (loser < 0 || !WIFEXITED(loser_st) || WEXITSTATUS(loser_st) != 0) {
+            fprintf(stderr, "FAIL: %s quick double-launch loser did not exit 0 (loser=%d st=%d)\n", label, (int)loser, loser_st);
+            kill(p1, SIGTERM); waitpid(p1, NULL, 0);
+            kill(p2, SIGKILL); waitpid(p2, NULL, 0);
+            return 28;
+        }
+        sync_n(dpy, 5);
+        int cnt = count_by_app_prefix(match_prefix);
+        if (cnt != 1) {
+            fprintf(stderr, "FAIL: %s quick double-launch created %d windows (expected 1)\n", label, cnt);
+            kill(primary, SIGTERM); waitpid(primary, NULL, 0);
+            return 29;
+        }
+        printf("OK: %s quick double launch keeps exactly 1 window\n", label);
+    }
+
     zwlr_foreign_toplevel_handle_v1_set_minimized(sf->h);
     sync_n(dpy, 4);
-    if (!sf->minimized) { fprintf(stderr, "FAIL: settings failed to minimize\n"); return 21; }
+    if (!sf->minimized) {
+        fprintf(stderr, "FAIL: %s failed to minimize\n", label);
+        kill(primary, SIGTERM); waitpid(primary, NULL, 0);
+        return 21;
+    }
 
-    // Relaunch with --page sound (should forward page AND unminimize/focus)
     pid_t pid = fork();
     if (pid == 0) {
-        execl(settings_bin, settings_bin, "--page", "sound", (char *)NULL);
+        if (extra_arg1 && extra_arg2) {
+            execl(app_bin, app_bin, extra_arg1, extra_arg2, (char *)NULL);
+        } else {
+            execl(app_bin, app_bin, (char *)NULL);
+        }
         _exit(127);
     }
     int status = 0;
@@ -248,14 +315,76 @@ static int run_settings_relaunch_mode(struct wl_display *dpy, const char *ctl_so
         if (!sf->minimized && sf->activated) break;
     }
     if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        fprintf(stderr, "FAIL: settings --page relaunch failed status=%d\n", status);
+        fprintf(stderr, "FAIL: %s relaunch failed status=%d\n", label, status);
+        kill(primary, SIGTERM); waitpid(primary, NULL, 0);
         return 22;
     }
-    if (sf->minimized || !sf->activated) {
-        fprintf(stderr, "FAIL: settings --page did not restore/focus (min=%d act=%d)\n", sf->minimized, sf->activated);
+    sync_n(dpy, 3);
+    int cnt = count_by_app_prefix(match_prefix);
+    if (sf->minimized || !sf->activated || cnt != 1) {
+        fprintf(stderr, "FAIL: %s relaunch did not restore 1 window (min=%d act=%d cnt=%d)\n",
+                label, sf->minimized, sf->activated, cnt);
+        kill(primary, SIGTERM); waitpid(primary, NULL, 0);
         return 23;
     }
-    printf("OK: settings --page forwards and restores/focuses minimized window\n");
+    kill(primary, SIGTERM);
+    waitpid(primary, NULL, 0);
+    sync_n(dpy, 4);
+    printf("OK: %s minimized then relaunched restores 1 window\n", label);
+    return 0;
+}
+
+static int run_policy_mode(struct wl_display *dpy, const char *probe_bin) {
+    // A. Chrome-like app (no SingleMainWindow=true): shared function MUST return false -> 2 windows
+    struct win_obj c1 = create_win(dpy, "google-chrome", "Chrome-1", 0xFF2266AA);
+    struct fh_rec *fc1 = find_by_title("Chrome-1");
+    if (!fc1) { fprintf(stderr, "FAIL: Chrome-1 missing\n"); return 30; }
+    zwlr_foreign_toplevel_handle_v1_set_minimized(fc1->h);
+    sync_n(dpy, 4);
+    int rc_chrome = system(NULL); (void)rc_chrome;
+    pid_t pc = fork();
+    if (pc == 0) {
+        execl(probe_bin, probe_bin, "google-chrome", "/usr/bin/true", (char *)NULL);
+        _exit(127);
+    }
+    int stc = 0;
+    waitpid(pc, &stc, 0);
+    if (!WIFEXITED(stc) || WEXITSTATUS(stc) != 1) {
+        fprintf(stderr, "FAIL: expected shared helper to NOT restore google-chrome (status=%d)\n", stc);
+        return 31;
+    }
+    struct win_obj c2 = create_win(dpy, "google-chrome", "Chrome-2", 0xFF4488CC);
+    int chrome_cnt = count_by_app_prefix("google-chrome");
+    if (chrome_cnt != 2 || !fc1->minimized) {
+        fprintf(stderr, "FAIL: expected 2 google-chrome windows with first still minimized (cnt=%d c1min=%d)\n",
+                chrome_cnt, fc1->minimized);
+        return 32;
+    }
+    printf("OK: Chrome-like app does not intercept launch and opens 2 windows\n");
+    destroy_win(dpy, &c2);
+    destroy_win(dpy, &c1);
+
+    // B. SingleMainWindow=true app: shared function MUST restore minimized window
+    struct win_obj s1 = create_win(dpy, "SingleMainDemoWM", "SMW-1", 0xFF33AA66);
+    struct fh_rec *fs1 = find_by_title("SMW-1");
+    if (!fs1) { fprintf(stderr, "FAIL: SMW-1 missing\n"); return 33; }
+    zwlr_foreign_toplevel_handle_v1_set_minimized(fs1->h);
+    sync_n(dpy, 4);
+    pid_t ps = fork();
+    if (ps == 0) {
+        execl(probe_bin, probe_bin, "single-main-demo", "/usr/bin/true", (char *)NULL);
+        _exit(127);
+    }
+    int sts = 0;
+    waitpid(ps, &sts, 0);
+    sync_n(dpy, 4);
+    if (!WIFEXITED(sts) || WEXITSTATUS(sts) != 0 || fs1->minimized || !fs1->activated) {
+        fprintf(stderr, "FAIL: SingleMainWindow=true app did not restore (status=%d min=%d act=%d)\n",
+                sts, fs1->minimized, fs1->activated);
+        return 34;
+    }
+    printf("OK: SingleMainWindow=true app restores existing window\n");
+    destroy_win(dpy, &s1);
     return 0;
 }
 
@@ -276,8 +405,23 @@ int main(int argc, char **argv) {
     }
     xdg_wm_base_add_listener(g_wm, &wm_l, NULL);
 
+    if (strcmp(mode, "policy") == 0 && argc >= 5) {
+        int rc = run_policy_mode(dpy, argv[4]);
+        wl_display_disconnect(dpy);
+        return rc;
+    }
     if (strcmp(mode, "settings") == 0 && argc >= 5) {
-        int rc = run_settings_relaunch_mode(dpy, ctl_sock, argv[4]);
+        int rc = run_single_app_mode(dpy, argv[4], "settings", "settings --page", "--page", "sound", false);
+        wl_display_disconnect(dpy);
+        return rc;
+    }
+    if (strcmp(mode, "about") == 0 && argc >= 5) {
+        int rc = run_single_app_mode(dpy, argv[4], "about", "tinexus-about", NULL, NULL, true);
+        wl_display_disconnect(dpy);
+        return rc;
+    }
+    if (strcmp(mode, "monitor") == 0 && argc >= 5) {
+        int rc = run_single_app_mode(dpy, argv[4], "monitor", "tinexus-monitor", NULL, NULL, true);
         wl_display_disconnect(dpy);
         return rc;
     }
@@ -450,12 +594,15 @@ int main(int argc, char **argv) {
 def main():
     comp_bin = Path(os.environ.get("TINEXUS_COMP_BIN", str(REPO_ROOT / "build/debug/bin/tinexus-comp")))
     settings_bin = Path(os.environ.get("TINEXUS_SETTINGS_BIN", str(REPO_ROOT / "build/debug/bin/tinexus-settings-ui")))
+    about_bin = Path(os.environ.get("TINEXUS_ABOUT_BIN", str(REPO_ROOT / "build/debug/bin/tinexus-about")))
+    monitor_bin = Path(os.environ.get("TINEXUS_MONITOR_BIN", str(REPO_ROOT / "build/debug/bin/tinexus-monitor")))
     if not comp_bin.exists():
         print(f"SKIP: {comp_bin} not found")
         return 0
     cc = shutil.which("gcc")
-    if not cc:
-        print("SKIP: gcc missing")
+    cxx = shutil.which("g++")
+    if not cc or not cxx:
+        print("SKIP: gcc/g++ missing")
         return 0
     proto_dir = comp_bin.parent.parent / "protocols"
     if not (proto_dir / "xdg-shell-client-protocol.h").exists():
@@ -485,6 +632,41 @@ def main():
             "Exec=/usr/bin/tinexus-settings-ui\n"
             "Terminal=false\n",
             encoding="utf-8",
+        )
+        (tmp / "data/applications/single-main-demo.desktop").write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Single Main Demo\n"
+            "Exec=/usr/bin/true\n"
+            "StartupWMClass=SingleMainDemoWM\n"
+            "SingleMainWindow=true\n"
+            "Terminal=false\n",
+            encoding="utf-8",
+        )
+        (tmp / "data/applications/google-chrome.desktop").write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Chrome Like\n"
+            "Exec=/usr/bin/true\n"
+            "Terminal=false\n",
+            encoding="utf-8",
+        )
+
+        # Compile small C++ probe against the real shared RestoreClient.hpp helper.
+        probe_src = tmp / "policy_probe.cpp"
+        probe_src.write_text(
+            "#include <common/RestoreClient.hpp>\n"
+            "int main(int argc, char** argv) {\n"
+            "  if (argc < 3) return 2;\n"
+            "  return tinexus::common::try_restore_single_instance_on_launch(argv[1], argv[2]) ? 0 : 1;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        probe_bin = tmp / "policy_probe"
+        subprocess.run(
+            [cxx, "-std=c++20", "-O2", f"-I{REPO_ROOT / 'src/common/include'}",
+             str(probe_src), "-o", str(probe_bin)],
+            check=True,
         )
 
         cfile = tmp / "client.c"
@@ -544,35 +726,38 @@ def main():
                     print(comp_log.read_text(encoding="utf-8")[-3000:], file=sys.stderr)
                     return res.returncode
 
-                if settings_bin.exists():
-                    settings_env = {**client_env, "QT_QPA_PLATFORM": "wayland"}
-                    settings_log = tmp / "settings.log"
-                    with settings_log.open("w", encoding="utf-8") as slf:
-                        sproc = subprocess.Popen([str(settings_bin)], env=settings_env,
-                                                 stdout=slf, stderr=subprocess.STDOUT)
-                        try:
-                            sres = subprocess.run(
-                                [str(client_bin), str(fifo_path), str(ctl_sock), "settings", str(settings_bin)],
-                                env=settings_env,
-                                capture_output=True,
-                                text=True,
-                                timeout=25,
-                            )
-                            print(sres.stdout, end="")
-                            if sres.returncode != 0:
-                                print(sres.stderr, file=sys.stderr)
-                                print("--- SETTINGS LOG ---", file=sys.stderr)
-                                print(settings_log.read_text(encoding="utf-8")[-2000:], file=sys.stderr)
-                                return sres.returncode
-                        finally:
-                            sproc.terminate()
-                            try:
-                                sproc.wait(timeout=3)
-                            except subprocess.TimeoutExpired:
-                                sproc.kill()
-                                sproc.wait()
-                else:
-                    print("SKIP: tinexus-settings-ui binary not found for --page relaunch test")
+                pres = subprocess.run(
+                    [str(client_bin), str(fifo_path), str(ctl_sock), "policy", str(probe_bin)],
+                    env=client_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                print(pres.stdout, end="")
+                if pres.returncode != 0:
+                    print(pres.stderr, file=sys.stderr)
+                    print("--- COMP LOG ---", file=sys.stderr)
+                    print(comp_log.read_text(encoding="utf-8")[-3000:], file=sys.stderr)
+                    return pres.returncode
+
+                app_env = {**client_env, "QT_QPA_PLATFORM": "wayland"}
+                for mode, binary in (("settings", settings_bin), ("about", about_bin), ("monitor", monitor_bin)):
+                    if not binary.exists():
+                        print(f"SKIP: {binary} not found for {mode} relaunch test")
+                        continue
+                    ares = subprocess.run(
+                        [str(client_bin), str(fifo_path), str(ctl_sock), mode, str(binary)],
+                        env=app_env,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    print(ares.stdout, end="")
+                    if ares.returncode != 0:
+                        print(ares.stderr, file=sys.stderr)
+                        print("--- COMP LOG ---", file=sys.stderr)
+                        print(comp_log.read_text(encoding="utf-8")[-2000:], file=sys.stderr)
+                        return ares.returncode
             finally:
                 comp.terminate()
                 try:
