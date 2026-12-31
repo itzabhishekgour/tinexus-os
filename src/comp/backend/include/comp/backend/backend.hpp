@@ -41,6 +41,8 @@ public:
     virtual void select_alttab_index(uint8_t /*index*/, bool /*commit*/) noexcept {}
     virtual bool restore_window_by_app_id(const std::string& app_id) noexcept { return false; }
     virtual bool minimize_window_by_app_id(const std::string& app_id) noexcept { return false; }
+    virtual void show_desktop_minimize() noexcept {}
+    virtual void show_desktop_restore() noexcept {}
     virtual bool move_window_to_workspace(uint64_t /*window_id*/, uint32_t /*target_workspace_id*/) noexcept { return false; }
     virtual bool close_window_by_id(uint64_t /*window_id*/) noexcept { return false; }
     virtual bool focus_window_by_id(uint64_t /*window_id*/) noexcept { return false; }

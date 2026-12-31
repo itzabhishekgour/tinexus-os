@@ -12,7 +12,9 @@
 #include "comp/output/output.hpp"
 #include "comp/output/output_manager.hpp"
 #include "comp/output/display_config_store.hpp"
+#include "comp/GestureLogic.hpp"
 #include <array>
+#include <atomic>
 #include <deque>
 #include <vector>
 #include <memory>
@@ -3952,12 +3954,14 @@ private:
     struct wlr_pointer_gestures_v1* m_pointer_gestures{nullptr};
     enum class SwipeAxis : uint8_t { Undecided = 0, Horizontal = 1, Vertical = 2 };
     bool m_active_swipe_gesture{false};
+    uint32_t m_swipe_fingers{0};
     SwipeAxis m_swipe_axis{SwipeAxis::Undecided};
     bool m_swipe_started_in_appgrid{false};
     bool m_swipe_vertical_triggered{false};
     bool m_swipe_ws_engaged{false};
     double m_swipe_accum_dx{0.0};
     double m_swipe_accum_dy{0.0};
+    tinexus::comp::ShowDesktopSnapshot m_show_desktop{};
     struct wl_listener m_new_layer_surface_listener{};
     struct wl_listener m_new_xdg_surface_listener{};
     struct wl_listener m_new_xdg_popup_listener{};
@@ -4872,7 +4876,11 @@ private:
     enum class WrapperType : uint8_t { NativeToplevel, Xwayland };
     struct WindowWrapperBase {
         WrapperType wrapper_type{WrapperType::NativeToplevel};
-        explicit WindowWrapperBase(WrapperType type) : wrapper_type(type) {}
+        uint64_t stable_id{0};
+        inline static std::atomic<uint64_t> s_next_stable_id{1};
+        explicit WindowWrapperBase(WrapperType type)
+            : wrapper_type(type)
+            , stable_id(s_next_stable_id.fetch_add(1, std::memory_order_relaxed)) {}
         virtual ~WindowWrapperBase() = default;
     };
 
@@ -6335,6 +6343,7 @@ private:
     void remove_focus_mru(WindowWrapperBase* w) noexcept {
         if (!w) return;
         std::erase(m_focus_mru, w);
+        m_show_desktop.remove_window(w->stable_id);
         const uint64_t wid = reinterpret_cast<uint64_t>(w);
         if (m_pending_close_window_id == wid) {
             cancel_pending_close();
@@ -6655,7 +6664,10 @@ private:
         }
     }
 
-    void xwayland_set_minimized(XwaylandWrapper* wrapper, bool minimized) {
+    void xwayland_set_minimized(XwaylandWrapper* wrapper, bool minimized,
+                                bool focus_on_restore = true,
+                                bool from_show_desktop = false,
+                                bool suppress_fallback_focus = false) {
         if (!wrapper || !wrapper->xsurface || !wrapper->scene_tree) return;
         std::string app_id_str = wrapper->xsurface->c_class ? get_canonical_app_id(wrapper->xsurface->c_class) : "";
         int32_t cur_w = wrapper->xsurface->width > 0 ? wrapper->xsurface->width : 800;
@@ -6732,10 +6744,15 @@ private:
 
             if (m_active_xwayland == wrapper) {
                 m_active_xwayland = nullptr;
-                FocusManager::instance().set_keyboard_focus(nullptr);
+                if (!suppress_fallback_focus) {
+                    FocusManager::instance().set_keyboard_focus(nullptr);
+                }
             }
         } else {
             if (wrapper->state_machine.state() != WindowState::Minimized) return;
+            if (!from_show_desktop) {
+                m_show_desktop.remove_window(wrapper->stable_id);
+            }
             const auto& cg = wrapper->state_machine.geometry().current_geom;
             const int32_t rest_x = (cg.width > 0 && cg.height > 0) ? cg.x : wrapper->scene_tree->node.x;
             const int32_t rest_y = (cg.width > 0 && cg.height > 0) ? cg.y : wrapper->scene_tree->node.y;
@@ -6792,7 +6809,12 @@ private:
                 });
             }
 
-            focus_xwayland(wrapper);
+            if (focus_on_restore) {
+                focus_xwayland(wrapper);
+            } else if (wrapper->scene_tree) {
+                wlr_scene_node_raise_to_top(&wrapper->scene_tree->node);
+                wlr_xwayland_surface_restack(wrapper->xsurface, nullptr, XCB_STACK_MODE_ABOVE);
+            }
         }
     }
 
@@ -7182,6 +7204,173 @@ private:
         if (!target) return false;
         activate_wrapper_common(target);
         return true;
+    }
+
+    WindowWrapperBase* find_window_by_stable_id(uint64_t id) const noexcept {
+        if (id == 0) return nullptr;
+        for (const auto& w : m_toplevels) {
+            if (w && w->stable_id == id && !w->is_closing) return w.get();
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (xw && xw->stable_id == id && !xw->is_closing) return xw.get();
+        }
+        return nullptr;
+    }
+
+    static bool is_wrapper_minimized(const WindowWrapperBase* base) noexcept {
+        if (!base) return true;
+        if (base->wrapper_type == WrapperType::NativeToplevel) {
+            return static_cast<const ToplevelWrapper*>(base)->state_machine.state() == WindowState::Minimized;
+        }
+        return static_cast<const XwaylandWrapper*>(base)->state_machine.state() == WindowState::Minimized;
+    }
+
+    static bool is_wrapper_fullscreen(const WindowWrapperBase* base) noexcept {
+        if (!base) return false;
+        if (base->wrapper_type == WrapperType::NativeToplevel) {
+            return static_cast<const ToplevelWrapper*>(base)->is_fullscreen;
+        }
+        return static_cast<const XwaylandWrapper*>(base)->is_fullscreen;
+    }
+
+    bool is_wrapper_mapped_and_eligible(WindowWrapperBase* base, uint32_t active_ws) const noexcept {
+        if (!base) return false;
+        if (resolve_wrapper_workspace_id(base) != active_ws) return false;
+        if (base->wrapper_type == WrapperType::NativeToplevel) {
+            const auto* w = static_cast<const ToplevelWrapper*>(base);
+            if (!w->toplevel || !w->toplevel->base || !w->toplevel->base->surface ||
+                !w->toplevel->base->surface->mapped || w->is_closing) return false;
+            return w->state_machine.state() != WindowState::Minimized;
+        }
+        const auto* xw = static_cast<const XwaylandWrapper*>(base);
+        if (!xw->xsurface || !xw->xsurface->surface || !xw->xsurface->surface->mapped || xw->is_closing) return false;
+        return xw->state_machine.state() != WindowState::Minimized;
+    }
+
+    void show_desktop_minimize() noexcept override {
+        if (m_is_locked || m_shell_appgrid_blur_active || !m_alttab_snapshot.empty()) return;
+        const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
+
+        std::vector<WindowWrapperBase*> bottom_to_top;
+        auto push_unique = [&](WindowWrapperBase* w) {
+            if (std::find(bottom_to_top.begin(), bottom_to_top.end(), w) == bottom_to_top.end()) {
+                bottom_to_top.push_back(w);
+            }
+        };
+        // Non-MRU mapped windows first (lowest), then reverse MRU (oldest -> most recent).
+        for (const auto& w : m_toplevels) {
+            if (is_wrapper_mapped_and_eligible(w.get(), active_ws) &&
+                std::find(m_focus_mru.begin(), m_focus_mru.end(), w.get()) == m_focus_mru.end()) {
+                push_unique(w.get());
+            }
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (is_wrapper_mapped_and_eligible(xw.get(), active_ws) &&
+                std::find(m_focus_mru.begin(), m_focus_mru.end(), xw.get()) == m_focus_mru.end()) {
+                push_unique(xw.get());
+            }
+        }
+        for (auto it = m_focus_mru.rbegin(); it != m_focus_mru.rend(); ++it) {
+            if (is_wrapper_mapped_and_eligible(*it, active_ws)) {
+                push_unique(*it);
+            }
+        }
+        if (bottom_to_top.empty()) {
+            return;
+        }
+
+        uint64_t focused_id = 0;
+        if (m_active_toplevel && is_wrapper_mapped_and_eligible(m_active_toplevel, active_ws)) {
+            focused_id = m_active_toplevel->stable_id;
+        } else if (m_active_xwayland && is_wrapper_mapped_and_eligible(m_active_xwayland, active_ws)) {
+            focused_id = m_active_xwayland->stable_id;
+        }
+
+        std::vector<tinexus::comp::ShowDesktopEntry> batch;
+        batch.reserve(bottom_to_top.size());
+        for (WindowWrapperBase* w : bottom_to_top) {
+            batch.push_back({w->stable_id, is_wrapper_fullscreen(w)});
+        }
+        m_show_desktop.add_minimized(active_ws, batch, focused_id);
+
+        for (WindowWrapperBase* w : bottom_to_top) {
+            if (w->wrapper_type == WrapperType::NativeToplevel) {
+                toplevel_set_minimized(static_cast<ToplevelWrapper*>(w), true, true, false, true);
+            } else {
+                xwayland_set_minimized(static_cast<XwaylandWrapper*>(w), true, false, false, true);
+            }
+        }
+        FocusManager::instance().set_keyboard_focus(nullptr);
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_focused_window("", "", false, false);
+        }
+        log::info("[Gesture] Show desktop: minimized {} window(s) on workspace {}", batch.size(), active_ws);
+    }
+
+    void show_desktop_restore() noexcept override {
+        if (m_is_locked || m_shell_appgrid_blur_active || !m_alttab_snapshot.empty()) return;
+        const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
+        auto plan = m_show_desktop.take_restore_plan(active_ws);
+        if (plan.entries.empty()) {
+            return;
+        }
+
+        // Preserve any new window that is currently focused & non-minimized on this workspace.
+        WindowWrapperBase* keep_on_top = nullptr;
+        if (m_active_toplevel && is_wrapper_mapped_and_eligible(m_active_toplevel, active_ws)) {
+            keep_on_top = m_active_toplevel;
+        } else if (m_active_xwayland && is_wrapper_mapped_and_eligible(m_active_xwayland, active_ws)) {
+            keep_on_top = m_active_xwayland;
+        }
+        if (keep_on_top) {
+            const uint64_t keep_id = keep_on_top->stable_id;
+            const bool was_in_plan = std::any_of(
+                plan.entries.begin(), plan.entries.end(),
+                [&](const auto& e) { return e.window_id == keep_id; });
+            if (was_in_plan) keep_on_top = nullptr;
+        }
+
+        WindowWrapperBase* last_restored = nullptr;
+        WindowWrapperBase* preferred_restored = nullptr;
+
+        for (const auto& entry : plan.entries) {
+            WindowWrapperBase* w = find_window_by_stable_id(entry.window_id);
+            if (!w || !is_wrapper_minimized(w)) continue;
+            if (w->wrapper_type == WrapperType::NativeToplevel) {
+                auto* tw = static_cast<ToplevelWrapper*>(w);
+                toplevel_set_minimized(tw, false, true, false, true);
+                if (entry.was_fullscreen && !tw->is_fullscreen) {
+                    toplevel_set_fullscreen(tw, true);
+                }
+            } else {
+                auto* xw = static_cast<XwaylandWrapper*>(w);
+                xwayland_set_minimized(xw, false, false, true);
+                if (entry.was_fullscreen && !xw->is_fullscreen) {
+                    xwayland_set_fullscreen(xw, true);
+                }
+            }
+            last_restored = w;
+            if (w->stable_id == plan.preferred_focus_id) {
+                preferred_restored = w;
+            }
+        }
+
+        if (keep_on_top) {
+            // Keep the newly opened window strictly on top and focused.
+            if (keep_on_top->wrapper_type == WrapperType::NativeToplevel) {
+                focus_toplevel(static_cast<ToplevelWrapper*>(keep_on_top));
+            } else {
+                focus_xwayland(static_cast<XwaylandWrapper*>(keep_on_top));
+            }
+        } else if (WindowWrapperBase* target = preferred_restored ? preferred_restored : last_restored) {
+            if (target->wrapper_type == WrapperType::NativeToplevel) {
+                focus_toplevel(static_cast<ToplevelWrapper*>(target));
+            } else {
+                focus_xwayland(static_cast<XwaylandWrapper*>(target));
+            }
+        }
+        log::info("[Gesture] Restore desktop: processed {} window(s) on workspace {} (keep_new_top={})",
+                  plan.entries.size(), active_ws, keep_on_top != nullptr);
     }
 
     bool minimize_window_by_app_id(const std::string& app_id) noexcept override {
@@ -11252,17 +11441,21 @@ private:
         wlr_xdg_surface_schedule_configure(wrapper->toplevel->base);
     }
 
-    void toplevel_set_minimized(ToplevelWrapper* wrapper, bool minimize, bool sync_family = true) {
+    void toplevel_set_minimized(ToplevelWrapper* wrapper, bool minimize,
+                                bool sync_family = true,
+                                bool focus_on_restore = true,
+                                bool from_show_desktop = false,
+                                bool suppress_fallback_focus = false) {
         if (!wrapper || !wrapper->scene_tree) return;
         if (sync_family) {
             auto children = collect_descendants(wrapper, false, true);
             for (ToplevelWrapper* child : children) {
-                toplevel_set_minimized(child, minimize, false);
+                toplevel_set_minimized(child, minimize, false, focus_on_restore, from_show_desktop, suppress_fallback_focus);
             }
             if (!minimize && wrapper->toplevel && wrapper->toplevel->parent) {
                 if (ToplevelWrapper* p = find_wrapper_for_xdg_toplevel(wrapper->toplevel->parent)) {
                     if (p->state_machine.state() == WindowState::Minimized) {
-                        toplevel_set_minimized(p, false, false);
+                        toplevel_set_minimized(p, false, false, focus_on_restore, from_show_desktop, suppress_fallback_focus);
                     }
                 }
             }
@@ -11351,21 +11544,26 @@ private:
 
             if (m_active_toplevel == wrapper) {
                 m_active_toplevel = nullptr;
-                ToplevelWrapper* next_focus = nullptr;
-                const uint32_t cur_ws = WorkspaceManager::instance().active_workspace_id();
-                for (auto it = m_toplevels.rbegin(); it != m_toplevels.rend(); ++it) {
-                    if (it->get() != wrapper &&
-                        it->get()->workspace_id == cur_ws &&
-                        !it->get()->is_closing &&
-                        it->get()->state_machine.state() != WindowState::Minimized) {
-                        next_focus = it->get();
-                        break;
+                if (!suppress_fallback_focus) {
+                    ToplevelWrapper* next_focus = nullptr;
+                    const uint32_t cur_ws = WorkspaceManager::instance().active_workspace_id();
+                    for (auto it = m_toplevels.rbegin(); it != m_toplevels.rend(); ++it) {
+                        if (it->get() != wrapper &&
+                            it->get()->workspace_id == cur_ws &&
+                            !it->get()->is_closing &&
+                            it->get()->state_machine.state() != WindowState::Minimized) {
+                            next_focus = it->get();
+                            break;
+                        }
                     }
+                    focus_toplevel(next_focus);
                 }
-                focus_toplevel(next_focus);
             }
         } else {
             if (wrapper->state_machine.state() != WindowState::Minimized) return;
+            if (!from_show_desktop) {
+                m_show_desktop.remove_window(wrapper->stable_id);
+            }
 
             const auto& cg = wrapper->state_machine.geometry().current_geom;
             const int32_t rest_x = (cg.width > 0 && cg.height > 0) ? cg.x : wrapper->scene_tree->node.x;
@@ -11424,7 +11622,11 @@ private:
                 });
             }
 
-            focus_toplevel(wrapper);
+            if (focus_on_restore) {
+                focus_toplevel(wrapper);
+            } else if (wrapper->scene_tree) {
+                raise_family_above(wrapper);
+            }
         }
     }
 
@@ -17653,9 +17855,11 @@ private:
 
         log::info("[Gesture] Swipe begin: fingers={}", event->fingers);
 
-        // Intercept 3-finger (or 4-finger) swipes for vertical AppGrid (UP/DOWN) or horizontal Space/Carousel
-        if (event->fingers >= 3 && !self->m_is_locked) {
+        // Intercept 3- or 4-finger swipes unless locked or Alt+Tab is active.
+        if ((event->fingers == 3 || event->fingers == 4) &&
+            !self->m_is_locked && self->m_alttab_snapshot.empty()) {
             self->m_active_swipe_gesture = true;
+            self->m_swipe_fingers = event->fingers;
             self->m_swipe_axis = SwipeAxis::Undecided;
             self->m_swipe_started_in_appgrid = self->m_shell_appgrid_blur_active;
             self->m_swipe_vertical_triggered = false;
@@ -17664,6 +17868,7 @@ private:
             self->m_swipe_accum_dy = 0.0;
         } else {
             self->m_active_swipe_gesture = false;
+            self->m_swipe_fingers = 0;
             if (self->m_pointer_gestures && self->m_seat) {
                 wlr_pointer_gestures_v1_send_swipe_begin(self->m_pointer_gestures, self->m_seat,
                                                          event->time_msec, event->fingers);
@@ -17699,15 +17904,29 @@ private:
             }
 
             if (self->m_swipe_axis == SwipeAxis::Vertical) {
-                if (!self->m_swipe_vertical_triggered && TinexusServer::instance()) {
-                    if (self->m_swipe_accum_dy <= -18.0 && !self->m_shell_appgrid_blur_active) {
+                if (!self->m_swipe_vertical_triggered) {
+                    const auto act = tinexus::comp::decide_vertical_swipe(
+                        self->m_swipe_fingers,
+                        self->m_swipe_accum_dy,
+                        false,
+                        self->m_shell_appgrid_blur_active,
+                        !self->m_alttab_snapshot.empty(),
+                        self->m_is_locked);
+                    if (act == tinexus::comp::VerticalSwipeAction::OpenAppGrid && TinexusServer::instance()) {
                         self->dismiss_transient_layer_menus();
                         TinexusServer::instance()->notify_app_grid_gesture(
                             static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
                         self->m_swipe_vertical_triggered = true;
-                    } else if (self->m_swipe_accum_dy >= 18.0 && self->m_shell_appgrid_blur_active) {
+                    } else if (act == tinexus::comp::VerticalSwipeAction::CloseAppGrid && TinexusServer::instance()) {
                         TinexusServer::instance()->notify_app_grid_gesture(
                             static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Close));
+                        self->m_swipe_vertical_triggered = true;
+                    } else if (act == tinexus::comp::VerticalSwipeAction::ShowDesktop) {
+                        self->dismiss_transient_layer_menus();
+                        self->show_desktop_minimize();
+                        self->m_swipe_vertical_triggered = true;
+                    } else if (act == tinexus::comp::VerticalSwipeAction::RestoreDesktop) {
+                        self->show_desktop_restore();
                         self->m_swipe_vertical_triggered = true;
                     }
                 }
@@ -17742,17 +17961,30 @@ private:
                         : tinexus::ipcd::protocol::AppGridGestureAction::PrevCard;
                     TinexusServer::instance()->notify_app_grid_gesture(static_cast<uint8_t>(act));
                 }
-            } else if (self->m_swipe_axis == SwipeAxis::Vertical && !event->cancelled && !self->m_swipe_vertical_triggered && TinexusServer::instance()) {
-                if (self->m_swipe_accum_dy <= -20.0 && !self->m_shell_appgrid_blur_active) {
+            } else if (self->m_swipe_axis == SwipeAxis::Vertical && !event->cancelled && !self->m_swipe_vertical_triggered) {
+                const auto act = tinexus::comp::decide_vertical_swipe(
+                    self->m_swipe_fingers,
+                    self->m_swipe_accum_dy,
+                    true,
+                    self->m_shell_appgrid_blur_active,
+                    !self->m_alttab_snapshot.empty(),
+                    self->m_is_locked);
+                if (act == tinexus::comp::VerticalSwipeAction::OpenAppGrid && TinexusServer::instance()) {
                     self->dismiss_transient_layer_menus();
                     TinexusServer::instance()->notify_app_grid_gesture(
                         static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
-                } else if (self->m_swipe_accum_dy >= 20.0 && self->m_shell_appgrid_blur_active) {
+                } else if (act == tinexus::comp::VerticalSwipeAction::CloseAppGrid && TinexusServer::instance()) {
                     TinexusServer::instance()->notify_app_grid_gesture(
                         static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Close));
+                } else if (act == tinexus::comp::VerticalSwipeAction::ShowDesktop) {
+                    self->dismiss_transient_layer_menus();
+                    self->show_desktop_minimize();
+                } else if (act == tinexus::comp::VerticalSwipeAction::RestoreDesktop) {
+                    self->show_desktop_restore();
                 }
             }
             self->m_active_swipe_gesture = false;
+            self->m_swipe_fingers = 0;
             self->m_swipe_axis = SwipeAxis::Undecided;
             self->m_swipe_started_in_appgrid = false;
             self->m_swipe_vertical_triggered = false;

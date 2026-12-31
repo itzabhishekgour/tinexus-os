@@ -63,6 +63,12 @@ static int handle_cmd_fifo(int fd, uint32_t mask, void* data) {
             } else if (cmd.starts_with("fullscreen")) {
                 tinexus::log::info("[Server] Fullscreen toggle via FIFO");
                 backend->fullscreen_active_window();
+            } else if (cmd.starts_with("show_desktop")) {
+                tinexus::log::info("[Server] Show desktop (minimize) via FIFO");
+                backend->show_desktop_minimize();
+            } else if (cmd.starts_with("restore_desktop")) {
+                tinexus::log::info("[Server] Restore desktop via FIFO");
+                backend->show_desktop_restore();
             } else if (cmd.starts_with("lock")) {
                 tinexus::log::info("[Server] Lock requested via FIFO");
                 backend->request_lock();
