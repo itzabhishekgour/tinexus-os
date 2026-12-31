@@ -550,6 +550,25 @@ bool LauncherBridge::canUninstallIndex(int idx) const {
     return !findInstallerAppId(m_results[static_cast<size_t>(idx)]).isEmpty();
 }
 
+bool LauncherBridge::canOpenNewWindowIndex(int idx) const {
+    if (idx < 0 || idx >= static_cast<int>(m_results.size())) return false;
+    const auto& item = m_results[static_cast<size_t>(idx)];
+    if (item.kind != QStringLiteral("App")) return false;
+    const std::string key = !item.desktopId.isEmpty() ? item.desktopId.toStdString() : item.exec.toStdString();
+    return tinexus::common::DesktopEntryResolver::instance().find_new_window_action(key).has_value();
+}
+
+void LauncherBridge::openNewWindowIndex(int idx) {
+    if (idx < 0 || idx >= static_cast<int>(m_results.size())) return;
+    const auto& item = m_results[static_cast<size_t>(idx)];
+    if (item.kind != QStringLiteral("App")) return;
+    const std::string key = !item.desktopId.isEmpty() ? item.desktopId.toStdString() : item.exec.toStdString();
+    const auto act = tinexus::common::DesktopEntryResolver::instance().find_new_window_action(key);
+    if (!act || act->exec.empty()) return;
+    spawnApp(QString::fromStdString(act->exec), false, item.desktopId, false);
+    closeLauncher();
+}
+
 void LauncherBridge::uninstallIndex(int idx) {
     if (idx < 0 || idx >= static_cast<int>(m_results.size())) return;
     const QString appId = findInstallerAppId(m_results[static_cast<size_t>(idx)]);

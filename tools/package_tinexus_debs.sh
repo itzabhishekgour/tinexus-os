@@ -1104,6 +1104,11 @@ Icon=tinexus-files
 Terminal=false
 Type=Application
 Categories=System;Utility;Core;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/tinexus-files
 EOF
 
 cat > "$APPS_DIR/usr/share/applications/tinexus-about.desktop" << 'EOF'
@@ -1148,6 +1153,11 @@ Icon=utilities-terminal
 Terminal=false
 Type=Application
 Categories=System;TerminalEmulator;Core;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/tinexus-terminal
 EOF
 
 cat > "$APPS_DIR/usr/share/applications/tinexus-app-installer.desktop" << 'EOF'

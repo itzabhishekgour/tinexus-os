@@ -2,7 +2,7 @@
 // ============================================================================
 // AppGridOverview.qml — Full-Screen Stage-Zoom Cylindrical Workspace Carousel
 //                       & 2-Row Horizontal JellyFluid App Strip
-// Triggered from TopBar "Apps" pill, 3-finger Swipe Up, or Single Super Tap
+// Triggered from TopBar "Apps" pill, 4-finger Swipe Up, or Single Super Tap
 // (Alt+Space remains wired to Tinexus Command Palette Launcher)
 // ============================================================================
 import QtQuick
@@ -101,6 +101,10 @@ Item {
     property real trashPulseScale: 1.0
     property real dragGhostX: 0
     property real dragGhostY: 0
+    property bool appTileMenuOpen: false
+    property string appTileMenuDesktopId: ""
+    property real appTileMenuX: 0
+    property real appTileMenuY: 0
 
     function windowCountForWs(wsId) {
         for (var i = 0; i < workspaceCards.length; ++i) {
@@ -151,7 +155,10 @@ Item {
     }
 
     onRootModelChanged: syncActiveFolderFromModel()
-    onFolderOpenChanged: if (!folderOpen) folderRenameMode = false
+    onFolderOpenChanged: {
+        if (!folderOpen) folderRenameMode = false;
+        appTileMenuOpen = false;
+    }
 
     Timer {
         id: pendingLaunchTimer
@@ -538,6 +545,7 @@ Item {
         if (stageEnterAnim.running && !exiting) return;
         searchText = "";
         activeFolder = null;
+        appTileMenuOpen = false;
         cancelDrag();
         syncStageToWorkspace();
         appsFlickable.contentX = 0;
@@ -2142,6 +2150,7 @@ Item {
                                 id: tileMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
                                 property real pressRootX: 0
                                 property real pressRootY: 0
@@ -2149,6 +2158,20 @@ Item {
 
                                 onPressed: (mouse) => {
                                     var pt = tileMouse.mapToItem(root, mouse.x, mouse.y);
+                                    if (mouse.button === Qt.RightButton) {
+                                        draggingApp = false;
+                                        if (!tileRoot.isFolder && typeof bridge !== "undefined" && bridge) {
+                                            var did = tileRoot.modelData.desktopId || "";
+                                            if (did.length > 0 && bridge.hasNewWindowAction(did)) {
+                                                root.appTileMenuDesktopId = did;
+                                                root.appTileMenuX = pt.x;
+                                                root.appTileMenuY = pt.y;
+                                                root.appTileMenuOpen = true;
+                                            }
+                                        }
+                                        return;
+                                    }
+                                    root.appTileMenuOpen = false;
                                     pressRootX = pt.x;
                                     pressRootY = pt.y;
                                     draggingApp = false;
@@ -2172,7 +2195,8 @@ Item {
                                         root.updateDragPosition(pt.x, pt.y);
                                     }
                                 }
-                                onReleased: {
+                                onReleased: (mouse) => {
+                                    if (mouse.button !== Qt.LeftButton) return;
                                     if (draggingApp) {
                                         draggingApp = false;
                                         root.finishDrag();
@@ -2660,6 +2684,7 @@ Item {
                                 id: fAppMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
                                 property real pressRootX: 0
                                 property real pressRootY: 0
@@ -2667,6 +2692,20 @@ Item {
 
                                 onPressed: (mouse) => {
                                     var pt = fAppMouse.mapToItem(root, mouse.x, mouse.y);
+                                    if (mouse.button === Qt.RightButton) {
+                                        draggingApp = false;
+                                        if (typeof bridge !== "undefined" && bridge) {
+                                            var did = fAppTile.modelData.desktopId || "";
+                                            if (did.length > 0 && bridge.hasNewWindowAction(did)) {
+                                                root.appTileMenuDesktopId = did;
+                                                root.appTileMenuX = pt.x;
+                                                root.appTileMenuY = pt.y;
+                                                root.appTileMenuOpen = true;
+                                            }
+                                        }
+                                        return;
+                                    }
+                                    root.appTileMenuOpen = false;
                                     pressRootX = pt.x;
                                     pressRootY = pt.y;
                                     draggingApp = false;
@@ -2686,7 +2725,8 @@ Item {
                                         root.updateDragPosition(pt.x, pt.y);
                                     }
                                 }
-                                onReleased: {
+                                onReleased: (mouse) => {
+                                    if (mouse.button !== Qt.LeftButton) return;
                                     if (draggingApp) {
                                         draggingApp = false;
                                         root.finishDrag();
@@ -3012,6 +3052,29 @@ Item {
                 font.family: "Inter"
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
+            }
+        }
+    }
+
+    // App Tile Right-Click Context Menu (New Window only when declared in .desktop)
+    TinexusContextMenu {
+        id: appTileMenu
+        z: 100
+        menuOpen: root.appTileMenuOpen
+        anchorX: root.appTileMenuX
+        anchorY: root.appTileMenuY
+        darkMode: root.isDark
+        accentColor: root.acc.primary
+        accentBtnText: root.acc.btn_text
+        compositorBlurActive: false
+        onCloseRequested: root.appTileMenuOpen = false
+        items: (root.appTileMenuOpen && root.appTileMenuDesktopId.length > 0)
+            ? [{ id: "new_window", label: qsTr("New Window") }]
+            : []
+        onItemTriggered: function(itemId) {
+            if (itemId === "new_window" && typeof bridge !== "undefined" && bridge) {
+                bridge.launchNewWindow(root.appTileMenuDesktopId);
+                bridge.closeAllFlyouts();
             }
         }
     }

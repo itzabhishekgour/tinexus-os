@@ -27,6 +27,7 @@
 #include <QtDBus/QDBusMessage>
 #include <QtNetwork/QLocalSocket>
 #include <common/SingleInstance.hpp>
+#include <common/DesktopEntryResolver.hpp>
 #include <common/RestoreClient.hpp>
 #include <common/DBusNames.hpp>
 #include <common/RuntimePaths.hpp>
@@ -1438,6 +1439,12 @@ void DockBridge::onMenuActionTriggered(const QString& action, const QString& app
 
     if (action == QStringLiteral("open")) {
         activateApp(appId);
+    } else if (action == QStringLiteral("new_window")) {
+        if (auto act = tinexus::common::DesktopEntryResolver::instance().find_new_window_action(appId.toStdString())) {
+            if (!act->exec.empty()) {
+                spawnApp(QString::fromStdString(act->exec));
+            }
+        }
     } else if (action == QStringLiteral("activate_window")) {
         if (params.contains(QStringLiteral("handle")) && m_model) {
             quintptr hVal = params.value(QStringLiteral("handle")).value<quintptr>();

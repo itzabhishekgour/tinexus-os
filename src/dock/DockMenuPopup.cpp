@@ -3,6 +3,7 @@
 // DockMenuPopup.cpp — Layer-Shell Context Menu Overlay for tinexus-dock (Slice 3)
 // ============================================================================
 #include "dock/DockMenuPopup.hpp"
+#include <common/DesktopEntryResolver.hpp>
 #include <common/logger.hpp>
 #include <QtCore/QFileInfo>
 #include <QtCore/QCoreApplication>
@@ -154,6 +155,9 @@ void DockMenuPopup::computeCoordinates(double screenCenterX, double targetTopY) 
         estimatedH += 32.0 * 3.0 + 12.0; // Open Folder + View Modes + Remove
     } else {
         // App item
+        if (m_hasNewWindowAction) {
+            estimatedH += 32.0;   // New Window
+        }
         if (m_isRunning) {
             const int winRows = std::min(4, static_cast<int>(m_windowsList.size()));
             estimatedH += winRows * 28.0;
@@ -204,6 +208,9 @@ void DockMenuPopup::showMenu(int iconIndex, double screenCenterX, double targetT
     m_isActive          = (item.appState == DockAppState::RunningFocused);
     m_isPinned          = isPinned;
     m_toplevelCount     = item.toplevelCount;
+    m_hasNewWindowAction = (item.kind != DockItemKind::TrashCan && item.kind != DockItemKind::Stack) &&
+                           tinexus::common::DesktopEntryResolver::instance()
+                               .find_new_window_action(item.appId.toStdString()).has_value();
 
     // Populate windowsList for QML
     m_windowsList.clear();

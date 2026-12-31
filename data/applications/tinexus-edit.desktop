@@ -10,3 +10,8 @@ Categories=Utility;TextEditor;
 MimeType=text/plain;text/markdown;text/x-markdown;application/json;application/x-toml;application/toml;application/x-shellscript;text/x-python;text/x-c++src;text/x-csrc;text/x-chdr;text/x-c++hdr;application/xml;text/xml;
 StartupNotify=true
 Keywords=text;editor;code;notes;markdown;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/tinexus-edit

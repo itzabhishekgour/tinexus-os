@@ -352,6 +352,8 @@ public:
     Q_INVOKABLE void prevMediaTrack();
     Q_INVOKABLE void launchApp(const QString& execCmd);
     Q_INVOKABLE void launchAppWithId(const QString& execCmd, const QString& appId);
+    Q_INVOKABLE bool hasNewWindowAction(const QString& desktopId) const;
+    Q_INVOKABLE void launchNewWindow(const QString& desktopId);
     Q_INVOKABLE void openWifiSettings();
     Q_INVOKABLE void onNotchCenterClicked();
     Q_INVOKABLE void toggleLauncher();

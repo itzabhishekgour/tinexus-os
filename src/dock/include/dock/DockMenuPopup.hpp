@@ -39,6 +39,7 @@ class DockMenuPopup : public QObject {
     Q_PROPERTY(bool isRunning READ isRunning NOTIFY targetChanged)
     Q_PROPERTY(bool isActive READ isActive NOTIFY targetChanged)
     Q_PROPERTY(bool isPinned READ isPinned NOTIFY targetChanged)
+    Q_PROPERTY(bool hasNewWindowAction READ hasNewWindowAction NOTIFY targetChanged)
     Q_PROPERTY(int toplevelCount READ toplevelCount NOTIFY targetChanged)
     Q_PROPERTY(QVariantList windowsList READ windowsList NOTIFY targetChanged)
 
@@ -70,6 +71,7 @@ public:
     [[nodiscard]] bool isRunning() const { return m_isRunning; }
     [[nodiscard]] bool isActive() const { return m_isActive; }
     [[nodiscard]] bool isPinned() const { return m_isPinned; }
+    [[nodiscard]] bool hasNewWindowAction() const { return m_hasNewWindowAction; }
     [[nodiscard]] int toplevelCount() const { return m_toplevelCount; }
     [[nodiscard]] QVariantList windowsList() const { return m_windowsList; }
     [[nodiscard]] bool isOpen() const { return m_isOpen; }
@@ -115,6 +117,7 @@ private:
     bool m_isRunning{false};
     bool m_isActive{false};
     bool m_isPinned{false};
+    bool m_hasNewWindowAction{false};
     int m_toplevelCount{0};
     QVariantList m_windowsList;
 };

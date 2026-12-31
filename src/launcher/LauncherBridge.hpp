@@ -104,6 +104,8 @@ public:
     Q_INVOKABLE void pinToDockByAppId(const QString& appId);
     Q_INVOKABLE bool canUninstallIndex(int idx) const;
     Q_INVOKABLE void uninstallIndex(int idx);
+    Q_INVOKABLE bool canOpenNewWindowIndex(int idx) const;
+    Q_INVOKABLE void openNewWindowIndex(int idx);
     Q_INVOKABLE void syncBlurRegion(int x, int y, int width, int height, bool visible = true, double cornerRadius = 28.0);
     Q_INVOKABLE void reloadAppsAndIcons();
     Q_INVOKABLE bool jellyFrameTraceEnabled() const;

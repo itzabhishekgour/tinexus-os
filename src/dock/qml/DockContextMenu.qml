@@ -341,8 +341,40 @@ Window {
                     anchors.left: parent.left
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Open"
+                    text: qsTr("Open")
                     color: openHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    font.family: "Inter"
+                }
+            }
+
+            // ── New Window (only when declared in .desktop Actions) ──────────
+            Item {
+                width: contentCol.width
+                height: 28
+                visible: typeof menuPopup !== "undefined" && menuPopup.hasNewWindowAction && menuPopup.targetKind !== 6
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 6
+                    color: newWinHover.containsMouse ? rootWindow.acc.primary : "transparent"
+                }
+                MouseArea {
+                    id: newWinHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (typeof menuPopup !== "undefined") menuPopup.triggerAction("new_window")
+                    }
+                }
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("New Window")
+                    color: newWinHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                     font.pixelSize: 12
                     font.weight: Font.Medium
                     font.family: "Inter"

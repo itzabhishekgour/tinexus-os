@@ -2888,6 +2888,21 @@ void ShellBridge::launchAppWithId(const QString& execCmd, const QString& appId) 
     launchAppInternal(execCmd, appId, true);
 }
 
+bool ShellBridge::hasNewWindowAction(const QString& desktopId) const {
+    if (desktopId.trimmed().isEmpty()) return false;
+    return tinexus::common::DesktopEntryResolver::instance()
+        .find_new_window_action(desktopId.trimmed().toStdString())
+        .has_value();
+}
+
+void ShellBridge::launchNewWindow(const QString& desktopId) {
+    if (desktopId.trimmed().isEmpty()) return;
+    const auto act = tinexus::common::DesktopEntryResolver::instance()
+        .find_new_window_action(desktopId.trimmed().toStdString());
+    if (!act || act->exec.empty()) return;
+    launchAppInternal(QString::fromStdString(act->exec), desktopId.trimmed(), false);
+}
+
 void ShellBridge::launchAppInternal(const QString& execCmd, const QString& appId, bool allowRestore) {
     tinexus::log::info("[Shell] launchApp: exec='{}' appId='{}' allowRestore={}",
                        execCmd.toStdString(), appId.toStdString(), allowRestore);
