@@ -78,26 +78,26 @@ Window {
         property string value: ""
         property bool mono: false
         property bool showDivider: true
-        implicitHeight: Math.max(Math.round(38 * Math.max(1.0, Theme.fontScale * 0.94)), rowContent.implicitHeight + 14)
+        implicitHeight: Math.max(Math.round(42 * Math.max(1.0, Theme.fontScale * 0.94)), rowContent.implicitHeight + 20)
 
         RowLayout {
             id: rowContent
             anchors {
-                fill: parent
+                left: parent.left
+                right: parent.right
+                verticalCenter: parent.verticalCenter
                 leftMargin: 16
                 rightMargin: 16
-                topMargin: 6
-                bottomMargin: 6
             }
-            spacing: 14
+            spacing: 16
 
             Text {
                 text: rowRoot.label
                 textFormat: Text.PlainText
                 color: root.pal.textSecondary
                 font.pixelSize: Theme.sp(12)
-                Layout.preferredWidth: Math.min(156, Math.round(rowRoot.width * 0.35))
-                Layout.alignment: Qt.AlignTop
+                Layout.preferredWidth: Math.min(156, Math.round(rowRoot.width * 0.36))
+                Layout.alignment: Qt.AlignVCenter
                 wrapMode: Text.WordWrap
             }
 
@@ -111,7 +111,7 @@ Window {
                 horizontalAlignment: Text.AlignRight
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
-                Layout.alignment: Qt.AlignTop
+                Layout.alignment: Qt.AlignVCenter
             }
         }
 
@@ -120,6 +120,7 @@ Window {
                 left: parent.left
                 leftMargin: 16
                 right: parent.right
+                rightMargin: 16
                 bottom: parent.bottom
             }
             height: 1
@@ -134,7 +135,7 @@ Window {
         property string value: ""
         property bool mono: false
 
-        spacing: 12
+        spacing: 14
         Layout.fillWidth: true
 
         Text {
@@ -143,7 +144,7 @@ Window {
             color: root.pal.textPrimary
             font.pixelSize: Theme.sp(12)
             font.weight: Font.DemiBold
-            Layout.preferredWidth: 82
+            Layout.preferredWidth: 96
             Layout.alignment: Qt.AlignTop
         }
 
@@ -219,14 +220,28 @@ Window {
         property bool showDivider: true
 
         readonly property bool isClickable: linkRowRoot.target.length > 0
-        implicitHeight: Math.max(46, linkContent.implicitHeight + 16)
+        implicitHeight: Math.max(54, linkContent.implicitHeight + 18)
         radius: 0
-        color: (linkRowRoot.isClickable && (linkMouse.pressed || linkMouse.containsMouse))
-               ? (linkMouse.pressed ? root.pal.pressedFill : root.pal.hoverFill)
-               : "transparent"
+        color: "transparent"
         activeFocusOnTab: linkRowRoot.isClickable
         Accessible.role: linkRowRoot.isClickable ? Accessible.Link : Accessible.StaticText
         Accessible.name: linkRowRoot.label + (linkRowRoot.subtitle.length > 0 ? (", " + linkRowRoot.subtitle) : "")
+
+        // Inset rounded hover fill so it never bleeds past AboutCard rounded corners
+        Rectangle {
+            anchors {
+                fill: parent
+                leftMargin: 6
+                rightMargin: 6
+                topMargin: 3
+                bottomMargin: 4
+            }
+            radius: 8
+            visible: linkRowRoot.isClickable && (linkMouse.pressed || linkMouse.containsMouse || linkRowRoot.activeFocus)
+            color: linkMouse.pressed ? root.pal.pressedFill : root.pal.hoverFill
+            border.color: linkRowRoot.activeFocus ? root.acc.focus_ring : "transparent"
+            border.width: linkRowRoot.activeFocus ? 1.5 : 0
+        }
 
         Keys.onReturnPressed: (event) => {
             if (linkRowRoot.isClickable && typeof bridge !== "undefined") bridge.openSupportLink(linkRowRoot.target)
@@ -244,16 +259,16 @@ Window {
         RowLayout {
             id: linkContent
             anchors {
-                fill: parent
+                left: parent.left
+                right: parent.right
+                verticalCenter: parent.verticalCenter
                 leftMargin: 16
-                rightMargin: 14
-                topMargin: 7
-                bottomMargin: 7
+                rightMargin: 16
             }
             spacing: 12
 
             ColumnLayout {
-                spacing: 2
+                spacing: 3
                 Layout.fillWidth: true
 
                 Text {
@@ -291,6 +306,7 @@ Window {
                 left: parent.left
                 leftMargin: 16
                 right: parent.right
+                rightMargin: 16
                 bottom: parent.bottom
             }
             height: 1
@@ -322,8 +338,9 @@ Window {
 
         spacing: 8
         Layout.fillWidth: true
-        Layout.leftMargin: 4
-        Layout.rightMargin: 2
+        Layout.leftMargin: 2
+        Layout.rightMargin: 0
+        Layout.bottomMargin: -2
 
         Text {
             text: hdrRoot.title
@@ -332,6 +349,7 @@ Window {
             font.pixelSize: Theme.sp(12)
             font.weight: Font.DemiBold
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
         }
 
         ActionButton {
@@ -762,21 +780,21 @@ Window {
                         }
 
                         ColumnLayout {
-                            width: Math.max(260, Math.min(overviewScroll.availableWidth - 44, 560))
+                            width: Math.max(260, Math.min(overviewScroll.availableWidth - 48, 560))
                             anchors.horizontalCenter: parent.horizontalCenter
-                            spacing: 12
+                            spacing: 10
 
                             // Clean Quick Summary Header + Essential Specs + Actions
                             ColumnLayout {
-                                spacing: 6
+                                spacing: 0
                                 Layout.fillWidth: true
-                                Layout.topMargin: 24
-                                Layout.bottomMargin: 6
+                                Layout.topMargin: 22
+                                Layout.bottomMargin: 4
 
                                 RowLayout {
-                                    spacing: 10
+                                    spacing: 12
                                     Layout.fillWidth: true
-                                    Layout.bottomMargin: 6
+                                    Layout.bottomMargin: 14
 
                                     Text {
                                         text: (typeof bridge !== "undefined") ? bridge.hardwareModel : qsTr("Unknown")
@@ -800,7 +818,7 @@ Window {
                                 }
 
                                 ColumnLayout {
-                                    spacing: 6
+                                    spacing: 7
                                     Layout.fillWidth: true
 
                                     CompactSpecRow { label: qsTr("Device Name"); value: (typeof bridge !== "undefined") ? bridge.deviceHostname : "" }
@@ -815,7 +833,7 @@ Window {
                                 RowLayout {
                                     spacing: 8
                                     Layout.fillWidth: true
-                                    Layout.topMargin: 14
+                                    Layout.topMargin: 18
 
                                     ActionButton {
                                         objectName: "systemReportBtn"
@@ -844,8 +862,8 @@ Window {
                                 height: 1
                                 color: root.pal.borderHairline
                                 Layout.fillWidth: true
-                                Layout.topMargin: 10
-                                Layout.bottomMargin: 4
+                                Layout.topMargin: 14
+                                Layout.bottomMargin: 8
                             }
 
                             SectionHeader { title: qsTr("System Details") }
@@ -871,6 +889,7 @@ Window {
                                 title: qsTr("Processor Details")
                                 actionText: qsTr("Copy")
                                 actionObjectName: "copyProcessorBtn"
+                                Layout.topMargin: 10
                                 onActionClicked: if (typeof bridge !== "undefined") bridge.copyProcessorDetails()
                             }
 
@@ -891,7 +910,7 @@ Window {
                                 }
                             }
 
-                            Item { Layout.preferredHeight: 16 }
+                            Item { Layout.preferredHeight: 24 }
                     }
                 }
 
@@ -909,9 +928,9 @@ Window {
                     }
 
                     ColumnLayout {
-                        width: Math.max(260, Math.min(displayScroll.availableWidth - 40, 560))
+                        width: Math.max(260, Math.min(displayScroll.availableWidth - 48, 560))
                         anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 12
+                        spacing: 10
 
                         Item { Layout.preferredHeight: 10 }
 
@@ -972,6 +991,7 @@ Window {
                             title: qsTr("Display & Graphics")
                             actionText: qsTr("Copy")
                             actionObjectName: "copyDisplayBtn"
+                            Layout.topMargin: 10
                             onActionClicked: if (typeof bridge !== "undefined") bridge.copyDisplayDetails()
                         }
 
@@ -1013,9 +1033,9 @@ Window {
                     }
 
                     ColumnLayout {
-                        width: Math.max(260, Math.min(storageScroll.availableWidth - 40, 560))
+                        width: Math.max(260, Math.min(storageScroll.availableWidth - 48, 560))
                         anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 12
+                        spacing: 10
 
                         Item { Layout.preferredHeight: 10 }
 
@@ -1124,6 +1144,7 @@ Window {
                             title: qsTr("Volume Details")
                             actionText: qsTr("Copy")
                             actionObjectName: "copyStorageBtn"
+                            Layout.topMargin: 10
                             onActionClicked: if (typeof bridge !== "undefined") bridge.copyStorageDetails()
                         }
 
@@ -1163,9 +1184,9 @@ Window {
                     }
 
                     ColumnLayout {
-                        width: Math.max(260, Math.min(servicesScroll.availableWidth - 40, 560))
+                        width: Math.max(260, Math.min(servicesScroll.availableWidth - 48, 560))
                         anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 12
+                        spacing: 10
 
                         Item { Layout.preferredHeight: 10 }
 
@@ -1206,17 +1227,17 @@ Window {
                                         id: svcRow
                                         required property var modelData
                                         required property int index
-                                        implicitHeight: Math.max(Math.round(48 * Math.max(1.0, Theme.fontScale * 0.94)), svcRowLayout.implicitHeight + 14)
+                                        implicitHeight: Math.max(Math.round(52 * Math.max(1.0, Theme.fontScale * 0.94)), svcRowLayout.implicitHeight + 16)
                                         Layout.fillWidth: true
 
                                         RowLayout {
                                             id: svcRowLayout
                                             anchors {
-                                                fill: parent
+                                                left: parent.left
+                                                right: parent.right
+                                                verticalCenter: parent.verticalCenter
                                                 leftMargin: 16
                                                 rightMargin: 16
-                                                topMargin: 6
-                                                bottomMargin: 6
                                             }
                                             spacing: 12
 
@@ -1276,6 +1297,7 @@ Window {
                                                 left: parent.left
                                                 leftMargin: 37
                                                 right: parent.right
+                                                rightMargin: 16
                                                 bottom: parent.bottom
                                             }
                                             height: 1
@@ -1305,9 +1327,9 @@ Window {
                     }
 
                     ColumnLayout {
-                        width: Math.max(260, Math.min(supportScroll.availableWidth - 40, 560))
+                        width: Math.max(260, Math.min(supportScroll.availableWidth - 48, 560))
                         anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 12
+                        spacing: 10
 
                         Item { Layout.preferredHeight: 10 }
 
@@ -1350,9 +1372,9 @@ Window {
                         }
 
                         RowLayout {
-                            spacing: 10
+                            spacing: 8
                             Layout.fillWidth: true
-                            Layout.topMargin: 4
+                            Layout.topMargin: 8
 
                             Item { Layout.fillWidth: true }
 
