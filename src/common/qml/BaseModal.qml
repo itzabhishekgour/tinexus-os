@@ -39,7 +39,7 @@ FocusScope {
     signal closed()
 
     readonly property var pal: Theme.palette(darkMode)
-    readonly property var acc: Theme.accent(darkMode, (typeof bridge !== "undefined" && bridge.accentIndex !== undefined) ? bridge.accentIndex : 0)
+    readonly property var acc: Theme.accent(darkMode, (typeof bridge !== "undefined" && bridge && bridge.accentIndex !== undefined) ? bridge.accentIndex : 0)
 
     property real _animOpacity: 0.0
     property real _animScale: 0.95

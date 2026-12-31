@@ -109,6 +109,7 @@ add_executable(unit_test_terminal_emulator
     pty_process.cpp
 )
 target_include_directories(unit_test_terminal_emulator PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 target_link_libraries(unit_test_terminal_emulator PRIVATE
