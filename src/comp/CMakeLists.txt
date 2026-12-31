@@ -14,6 +14,7 @@ add_executable(tinexus-comp
     server/global_registry.cpp
     server/surface_tree.cpp
     backend/wlroots_backend.cpp
+    backend/wlroots_outputs.cpp
     backend/wlroots_idle_power.cpp
     backend/wlroots_decorations.cpp
     backend/wlroots_diffusion.cpp
@@ -96,7 +97,8 @@ set_source_files_properties(backend/wlroots_backend.cpp
     backend/wlroots_composite.cpp
     backend/wlroots_diffusion.cpp
     backend/wlroots_decorations.cpp
-    backend/wlroots_idle_power.cpp PROPERTIES
+    backend/wlroots_idle_power.cpp
+    backend/wlroots_outputs.cpp PROPERTIES
     COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-double-promotion;-Wno-extra"
 )
 
