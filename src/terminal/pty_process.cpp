@@ -3,6 +3,8 @@
 #include "common/logger.hpp"
 #include <fcntl.h>
 #include <unistd.h>
+#include <cerrno>
+#include <csignal>
 #include <cstdlib>
 #include <sys/wait.h>
 #include <termios.h>
@@ -67,6 +69,7 @@ bool PtyProcess::spawn(const std::string& shell_path, const std::vector<std::str
         if (slave_fd > STDERR_FILENO) close(slave_fd);
 
         setenv("TERM", "xterm-256color", 1);
+        setenv("COLORTERM", "truecolor", 1);
 
         if (!working_dir.empty()) {
             if (::chdir(working_dir.c_str()) != 0) {
@@ -92,6 +95,7 @@ bool PtyProcess::spawn(const std::string& shell_path, const std::vector<std::str
         _exit(1);
     }
 
+    m_exit_code = -1;
     log::info("PtyProcess: Spawned child shell '{}' (PID: {}) on PTY '{}'", shell_path, m_child_pid, pts_name);
     return true;
 }
@@ -107,36 +111,82 @@ ssize_t PtyProcess::read_bytes(char* buffer, size_t max_len) {
 }
 
 ssize_t PtyProcess::write_bytes(const char* data, size_t len) {
-    if (m_master_fd < 0) return -1;
-    return write(m_master_fd, data, len);
+    if (m_master_fd < 0 || !data || len == 0) return -1;
+    size_t written = 0;
+    int eagainRetries = 0;
+    while (written < len) {
+        ssize_t n = write(m_master_fd, data + written, len - written);
+        if (n > 0) {
+            written += static_cast<size_t>(n);
+            eagainRetries = 0;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (++eagainRetries > 50) break;
+            usleep(1000);
+            continue;
+        }
+        return (written > 0) ? static_cast<ssize_t>(written) : -1;
+    }
+    return static_cast<ssize_t>(written);
 }
 
-bool PtyProcess::set_window_size(uint16_t cols, uint16_t rows) {
+bool PtyProcess::set_window_size(uint16_t cols, uint16_t rows, uint16_t xpixel, uint16_t ypixel) {
     if (m_master_fd < 0) return false;
-    struct winsize ws;
+    struct winsize ws {};
     ws.ws_col = cols;
     ws.ws_row = rows;
-    ws.ws_xpixel = 0;
-    ws.ws_ypixel = 0;
+    ws.ws_xpixel = xpixel;
+    ws.ws_ypixel = ypixel;
     return ioctl(m_master_fd, TIOCSWINSZ, &ws) == 0;
 }
 
 bool PtyProcess::is_running() const noexcept {
     if (m_child_pid <= 0) return false;
-    int status;
+    int status = 0;
     pid_t res = waitpid(m_child_pid, &status, WNOHANG);
-    return res == 0;
+    if (res == 0) return true;
+    if (res == m_child_pid) {
+        if (WIFEXITED(status)) {
+            m_exit_code = WEXITSTATUS(status);
+        } else if (WIFSIGNALED(status)) {
+            m_exit_code = 128 + WTERMSIG(status);
+        } else {
+            m_exit_code = -1;
+        }
+        m_child_pid = -1;
+    }
+    return false;
 }
 
 void PtyProcess::terminate() {
-    if (m_child_pid > 0) {
-        kill(m_child_pid, SIGTERM);
-        waitpid(m_child_pid, nullptr, WNOHANG);
-        m_child_pid = -1;
-    }
     if (m_master_fd >= 0) {
         close(m_master_fd);
         m_master_fd = -1;
+    }
+    if (m_child_pid > 0) {
+        auto wait_briefly = [this](int max_steps_10ms) {
+            for (int i = 0; i < max_steps_10ms; ++i) {
+                if (!is_running()) return true;
+                usleep(10000);
+            }
+            return !is_running();
+        };
+
+        kill(m_child_pid, SIGHUP);
+        if (!wait_briefly(10)) {
+            kill(m_child_pid, SIGTERM);
+            if (!wait_briefly(10)) {
+                kill(m_child_pid, SIGKILL);
+                int status = 0;
+                if (waitpid(m_child_pid, &status, 0) == m_child_pid) {
+                    if (WIFEXITED(status)) m_exit_code = WEXITSTATUS(status);
+                    else if (WIFSIGNALED(status)) m_exit_code = 128 + WTERMSIG(status);
+                }
+                m_child_pid = -1;
+            }
+        }
     }
 }
 

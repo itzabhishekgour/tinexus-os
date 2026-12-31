@@ -9,14 +9,14 @@
 static void test_scrollback_resize_no_hang() {
     tinexus::terminal::TerminalEmulator emu(28, 106);
 
-    // Fill past MAX_SCROLLBACK (1000) with mixed ASCII, CJK, and emoji double-width chars.
+    // Fill past MAX_SCROLLBACK (10000) with mixed ASCII, CJK, and emoji double-width chars.
     std::string pad(180, 'x');
-    for (int i = 0; i < 1200; ++i) {
+    for (int i = 0; i < tinexus::terminal::TerminalEmulator::max_scrollback() + 200; ++i) {
         std::string line = "L" + std::to_string(i) + " \xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C"
                            " \xF0\x9F\x9A\x80\xF0\x9F\x94\xA5 " + pad + "\r\n";
         emu.write_input(line.c_str(), line.size());
     }
-    assert(emu.scrollback_size() == 1000);
+    assert(emu.scrollback_size() == tinexus::terminal::TerminalEmulator::max_scrollback());
 
     // Rapid maximize/restore + odd column counts to trigger wide-char splits and padding.
     const int sizes[][2] = {
