@@ -253,6 +253,7 @@ Rectangle {
                         visible: Boolean(universalInspector.details && universalInspector.details.path)
                         text: universalInspector.details
                               ? ((universalInspector.details.kind || "File") +
+                                 (universalInspector.details.isSymLink === true ? " (Link)" : "") +
                                  (universalInspector.details.sizeStr ? (" · " + universalInspector.details.sizeStr) : ""))
                               : ""
                         color: appWin.textSecondary
@@ -277,9 +278,31 @@ Rectangle {
                     readonly property real valW: Math.max(80, parent.width - 70)
 
                     Text { text: "Kind"; color: appWin.textMuted; font.pixelSize: 11; width: 62 }
-                    Text { text: universalInspector.details ? (universalInspector.details.kind || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideRight; width: parent.valW }
+                    Text {
+                        text: universalInspector.details
+                              ? ((universalInspector.details.kind || "--") +
+                                 (universalInspector.details.isSymLink === true ? " (Link)" : ""))
+                              : "--"
+                        color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideRight; width: parent.valW
+                    }
 
-                    Text { text: "Size"; color: appWin.textMuted; font.pixelSize: 11; width: 62 }
+                    Text {
+                        text: "Target"
+                        visible: Boolean(universalInspector.details && universalInspector.details.isSymLink === true)
+                        color: appWin.textMuted; font.pixelSize: 11; width: 62
+                    }
+                    Text {
+                        text: (universalInspector.details && universalInspector.details.symLinkTarget)
+                              ? universalInspector.details.symLinkTarget : "--"
+                        textFormat: Text.PlainText
+                        visible: Boolean(universalInspector.details && universalInspector.details.isSymLink === true)
+                        color: appWin.accentColor; font.pixelSize: 11; elide: Text.ElideMiddle; width: parent.valW
+                    }
+
+                    Text {
+                        text: (universalInspector.details && universalInspector.details.isDir === true) ? "Contents" : "Size"
+                        color: appWin.textMuted; font.pixelSize: 11; width: 62
+                    }
                     Text { text: universalInspector.details ? (universalInspector.details.sizeStr || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideRight; width: parent.valW }
 
                     Text { text: "Created"; color: appWin.textMuted; font.pixelSize: 11; width: 62 }

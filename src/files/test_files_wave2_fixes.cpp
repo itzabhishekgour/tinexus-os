@@ -23,6 +23,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThreadPool>
+#include <QTimeZone>
 #include <QTimer>
 #include <QUrl>
 #include <QtTest/QtTest>
@@ -33,6 +34,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -312,6 +315,128 @@ private slots:
         bridge.selectColumnItem(1, otherRow);
         QCOMPARE(bridge.columnsData().size(), 3);
         QVERIFY(findRow(2, QStringLiteral("hello.txt")) >= 0);
+    }
+
+    void testSymlinkDetailsAndInspectorLabels() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path filePath = root / "visible.txt";
+        const fs::path hiddenPath = root / ".hidden.txt";
+        const fs::path x11Link = root / "X11";
+        writeBytes(filePath, "hello");
+        writeBytes(hiddenPath, "secret");
+        fs::create_directory_symlink(".", x11Link);
+
+        // Give the symlink a distinct past mtime (2020-01-15 12:00:00 UTC) so we
+        // prove getFileDetails() reads the link's own timestamp via lstat, not root's.
+        const QDateTime linkDt(QDate(2020, 1, 15), QTime(12, 0, 0), QTimeZone::UTC);
+        struct timespec ts[2] {};
+        ts[0].tv_sec = linkDt.toSecsSinceEpoch();
+        ts[1].tv_sec = linkDt.toSecsSinceEpoch();
+        QCOMPARE(::utimensat(AT_FDCWD, x11Link.c_str(), ts, AT_SYMLINK_NOFOLLOW), 0);
+
+        FilesBridge bridge(tmp.path());
+        const QString x11QStr = QString::fromStdString(x11Link.string());
+        const QString expectedMod = linkDt.toLocalTime().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
+
+        // Ensure hidden files toggle starts off so we can test both states.
+        if (bridge.showHiddenFiles()) bridge.toggleHiddenFiles();
+
+        const QVariantMap linkDet = bridge.getFileDetails(x11QStr);
+        QCOMPARE(linkDet.value(QStringLiteral("isSymLink")).toBool(), true);
+        QCOMPARE(linkDet.value(QStringLiteral("isDir")).toBool(), true);
+        QCOMPARE(linkDet.value(QStringLiteral("symLinkTarget")).toString(), QFileInfo(tmp.path()).canonicalFilePath());
+        QCOMPARE(linkDet.value(QStringLiteral("fullPath")).toString(), QFileInfo(x11QStr).absoluteFilePath());
+        QVERIFY(linkDet.value(QStringLiteral("permissions")).toString().startsWith(QLatin1Char('l')));
+        QCOMPARE(linkDet.value(QStringLiteral("modified")).toString(), expectedMod);
+        QCOMPARE(linkDet.value(QStringLiteral("sizeStr")).toString(), QStringLiteral("2 items"));
+
+        // Folder entry row in List/Grid model must use "--" instead of an em-dash.
+        const int x11Idx = bridge.fileModel()->indexOfPath(x11QStr);
+        QVERIFY(x11Idx >= 0);
+        const QVariantMap x11Row = bridge.fileModel()->get(x11Idx);
+        QCOMPARE(x11Row.value(QStringLiteral("sizeStr")).toString(), QStringLiteral("--"));
+        QCOMPARE(x11Row.value(QStringLiteral("isSymLink")).toBool(), true);
+
+        // When hidden files are enabled, folder item count must include dotfiles.
+        bridge.toggleHiddenFiles();
+        QCOMPARE(bridge.getFileDetails(x11QStr).value(QStringLiteral("sizeStr")).toString(), QStringLiteral("3 items"));
+        bridge.toggleHiddenFiles();
+
+        // Regular file keeps normal byte size formatting and "-" permission prefix.
+        const QVariantMap fileDet = bridge.getFileDetails(QString::fromStdString(filePath.string()));
+        QCOMPARE(fileDet.value(QStringLiteral("isSymLink")).toBool(), false);
+        QCOMPARE(fileDet.value(QStringLiteral("isDir")).toBool(), false);
+        QVERIFY(fileDet.value(QStringLiteral("permissions")).toString().startsWith(QLatin1Char('-')));
+        QCOMPARE(fileDet.value(QStringLiteral("sizeStr")).toString(), QStringLiteral("5 B"));
+
+        // Verify Inspector QML labels & symlink badge rendering for both X11 and visible.txt.
+        bridge.setViewMode(0);
+        if (!bridge.previewVisible()) bridge.togglePreview();
+        bridge.selectItem(x11QStr);
+
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(win != nullptr);
+        win->show();
+        QTest::qWait(120);
+
+        auto collectTexts = [&](QQuickItem* rootItem) {
+            QStringList texts;
+            std::vector<QQuickItem*> stack{rootItem};
+            while (!stack.empty()) {
+                QQuickItem* it = stack.back();
+                stack.pop_back();
+                if (!it || !it->isVisible()) continue;
+                const QVariant tv = it->property("text");
+                if (tv.isValid() && tv.typeId() == QMetaType::QString) {
+                    texts.append(tv.toString());
+                }
+                for (QQuickItem* ch : it->childItems()) stack.push_back(ch);
+            }
+            return texts;
+        };
+
+        const QStringList x11Texts = collectTexts(win->contentItem());
+        QVERIFY2(x11Texts.contains(QStringLiteral("Folder (Link)")), qPrintable(x11Texts.join(QStringLiteral(" | "))));
+        QVERIFY2(x11Texts.contains(QStringLiteral("Target")), qPrintable(x11Texts.join(QStringLiteral(" | "))));
+        QVERIFY2(x11Texts.contains(QStringLiteral("Contents")), qPrintable(x11Texts.join(QStringLiteral(" | "))));
+        QVERIFY2(x11Texts.contains(QFileInfo(tmp.path()).canonicalFilePath()), qPrintable(x11Texts.join(QStringLiteral(" | "))));
+
+        // Verify at least 2 visible symlink-badge Images loaded Ready (Grid icon + Inspector icon).
+        int readyBadges = 0;
+        std::vector<QQuickItem*> stack{win->contentItem()};
+        while (!stack.empty()) {
+            QQuickItem* it = stack.back();
+            stack.pop_back();
+            if (!it || !it->isVisible()) continue;
+            const QVariant src = it->property("source");
+            if (src.isValid() && src.toString().contains(QStringLiteral("symlink-badge"))) {
+                const QVariant st = it->property("status");
+                if (st.isValid() && st.toInt() == 1 /* Image.Ready */) {
+                    ++readyBadges;
+                }
+            }
+            for (QQuickItem* ch : it->childItems()) stack.push_back(ch);
+        }
+        qInfo() << "Ready visible symlink-badge count for X11:" << readyBadges;
+        QVERIFY2(readyBadges >= 2, qPrintable(QStringLiteral("Expected >=2 ready symlink badges (grid+inspector), got %1").arg(readyBadges)));
+
+        // Switching to a regular file must restore "Size" and hide "Target".
+        bridge.selectItem(QString::fromStdString(filePath.string()));
+        QTest::qWait(80);
+        const QStringList fileTexts = collectTexts(win->contentItem());
+        QVERIFY(fileTexts.contains(QStringLiteral("Size")));
+        QVERIFY(!fileTexts.contains(QStringLiteral("Target")));
     }
 
     void testH16H17_GalleryAndFileUrlEncoding() {

@@ -1825,7 +1825,7 @@ FileEntryRecord FilesBridge::buildEntryRecord(const QFileInfo& info, const QStri
 
     if (rec.isDir) {
         rec.sizeBytes = 0;
-        rec.sizeStr = QStringLiteral("—");
+        rec.sizeStr = QStringLiteral("--");
     } else {
         rec.sizeBytes = info.size();
         rec.sizeStr = format_size_str(rec.sizeBytes);
@@ -5801,7 +5801,9 @@ QVariantMap FilesBridge::getFileDetails(const QString& path) {
 
     if (fi.isDir()) {
         QDir dir(path);
-        int count = static_cast<int>(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).count());
+        QDir::Filters countFilters = QDir::AllEntries | QDir::NoDotAndDotDot;
+        if (m_showHiddenFiles) countFilters |= QDir::Hidden;
+        int count = static_cast<int>(dir.entryList(countFilters).count());
         map[QStringLiteral("sizeStr")] = (count == 1)
             ? QStringLiteral("1 item")
             : QStringLiteral("%1 items").arg(count);
@@ -5813,18 +5815,42 @@ QVariantMap FilesBridge::getFileDetails(const QString& path) {
         else map[QStringLiteral("sizeStr")] = QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
     }
 
+    QDateTime modifiedDt = fi.lastModified();
+    QDateTime createdDt = fi.birthTime().isValid() ? fi.birthTime() : modifiedDt;
+    if (fi.isSymLink()) {
+        // Use lstat/statx without following the link so symlinks show their own
+        // timestamps rather than the target's.
+        const QByteArray nativePath = QFile::encodeName(path);
+        struct stat lst {};
+        if (::lstat(nativePath.constData(), &lst) == 0) {
+            modifiedDt = QDateTime::fromSecsSinceEpoch(
+                static_cast<qint64>(lst.st_mtim.tv_sec));
+            createdDt = modifiedDt;
+        }
+#ifdef STATX_BTIME
+        struct statx stx {};
+        if (::statx(AT_FDCWD, nativePath.constData(), AT_SYMLINK_NOFOLLOW, STATX_BTIME, &stx) == 0 &&
+            (stx.stx_mask & STATX_BTIME) != 0) {
+            createdDt = QDateTime::fromSecsSinceEpoch(
+                static_cast<qint64>(stx.stx_btime.tv_sec));
+        }
+#endif
+    }
+
     map[QStringLiteral("kind")] = kind;
     map[QStringLiteral("iconKind")] = iconKind;
     map[QStringLiteral("iconName")] = iconName;
-    map[QStringLiteral("modified")] = fi.lastModified().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
-    map[QStringLiteral("created")] = fi.birthTime().isValid() ? fi.birthTime().toString(QStringLiteral("MMM d, yyyy h:mm AP")) : fi.lastModified().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
+    map[QStringLiteral("modified")] = modifiedDt.toString(QStringLiteral("MMM d, yyyy h:mm AP"));
+    map[QStringLiteral("created")] = createdDt.toString(QStringLiteral("MMM d, yyyy h:mm AP"));
     map[QStringLiteral("owner")] = fi.owner().isEmpty() ? QStringLiteral("user") : fi.owner();
     map[QStringLiteral("group")] = fi.group().isEmpty() ? QStringLiteral("user") : fi.group();
-    map[QStringLiteral("fullPath")] = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
+    map[QStringLiteral("fullPath")] = fi.isSymLink()
+        ? fi.absoluteFilePath()
+        : (fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath());
 
     QFile::Permissions p = fi.permissions();
     QString permStr;
-    permStr += (fi.isDir() ? "d" : (fi.isSymLink() ? "l" : "-"));
+    permStr += (fi.isSymLink() ? "l" : (fi.isDir() ? "d" : "-"));
     const bool uR = (p & QFile::ReadOwner);
     const bool uW = (p & QFile::WriteOwner);
     const bool uX = (p & QFile::ExeOwner);
