@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "common/DisplayUtils.hpp"
+#include "common/GpuInfoCache.hpp"
 #include "common/GraphicsProbe.hpp"
 #include "common/logger.hpp"
+#include <cstring>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -9,8 +12,18 @@
 #include <unistd.h>
 
 int main(int argc, char** argv) {
-    (void)argc;
-    (void)argv;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--print-gpus") == 0) {
+            tinexus::log::set_component_name("hardware-probe");
+            tinexus::log::set_level(tinexus::log::Level::Error);
+            const std::string gpus = tinexus::hardware::DisplayUtils::get_gpu_hardware_string();
+            if (!tinexus::hardware::is_valid_gpu_label(gpus)) {
+                return 1;
+            }
+            std::cout << gpus << "\n";
+            return 0;
+        }
+    }
     namespace fs = std::filesystem;
     tinexus::log::info("[probe] tinexus-hardware-probe: Evaluating GPU capabilities...");
 
