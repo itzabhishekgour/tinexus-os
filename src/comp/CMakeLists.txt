@@ -14,6 +14,7 @@ add_executable(tinexus-comp
     server/global_registry.cpp
     server/surface_tree.cpp
     backend/wlroots_backend.cpp
+    backend/wlroots_test_hooks.cpp
     backend/wlroots_splash.cpp
     backend/wlroots_touchpad.cpp
     backend/wlroots_runtime_env.cpp
@@ -72,7 +73,8 @@ target_compile_definitions(tinexus-comp PRIVATE WLR_USE_UNSTABLE=1)
 set_source_files_properties(backend/wlroots_backend.cpp
     backend/wlroots_runtime_env.cpp
     backend/wlroots_touchpad.cpp
-    backend/wlroots_splash.cpp PROPERTIES
+    backend/wlroots_splash.cpp
+    backend/wlroots_test_hooks.cpp PROPERTIES
     COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-double-promotion;-Wno-extra"
 )
 
