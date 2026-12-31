@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <ui_helpers/AsyncGpuProbe.hpp>
 #include <QtCore/QFileSystemWatcher>
 #include <QtCore/QObject>
+#include <QtCore/QProcess>
 #include <QtCore/QString>
+#include <QtCore/QTimer>
 #include <QtCore/QVariantList>
-#include <atomic>
 #include <memory>
 
 namespace tinexus::about {
@@ -181,13 +183,15 @@ signals:
     void toastRequested(const QString& message);
 
 private:
-    void startBackgroundProbe(bool includeStaticHardware);
+    void loadFastFields(bool includeStaticHardware);
+    void startSlowProbes(bool forceGpuRefresh);
+    void startVirtualizationProbe();
     void copyToClipboard(const QString& text, const QString& label);
 
-    std::shared_ptr<std::atomic<bool>> m_alive{std::make_shared<std::atomic<bool>>(true)};
-    std::atomic<bool> m_probeInFlight{false};
-    bool m_staticProbed{false};
-    bool m_isLoading{true};
+    std::unique_ptr<tinexus::common::ui::AsyncGpuProbe> m_gpuProbe;
+    std::unique_ptr<QProcess> m_virtProc;
+    std::unique_ptr<QTimer> m_virtTimer;
+    bool m_isLoading{false};
     bool m_isRefreshing{false};
 
     QString m_osTitle{QStringLiteral("Unknown")};

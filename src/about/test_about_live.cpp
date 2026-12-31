@@ -33,15 +33,34 @@ int main(int argc, char* argv[]) {
 
     tinexus::about::AboutBridge bridge;
 
-    // Wait for initial one-shot async background hardware probe to finish
+    // Fast fields must be ready immediately (before first frame / event loop),
+    // with no "Unknown" flash. Only Graphics and Virtualization may show "Detecting…".
+    assert(!bridge.isLoading());
+    assert(bridge.osTitle() != QStringLiteral("Unknown"));
+    assert(bridge.releaseVersion() != QStringLiteral("Unknown"));
+    assert(bridge.deviceHostname() != QStringLiteral("Unknown"));
+    assert(bridge.kernelVersion() != QStringLiteral("Unknown"));
+    assert(bridge.cpuModel() != QStringLiteral("Unknown"));
+    assert(bridge.memInfo() != QStringLiteral("Unknown"));
+    assert(bridge.storageSummary() != QStringLiteral("Unknown"));
+    assert(bridge.activeServicesCount() >= 0);
+
+    // Wait for async slow probes (Graphics cache miss / Virtualization) to settle
     QElapsedTimer timer;
     timer.start();
-    while (bridge.isLoading() && timer.elapsed() < 10000) {
+    while ((bridge.isRefreshing() ||
+            bridge.graphicsInfo() == QStringLiteral("Detecting\u2026") ||
+            bridge.virtualization() == QStringLiteral("Detecting\u2026")) &&
+           timer.elapsed() < 10000) {
         app.processEvents();
         usleep(15000);
     }
 
-    assert(!bridge.isLoading());
+    assert(!bridge.isRefreshing());
+    assert(bridge.graphicsInfo() != QStringLiteral("Detecting\u2026"));
+    assert(bridge.virtualization() != QStringLiteral("Detecting\u2026"));
+    assert(!bridge.graphicsInfo().startsWith(QLatin1Char('{')));
+    assert(!bridge.graphicsInfo().contains(QStringLiteral("\"component\"")));
     assert(!bridge.osTitle().isEmpty());
     assert(!bridge.releaseVersion().isEmpty());
     assert(!bridge.releaseSummary().isEmpty());

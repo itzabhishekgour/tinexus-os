@@ -4,6 +4,7 @@
 #include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
 #include <common/DisplayUtils.hpp>
+#include <common/GpuInfoCache.hpp>
 #include <common/MemoryInfo.hpp>
 #include <common/PlatformServices.hpp>
 #include <common/logger.hpp>
@@ -12,7 +13,6 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
-#include <QtCore/QMetaObject>
 #include <QtCore/QProcess>
 #include <QtCore/QUrl>
 #include <QtDBus/QDBusConnection>
@@ -24,7 +24,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <sys/utsname.h>
-#include <thread>
 
 namespace tinexus::about {
 
@@ -43,24 +42,6 @@ std::string detect_windowing_system() {
     if (const char* wd = std::getenv("WAYLAND_DISPLAY"); wd && *wd) return "Wayland";
     if (const char* xd = std::getenv("DISPLAY"); xd && *xd) return "X11";
     return "Unknown";
-}
-
-std::string detect_virtualization() {
-    if (!QFileInfo::exists(QStringLiteral("/usr/bin/systemd-detect-virt"))) {
-        return "Unknown";
-    }
-    QProcess p;
-    p.start(QStringLiteral("/usr/bin/systemd-detect-virt"), {});
-    if (!p.waitForFinished(800)) {
-        p.kill();
-        return "Unknown";
-    }
-    const QString out = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
-    if (p.exitStatus() != QProcess::NormalExit) return "Unknown";
-    if (out.isEmpty() || out.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0) {
-        return "None";
-    }
-    return out.toUpper().toStdString();
 }
 
 std::string displays_toml_path() {
@@ -175,7 +156,6 @@ ProbeSnapshot collect_snapshot(bool include_static) {
         snap.hardware_model = QString::fromStdString(probe::clean_hardware_model(
             probe::read_text_file("/sys/class/dmi/id/sys_vendor"),
             probe::read_text_file("/sys/class/dmi/id/product_name")));
-        snap.virtualization = QString::fromStdString(detect_virtualization());
 
         snap.cpu = probe::parse_cpuinfo_details(
             probe::read_text_file("/proc/cpuinfo"),
@@ -183,9 +163,6 @@ ProbeSnapshot collect_snapshot(bool include_static) {
             probe::read_text_file("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"),
             read_first_cache_size("2"),
             read_first_cache_size("3"));
-
-        const std::string gpu = hardware::DisplayUtils::get_gpu_hardware_string();
-        snap.graphics_info = gpu.empty() ? QStringLiteral("Unknown") : QString::fromStdString(gpu);
 
         const auto disp = hardware::DisplayUtils::get_primary_display();
         const std::string conn = (disp.connector_name.empty() || disp.connector_name == "unknown")
@@ -278,6 +255,7 @@ ProbeSnapshot collect_snapshot(bool include_static) {
 
 AboutBridge::AboutBridge(QObject* parent)
     : QObject(parent)
+    , m_gpuProbe(std::make_unique<tinexus::common::ui::AsyncGpuProbe>())
 {
     reloadAppearance();
 
@@ -333,12 +311,27 @@ AboutBridge::AboutBridge(QObject* parent)
             SLOT(reloadAppearance()));
     }
 
-    // One-shot background probe: never blocks UI thread, never wakes GPUs on a timer.
-    startBackgroundProbe(true);
+    // Populate every fast field synchronously before the first frame so there
+    // is no "Unknown" flash. Only Graphics (on cache miss/stale) and
+    // Virtualization run asynchronously via short-lived helper processes.
+    loadFastFields(true);
+    startSlowProbes(false);
 }
 
 AboutBridge::~AboutBridge() {
-    m_alive->store(false, std::memory_order_release);
+    if (m_virtTimer) {
+        m_virtTimer->stop();
+    }
+    if (m_virtProc) {
+        m_virtProc->disconnect(this);
+        if (m_virtProc->state() != QProcess::NotRunning) {
+            m_virtProc->kill();
+            m_virtProc->waitForFinished(300);
+        }
+    }
+    if (m_gpuProbe) {
+        m_gpuProbe->cancel();
+    }
 }
 
 void AboutBridge::reloadAppearance() {
@@ -369,97 +362,191 @@ void AboutBridge::setThemeOverrideForTest(bool dark) {
 }
 
 void AboutBridge::refresh() {
-    startBackgroundProbe(true);
+    loadFastFields(true);
+    startSlowProbes(true);
 }
 
 void AboutBridge::refreshDynamic() {
-    startBackgroundProbe(!m_staticProbed);
+    loadFastFields(false);
 }
 
-void AboutBridge::startBackgroundProbe(bool includeStaticHardware) {
-    bool expected = false;
-    if (!m_probeInFlight.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+void AboutBridge::loadFastFields(bool includeStaticHardware) {
+    ProbeSnapshot snap = collect_snapshot(includeStaticHardware);
+
+    if (snap.has_static) {
+        m_osTitle = snap.os_title;
+        m_baseSystem = snap.base_system;
+        m_releaseVersion = snap.release_version;
+        m_releaseCodename = snap.release_codename;
+        m_releaseChannel = snap.release_channel;
+        m_releaseSummary = snap.release_summary;
+        m_deviceHostname = snap.hostname;
+        m_osType = snap.os_type;
+        m_osArch = snap.os_arch;
+        m_kernelVersion = snap.kernel_version;
+        m_windowingSystem = snap.windowing_system;
+        m_compositorInfo = snap.compositor_info;
+        m_hardwareModel = snap.hardware_model;
+
+        m_cpuModel = QString::fromStdString(snap.cpu.model);
+        m_cpuDisplayName = QString::fromStdString(snap.cpu.display_name);
+        m_cpuCores = snap.cpu.threads;
+        m_cpuPhysicalCores = snap.cpu.physical_cores;
+        m_cpuTopologyText = QString::fromStdString(snap.cpu.topology);
+        m_cpuFrequencyText = QString::fromStdString(snap.cpu.frequency);
+        m_cpuCacheText = QString::fromStdString(snap.cpu.cache);
+        m_cpuSteppingText = QString::fromStdString(snap.cpu.stepping);
+        m_cpuMicrocodeText = QString::fromStdString(snap.cpu.microcode);
+
+        m_displayName = snap.display_name;
+        m_displayResolution = snap.display_resolution;
+        m_displayRefreshRate = snap.display_refresh_rate;
+        m_displayScale = snap.display_scale;
+        m_displayRenderer = snap.display_renderer;
+        m_displaySummary = snap.display_summary;
+        emit displayInfoChanged();
+    }
+
+    m_memInfo = snap.mem_info;
+    m_memUsedText = snap.mem_used_text;
+    m_memTotalText = snap.mem_total_text;
+    m_memUsedPercent = snap.mem_used_pct;
+
+    m_storageMount = QString::fromStdString(snap.storage.mount_point);
+    m_storageDevice = QString::fromStdString(snap.storage.device);
+    m_storageFsType = QString::fromStdString(snap.storage.fs_type);
+    m_storageIsLiveOverlay = snap.storage.is_live_overlay;
+    m_storageTotalText = QString::fromStdString(snap.storage.total_text);
+    m_storageUsedText = QString::fromStdString(snap.storage.used_text);
+    m_storageFreeText = QString::fromStdString(snap.storage.free_text);
+    m_storageSummary = QString::fromStdString(snap.storage.summary);
+    m_storageUsedPct = snap.storage.used_ratio;
+    m_storageUsedPercent = snap.storage.used_percent;
+
+    m_services = snap.services;
+    m_activeServicesCount = snap.active_services;
+    m_totalServicesCount = snap.total_services;
+
+    m_isLoading = false;
+    emit systemInfoChanged();
+    emit storageInfoChanged();
+    emit servicesChanged();
+    emit loadingChanged();
+}
+
+void AboutBridge::startSlowProbes(bool forceGpuRefresh) {
+    const auto cfg = tinexus::common::ui::AsyncGpuProbe::defaultConfig();
+    if (!forceGpuRefresh) {
+        const QString cached = tinexus::common::ui::AsyncGpuProbe::tryReadFreshCache(cfg);
+        if (!cached.isEmpty()) {
+            m_graphicsInfo = cached;
+            emit systemInfoChanged();
+        } else {
+            m_graphicsInfo = QStringLiteral("Detecting\u2026");
+            emit systemInfoChanged();
+            m_isRefreshing = true;
+            emit loadingChanged();
+            m_gpuProbe->startAsync(cfg, [this](const QString& gpuText) {
+                m_graphicsInfo = gpuText;
+                m_isRefreshing = (m_virtProc && m_virtProc->state() != QProcess::NotRunning);
+                emit systemInfoChanged();
+                emit loadingChanged();
+            });
+        }
+    } else if (!m_gpuProbe->isRunning()) {
+        const QString cached = tinexus::common::ui::AsyncGpuProbe::tryReadFreshCache(cfg);
+        if (!cached.isEmpty()) {
+            m_graphicsInfo = cached;
+            emit systemInfoChanged();
+        } else {
+            if (m_graphicsInfo.isEmpty() || m_graphicsInfo == QStringLiteral("Unknown")) {
+                m_graphicsInfo = QStringLiteral("Detecting\u2026");
+            }
+            m_isRefreshing = true;
+            emit loadingChanged();
+            emit systemInfoChanged();
+            m_gpuProbe->startAsync(cfg, [this](const QString& gpuText) {
+                m_graphicsInfo = gpuText;
+                m_isRefreshing = (m_virtProc && m_virtProc->state() != QProcess::NotRunning);
+                emit systemInfoChanged();
+                emit loadingChanged();
+            });
+        }
+    }
+
+    startVirtualizationProbe();
+}
+
+void AboutBridge::startVirtualizationProbe() {
+    if (m_virtProc && m_virtProc->state() != QProcess::NotRunning) {
         return;
     }
+    static const QString kVirtBin = QStringLiteral("/usr/bin/systemd-detect-virt");
+    if (!QFileInfo::exists(kVirtBin)) {
+        m_virtualization = QStringLiteral("Unknown");
+        emit systemInfoChanged();
+        return;
+    }
+
+    if (m_virtualization.isEmpty() || m_virtualization == QStringLiteral("Unknown")) {
+        m_virtualization = QStringLiteral("Detecting\u2026");
+    }
     m_isRefreshing = true;
+    emit systemInfoChanged();
     emit loadingChanged();
 
-    auto alive = m_alive;
-    std::thread([this, alive, includeStaticHardware]() {
-        ProbeSnapshot snap = collect_snapshot(includeStaticHardware);
-        if (!alive->load(std::memory_order_acquire)) {
-            return;
-        }
-        QMetaObject::invokeMethod(this, [this, alive, snap = std::move(snap)]() {
-            if (!alive->load(std::memory_order_acquire)) return;
+    m_virtProc = std::make_unique<QProcess>();
+    m_virtTimer = std::make_unique<QTimer>();
+    m_virtTimer->setSingleShot(true);
 
-            if (snap.has_static) {
-                m_osTitle = snap.os_title;
-                m_baseSystem = snap.base_system;
-                m_releaseVersion = snap.release_version;
-                m_releaseCodename = snap.release_codename;
-                m_releaseChannel = snap.release_channel;
-                m_releaseSummary = snap.release_summary;
-                m_deviceHostname = snap.hostname;
-                m_osType = snap.os_type;
-                m_osArch = snap.os_arch;
-                m_kernelVersion = snap.kernel_version;
-                m_windowingSystem = snap.windowing_system;
-                m_compositorInfo = snap.compositor_info;
-                m_hardwareModel = snap.hardware_model;
-                m_virtualization = snap.virtualization;
-                m_graphicsInfo = snap.graphics_info;
+    QProcess* procPtr = m_virtProc.get();
+    QTimer* timerPtr = m_virtTimer.get();
 
-                m_cpuModel = QString::fromStdString(snap.cpu.model);
-                m_cpuDisplayName = QString::fromStdString(snap.cpu.display_name);
-                m_cpuCores = snap.cpu.threads;
-                m_cpuPhysicalCores = snap.cpu.physical_cores;
-                m_cpuTopologyText = QString::fromStdString(snap.cpu.topology);
-                m_cpuFrequencyText = QString::fromStdString(snap.cpu.frequency);
-                m_cpuCacheText = QString::fromStdString(snap.cpu.cache);
-                m_cpuSteppingText = QString::fromStdString(snap.cpu.stepping);
-                m_cpuMicrocodeText = QString::fromStdString(snap.cpu.microcode);
+    auto finishVirt = [this, procPtr, timerPtr](bool timedOut, int, QProcess::ExitStatus exitStatus) {
+        if (m_virtProc.get() != procPtr) return;
+        if (timerPtr) timerPtr->stop();
 
-                m_displayName = snap.display_name;
-                m_displayResolution = snap.display_resolution;
-                m_displayRefreshRate = snap.display_refresh_rate;
-                m_displayScale = snap.display_scale;
-                m_displayRenderer = snap.display_renderer;
-                m_displaySummary = snap.display_summary;
-                m_staticProbed = true;
-                emit displayInfoChanged();
+        QString result = QStringLiteral("Unknown");
+        if (!timedOut && exitStatus == QProcess::NormalExit) {
+            const QString out = QString::fromUtf8(procPtr->readAllStandardOutput()).trimmed();
+            if (out.isEmpty() || out.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0) {
+                result = QStringLiteral("None");
+            } else {
+                result = out.toUpper();
             }
+        } else if (procPtr->state() != QProcess::NotRunning) {
+            procPtr->kill();
+            procPtr->waitForFinished(200);
+        }
 
-            m_memInfo = snap.mem_info;
-            m_memUsedText = snap.mem_used_text;
-            m_memTotalText = snap.mem_total_text;
-            m_memUsedPercent = snap.mem_used_pct;
+        m_virtProc.release()->deleteLater();
+        if (m_virtTimer) {
+            m_virtTimer.release()->deleteLater();
+        }
+        m_virtualization = result;
+        m_isRefreshing = (m_gpuProbe && m_gpuProbe->isRunning());
+        emit systemInfoChanged();
+        emit loadingChanged();
+    };
 
-            m_storageMount = QString::fromStdString(snap.storage.mount_point);
-            m_storageDevice = QString::fromStdString(snap.storage.device);
-            m_storageFsType = QString::fromStdString(snap.storage.fs_type);
-            m_storageIsLiveOverlay = snap.storage.is_live_overlay;
-            m_storageTotalText = QString::fromStdString(snap.storage.total_text);
-            m_storageUsedText = QString::fromStdString(snap.storage.used_text);
-            m_storageFreeText = QString::fromStdString(snap.storage.free_text);
-            m_storageSummary = QString::fromStdString(snap.storage.summary);
-            m_storageUsedPct = snap.storage.used_ratio;
-            m_storageUsedPercent = snap.storage.used_percent;
+    connect(procPtr, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [finishVirt](int code, QProcess::ExitStatus st) mutable {
+                finishVirt(false, code, st);
+            });
+    connect(procPtr, &QProcess::errorOccurred,
+            this, [finishVirt](QProcess::ProcessError err) mutable {
+                if (err == QProcess::FailedToStart) {
+                    finishVirt(false, -1, QProcess::CrashExit);
+                }
+            });
+    connect(timerPtr, &QTimer::timeout,
+            this, [finishVirt]() mutable {
+                finishVirt(true, -1, QProcess::CrashExit);
+            });
 
-            m_services = snap.services;
-            m_activeServicesCount = snap.active_services;
-            m_totalServicesCount = snap.total_services;
-
-            m_isLoading = false;
-            m_isRefreshing = false;
-            m_probeInFlight.store(false, std::memory_order_release);
-
-            emit systemInfoChanged();
-            emit storageInfoChanged();
-            emit servicesChanged();
-            emit loadingChanged();
-        }, Qt::QueuedConnection);
-    }).detach();
+    procPtr->setProcessChannelMode(QProcess::SeparateChannels);
+    procPtr->start(kVirtBin, {});
+    timerPtr->start(800);
 }
 
 void AboutBridge::copyToClipboard(const QString& text, const QString& label) {

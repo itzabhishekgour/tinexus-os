@@ -92,3 +92,21 @@ set_target_properties(test-about-system-probe PROPERTIES
     CXX_STANDARD_REQUIRED ON
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME test_about_system_probe COMMAND test-about-system-probe)
+
+add_executable(test-gpu-info-cache
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_gpu_info_cache.cpp
+)
+target_include_directories(test-gpu-info-cache PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/common/include
+    ${CMAKE_SOURCE_DIR}/src/ui_helpers/include
+)
+target_link_libraries(test-gpu-info-cache PRIVATE
+    tinexus_common
+    tinexus_warnings
+    Qt6::Core
+)
+set_target_properties(test-gpu-info-cache PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test_gpu_info_cache COMMAND test-gpu-info-cache)
