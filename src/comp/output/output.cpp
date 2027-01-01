@@ -26,6 +26,7 @@ extern "C" {
 #include <wlr/render/allocator.h>
 #include <wlr/render/gles2.h>
 #include <wlr/render/pass.h>
+#include <wlr/render/pixman.h>
 #include <wlr/render/swapchain.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_buffer.h>
@@ -135,6 +136,63 @@ void draw_overlay_buffer_cb(struct wlr_scene_buffer* scene_buf, int sx, int sy, 
     ctx->drawn_textures.push_back(tex);
 }
 
+bool write_buffer_to_ppm_atomic(struct wlr_renderer* renderer, struct wlr_buffer* buf, const std::string& path) {
+    if (!buf || path.empty()) return false;
+    int w = buf->width;
+    int h = buf->height;
+    const uint8_t* raw_pixels = nullptr;
+    size_t stride_bytes = 0;
+    bool need_end_access = false;
+
+    if (renderer && wlr_renderer_is_pixman(renderer)) {
+        pixman_image_t* img = wlr_pixman_renderer_get_buffer_image(renderer, buf);
+        if (img) {
+            raw_pixels = reinterpret_cast<const uint8_t*>(pixman_image_get_data(img));
+            w = pixman_image_get_width(img);
+            h = pixman_image_get_height(img);
+            stride_bytes = static_cast<size_t>(pixman_image_get_stride(img));
+        }
+    }
+    if (!raw_pixels) {
+        void* data = nullptr;
+        uint32_t fmt = 0;
+        size_t s = 0;
+        if (wlr_buffer_begin_data_ptr_access(buf, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &fmt, &s)) {
+            raw_pixels = static_cast<const uint8_t*>(data);
+            stride_bytes = s;
+            need_end_access = true;
+        }
+    }
+    if (!raw_pixels || w <= 0 || h <= 0) {
+        if (need_end_access) wlr_buffer_end_data_ptr_access(buf);
+        return false;
+    }
+
+    const std::string tmp = path + ".tmp";
+    std::ofstream ppm(tmp, std::ios::binary | std::ios::trunc);
+    if (!ppm.is_open()) {
+        if (need_end_access) wlr_buffer_end_data_ptr_access(buf);
+        return false;
+    }
+    ppm << "P6\n" << w << " " << h << "\n255\n";
+    for (int y = 0; y < h; ++y) {
+        const uint32_t* row = reinterpret_cast<const uint32_t*>(raw_pixels + (static_cast<size_t>(y) * stride_bytes));
+        for (int x = 0; x < w; ++x) {
+            const uint32_t px = row[x];
+            ppm.put(static_cast<char>((px >> 16) & 0xFF));
+            ppm.put(static_cast<char>((px >> 8) & 0xFF));
+            ppm.put(static_cast<char>(px & 0xFF));
+        }
+    }
+    ppm.close();
+    if (need_end_access) wlr_buffer_end_data_ptr_access(buf);
+    if (!ppm) {
+        std::remove(tmp.c_str());
+        return false;
+    }
+    return std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+
 } // namespace
 
 TinexusOutput::TinexusOutput(struct wlr_output* output, struct wlr_allocator* allocator, struct wlr_renderer* renderer, struct wlr_scene* scene)
@@ -152,6 +210,10 @@ TinexusOutput::TinexusOutput(struct wlr_output* output, struct wlr_allocator* al
 }
 
 TinexusOutput::~TinexusOutput() {
+    if (m_mirror_source) {
+        m_mirror_source->remove_mirror_dependent();
+        m_mirror_source = nullptr;
+    }
     release_backdrop_resources();
     if (m_output) {
         BlurManager::instance().release_output_resources(m_output);
@@ -171,6 +233,11 @@ TinexusOutput::~TinexusOutput() {
 }
 
 void TinexusOutput::release_backdrop_resources() {
+    if (m_last_composed_buffer) {
+        wlr_buffer_unlock(m_last_composed_buffer);
+        m_last_composed_buffer = nullptr;
+    }
+    m_last_composed_was_locked = false;
     if (m_last_backdrop_buffer) {
         wlr_buffer_unlock(m_last_backdrop_buffer);
         m_last_backdrop_buffer = nullptr;
@@ -181,6 +248,33 @@ void TinexusOutput::release_backdrop_resources() {
     }
     m_prev_blur_targets.clear();
     m_backdrop_blur_stale = false;
+}
+
+void TinexusOutput::add_mirror_dependent() noexcept {
+    ++m_mirror_dependents;
+    m_overlay_dirty = true;
+    if (m_output && m_output->enabled) {
+        wlr_output_schedule_frame(m_output);
+    }
+}
+
+void TinexusOutput::remove_mirror_dependent() noexcept {
+    if (m_mirror_dependents > 0) {
+        --m_mirror_dependents;
+    }
+    if (m_mirror_dependents == 0 && m_last_composed_buffer) {
+        wlr_buffer_unlock(m_last_composed_buffer);
+        m_last_composed_buffer = nullptr;
+        m_last_composed_was_locked = false;
+    }
+}
+
+void TinexusOutput::invalidate_unlocked_composed_buffer() noexcept {
+    if (m_last_composed_buffer && !m_last_composed_was_locked) {
+        wlr_buffer_unlock(m_last_composed_buffer);
+        m_last_composed_buffer = nullptr;
+    }
+    m_overlay_dirty = true;
 }
 
 void TinexusOutput::set_destroy_callback(DestroyCallback cb) {
@@ -196,6 +290,11 @@ void TinexusOutput::mark_overlay_dirty(bool schedule_frame) {
     if (schedule_frame && m_output && m_output->enabled) {
         wlr_output_schedule_frame(m_output);
     }
+}
+
+void TinexusOutput::request_frame_dump(const std::string& path) {
+    m_pending_frame_dump_path = path;
+    mark_overlay_dirty(true);
 }
 
 void TinexusOutput::publish_primary_display_state(const struct wlr_output* output) {
@@ -814,7 +913,16 @@ bool TinexusOutput::request_display_config(int32_t width,
 void TinexusOutput::set_mirror_source(TinexusOutput* source) noexcept {
     if (source == this) source = nullptr;
     if (m_mirror_source != source) {
+        if (m_mirror_source) {
+            m_mirror_source->remove_mirror_dependent();
+        }
         m_mirror_source = source;
+        if (m_mirror_source) {
+            m_mirror_source->add_mirror_dependent();
+            if (m_delegate && m_delegate->is_session_locked()) {
+                m_mirror_source->invalidate_unlocked_composed_buffer();
+            }
+        }
         m_overlay_dirty = true;
         if (m_output && m_output->enabled) {
             wlr_output_schedule_frame(m_output);
@@ -832,8 +940,72 @@ void TinexusOutput::frame() {
     }
 
     // Decision 4: Aspect-ratio preserving letterbox mirror when source output differs in shape.
+    // Security invariant (Audit A): check session lock BEFORE touching any source buffer.
+    // When locked, never fall back to last_backdrop_buffer() or to the desktop scene commit;
+    // render opaque black + lock surface (or a composed buffer captured strictly while locked).
     if (m_mirror_source && m_mirror_source->get_wlr_output()) {
         struct wlr_output* src_out = m_mirror_source->get_wlr_output();
+        const bool locked = (m_delegate && m_delegate->is_session_locked());
+        if (locked) {
+            if (m_output->frame_pending) {
+                m_overlay_dirty = true;
+                wlr_output_schedule_frame(m_output);
+                return;
+            }
+            if (wlr_output_configure_primary_swapchain(m_output, nullptr, &m_output->swapchain) && m_output->swapchain) {
+                if (struct wlr_buffer* dst_buf = wlr_swapchain_acquire(m_output->swapchain)) {
+                    struct wlr_buffer* src_locked_buf =
+                        (src_out && src_out->enabled && m_mirror_source->last_composed_was_locked())
+                            ? m_mirror_source->last_composed_buffer()
+                            : nullptr;
+                    struct wlr_texture* src_tex = src_locked_buf
+                        ? wlr_texture_from_buffer(m_renderer, src_locked_buf)
+                        : nullptr;
+                    struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_renderer, dst_buf, nullptr);
+                    if (pass) {
+                        struct wlr_render_rect_options bg{};
+                        bg.box = {0, 0, dst_buf->width, dst_buf->height};
+                        bg.color = {0.0f, 0.0f, 0.0f, 1.0f};
+                        bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                        wlr_render_pass_add_rect(pass, &bg);
+                        if (src_tex && src_locked_buf) {
+                            const auto lb = DisplayConfigStore::compute_mirror_letterbox(
+                                src_locked_buf->width, src_locked_buf->height, dst_buf->width, dst_buf->height);
+                            struct wlr_render_texture_options opts{};
+                            opts.texture = src_tex;
+                            opts.dst_box = {lb.x, lb.y, lb.width, lb.height};
+                            opts.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+                            opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                            wlr_render_pass_add_texture(pass, &opts);
+                        } else if (m_delegate) {
+                            m_delegate->render_output_lock_surfaces(m_output, pass, dst_buf->width, dst_buf->height);
+                        }
+                        wlr_output_add_software_cursors_to_render_pass(m_output, pass, nullptr);
+                        wlr_render_pass_submit(pass);
+                    }
+                    if (src_tex) wlr_texture_destroy(src_tex);
+                    if (!m_pending_frame_dump_path.empty()) {
+                        write_buffer_to_ppm_atomic(m_renderer, dst_buf, m_pending_frame_dump_path);
+                        m_pending_frame_dump_path.clear();
+                    }
+                    struct wlr_output_state out_state{};
+                    wlr_output_state_init(&out_state);
+                    prepare_frame_flip_state(m_output, &out_state, dst_buf);
+                    const bool ok = wlr_output_commit_state(m_output, &out_state);
+                    wlr_output_state_finish(&out_state);
+                    wlr_buffer_unlock(dst_buf);
+                    if (ok) {
+                        struct timespec now{};
+                        clock_gettime(CLOCK_MONOTONIC, &now);
+                        wlr_scene_output_send_frame_done(bd_scene_out, &now);
+                    } else {
+                        m_overlay_dirty = true;
+                        wlr_output_schedule_frame(m_output);
+                    }
+                }
+            }
+            return;
+        }
         struct wlr_buffer* src_buf = m_mirror_source->last_backdrop_buffer();
         if (src_out && src_out->enabled && src_buf && !m_output->frame_pending) {
             if (wlr_output_configure_primary_swapchain(m_output, nullptr, &m_output->swapchain) && m_output->swapchain) {
@@ -860,6 +1032,10 @@ void TinexusOutput::frame() {
                         wlr_render_pass_submit(pass);
                     }
                     if (src_tex) wlr_texture_destroy(src_tex);
+                    if (!m_pending_frame_dump_path.empty()) {
+                        write_buffer_to_ppm_atomic(m_renderer, dst_buf, m_pending_frame_dump_path);
+                        m_pending_frame_dump_path.clear();
+                    }
                     struct wlr_output_state out_state{};
                     wlr_output_state_init(&out_state);
                     prepare_frame_flip_state(m_output, &out_state, dst_buf);
@@ -964,7 +1140,16 @@ void TinexusOutput::frame() {
             release_backdrop_resources();
             m_was_compositing = false;
         }
-        if (!wlr_scene_output_commit(bd_scene_out, nullptr)) {
+        if (!m_pending_frame_dump_path.empty()) {
+            struct wlr_output_state dump_state{};
+            wlr_output_state_init(&dump_state);
+            if (wlr_scene_output_build_state(bd_scene_out, &dump_state, nullptr) && dump_state.buffer) {
+                write_buffer_to_ppm_atomic(m_renderer, dump_state.buffer, m_pending_frame_dump_path);
+                m_pending_frame_dump_path.clear();
+                wlr_output_commit_state(m_output, &dump_state);
+            }
+            wlr_output_state_finish(&dump_state);
+        } else if (!wlr_scene_output_commit(bd_scene_out, nullptr)) {
             log::error("OutputManager: Failed to commit scene output for '{}'", m_output->name);
         } else {
             static bool first_commit_logged = false;
@@ -1190,6 +1375,10 @@ void TinexusOutput::frame() {
                 m_overlay_dirty = true;
                 wlr_output_schedule_frame(m_output);
             } else {
+                if (!m_pending_frame_dump_path.empty()) {
+                    write_buffer_to_ppm_atomic(m_renderer, out_buffer, m_pending_frame_dump_path);
+                    m_pending_frame_dump_path.clear();
+                }
                 struct wlr_output_state out_state{};
                 wlr_output_state_init(&out_state);
                 prepare_frame_flip_state(m_output, &out_state, out_buffer);
@@ -1202,6 +1391,17 @@ void TinexusOutput::frame() {
                               out_buffer->width, out_buffer->height, errno);
                 }
                 wlr_output_state_finish(&out_state);
+            }
+            if (m_mirror_dependents > 0 && committed) {
+                if (m_last_composed_buffer) {
+                    wlr_buffer_unlock(m_last_composed_buffer);
+                    m_last_composed_buffer = nullptr;
+                }
+                m_last_composed_buffer = wlr_buffer_lock(out_buffer);
+                m_last_composed_was_locked = m_composite_info.is_locked;
+                if (m_delegate) {
+                    m_delegate->on_mirror_source_committed(m_output);
+                }
             }
             wlr_buffer_unlock(out_buffer);
 

@@ -86,6 +86,12 @@ static int handle_cmd_fifo(int fd, uint32_t mask, void* data) {
                     if (sscanf(cmd.c_str() + 5, "%lf %lf", &x, &y) == 2) {
                         backend->warp_cursor(x, y);
                     }
+                } else if (cmd.starts_with("dump_output_frame ")) {
+                    char conn_buf[128]{};
+                    char path_buf[512]{};
+                    if (sscanf(cmd.c_str() + 18, "%127s %511s", conn_buf, path_buf) == 2) {
+                        backend->dump_output_frame(conn_buf, path_buf);
+                    }
                 } else if (cmd.starts_with("dump_layout ")) {
                     std::string path = cmd.substr(12);
                     while (!path.empty() && path.back() == ' ') path.pop_back();

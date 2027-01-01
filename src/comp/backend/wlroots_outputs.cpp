@@ -1279,6 +1279,11 @@ void WlrootsBackend::on_output_destroyed(TinexusOutput* dead_out) {
             m_snap_preview_spring.reset(0.0, 0.0);
         }
 
+        for (auto& op : m_outputs) {
+            if (op && op.get() != dead_out && op->mirror_source() == dead_out) {
+                op->set_mirror_source(nullptr);
+            }
+        }
         for (auto it = m_outputs.begin(); it != m_outputs.end(); ++it) {
             if (it->get() == dead_out) {
                 m_outputs.erase(it);

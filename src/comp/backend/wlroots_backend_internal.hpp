@@ -281,6 +281,9 @@ public:
                                      const struct timespec& now) override;
 
     bool is_session_active() const noexcept override;
+    bool is_session_locked() const noexcept override;
+    void on_mirror_source_committed(struct wlr_output* source) override;
+    void invalidate_unlocked_composed_buffers() noexcept;
 
     void on_output_config_applied(struct wlr_output* output, uint8_t flags) override;
 
@@ -1176,6 +1179,7 @@ private:
     void simulate_click(uint32_t button, uint32_t state) override;
 
     bool dump_screenshot(const std::string& path) override;
+    bool dump_output_frame(const std::string& connector, const std::string& path) override;
     bool dump_layout_state(const std::string& path) override;
     bool move_window_for_test(const std::string& app_id, int32_t x, int32_t y) override;
     bool headless_add_output_for_test(uint32_t width, uint32_t height) override;

@@ -5,6 +5,7 @@
 #include "comp/surface/blur_manager.hpp"
 #include <wayland-server-core.h>
 #include <functional>
+#include <string>
 #include <vector>
 
 struct wlr_output;
@@ -48,6 +49,8 @@ public:
     virtual bool step_global_animations(const struct timespec& /*now*/, double /*first_frame_dt*/) { return false; }
     virtual void reset_global_anim_clock() noexcept {}
     virtual bool is_session_active() const noexcept { return true; }
+    virtual bool is_session_locked() const noexcept { return false; }
+    virtual void on_mirror_source_committed(struct wlr_output* /*source*/) {}
     virtual void on_output_config_applied(struct wlr_output* /*output*/, uint8_t /*flags*/) {}
 };
 
@@ -74,11 +77,18 @@ public:
                                 uint16_t night_light_temp = 4000,
                                 uint8_t transform = 0);
     void set_mirror_source(TinexusOutput* source) noexcept;
+    void add_mirror_dependent() noexcept;
+    void remove_mirror_dependent() noexcept;
+    [[nodiscard]] bool has_mirror_dependents() const noexcept { return m_mirror_dependents > 0; }
     [[nodiscard]] struct wlr_buffer* last_backdrop_buffer() const noexcept { return m_last_backdrop_buffer; }
+    [[nodiscard]] struct wlr_buffer* last_composed_buffer() const noexcept { return m_last_composed_buffer; }
+    [[nodiscard]] bool last_composed_was_locked() const noexcept { return m_last_composed_was_locked; }
+    void invalidate_unlocked_composed_buffer() noexcept;
     [[nodiscard]] TinexusOutput* mirror_source() const noexcept { return m_mirror_source; }
     void set_destroy_callback(DestroyCallback cb);
     void set_composite_delegate(IOutputCompositeDelegate* delegate);
     void mark_overlay_dirty(bool schedule_frame = true);
+    void request_frame_dump(const std::string& path);
     static void publish_primary_display_state(const struct wlr_output* output);
 
     // Core render loop (Direct-Scanout bypass, GLES2 Dual-Kawase blur, or Pixman fallback)
@@ -113,7 +123,11 @@ private:
 
     struct wlr_swapchain* m_backdrop_swapchain{nullptr};
     struct wlr_buffer* m_last_backdrop_buffer{nullptr};
+    struct wlr_buffer* m_last_composed_buffer{nullptr};
+    bool m_last_composed_was_locked{false};
+    uint32_t m_mirror_dependents{0};
     TinexusOutput* m_mirror_source{nullptr};
+    std::string m_pending_frame_dump_path;
     bool m_overlay_dirty{false};
     bool m_backdrop_blur_stale{false};
     bool m_was_compositing{false};

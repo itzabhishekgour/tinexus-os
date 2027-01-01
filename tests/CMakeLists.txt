@@ -1730,6 +1730,13 @@ if(Python3_FOUND)
         TIMEOUT 45
         SKIP_RETURN_CODE 77
     )
+    add_test(NAME integration_test_comp_mirror_lock_security
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_mirror_lock_security.py)
+    set_tests_properties(integration_test_comp_mirror_lock_security PROPERTIES
+        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp;TINEXUS_IPCD_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-ipcd"
+        TIMEOUT 45
+        SKIP_RETURN_CODE 77
+    )
     add_test(NAME integration_test_comp_window_state
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_window_state.py)
     set_tests_properties(integration_test_comp_window_state PROPERTIES

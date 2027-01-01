@@ -35,6 +35,18 @@ struct wlr_backend* find_headless_backend(struct wlr_backend* root) {
 
 } // namespace
 
+bool WlrootsBackend::dump_output_frame(const std::string& connector, const std::string& path) {
+        if (!find_headless_backend(m_wlr_backend)) {
+            return false;
+        }
+        TinexusOutput* target = find_output_wrapper(connector);
+        if (!target || !target->get_wlr_output()) {
+            return false;
+        }
+        target->request_frame_dump(path);
+        return true;
+    }
+
 bool WlrootsBackend::dump_layout_state(const std::string& path) {
         if (!find_headless_backend(m_wlr_backend)) {
             return false;

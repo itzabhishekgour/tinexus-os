@@ -98,6 +98,7 @@ public:
 
     // Test environment screendump & cursor automation
     virtual bool dump_screenshot(const std::string& path) { return false; }
+    virtual bool dump_output_frame(const std::string& /*connector*/, const std::string& /*path*/) { return false; }
     virtual bool dump_layout_state(const std::string& /*path*/) { return false; }
     virtual bool move_window_for_test(const std::string& /*app_id*/, int32_t /*x*/, int32_t /*y*/) { return false; }
     virtual bool headless_add_output_for_test(uint32_t /*width*/, uint32_t /*height*/) { return false; }

@@ -1169,6 +1169,27 @@ bool WlrootsBackend::is_session_active() const noexcept {
         return !m_wlr_session || m_wlr_session->active;
     }
 
+bool WlrootsBackend::is_session_locked() const noexcept {
+        return m_is_locked;
+    }
+
+void WlrootsBackend::on_mirror_source_committed(struct wlr_output* source) {
+        if (!source || m_shutting_down) return;
+        for (const auto& op : m_outputs) {
+            if (op && op->mirror_source() && op->mirror_source()->get_wlr_output() == source) {
+                op->mark_overlay_dirty(true);
+            }
+        }
+    }
+
+void WlrootsBackend::invalidate_unlocked_composed_buffers() noexcept {
+        for (const auto& op : m_outputs) {
+            if (op) {
+                op->invalidate_unlocked_composed_buffer();
+            }
+        }
+    }
+
 void WlrootsBackend::on_output_config_applied(struct wlr_output* output, uint8_t flags) {
         if (m_shutting_down) return;
         if (output && output->enabled) {

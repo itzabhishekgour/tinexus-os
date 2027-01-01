@@ -436,6 +436,7 @@ void WlrootsBackend::handle_lock_process_exited(pid_t pid, int status) noexcept 
         set_lock_surface(nullptr);
         FocusManager::instance().set_keyboard_focus(nullptr);
         FocusManager::instance().update_pointer_focus(PickResult{nullptr, 0.0, 0.0}, 0);
+        invalidate_unlocked_composed_buffers();
         update_lock_cover_geometry();
         mark_all_outputs_overlay_dirty(true);
         schedule_all_outputs_frame();
@@ -588,6 +589,7 @@ bool WlrootsBackend::request_lock() noexcept {
         log_lock_ctl(log::Level::Info, "[LockCtl] Session entering fail-closed LOCKED state");
         set_lock_surface(nullptr);
         set_layer_surfaces_enabled(false);
+        invalidate_unlocked_composed_buffers();
         update_lock_cover_geometry();
         FocusManager::instance().set_keyboard_focus(nullptr);
         FocusManager::instance().update_pointer_focus(PickResult{nullptr, 0.0, 0.0}, 0);
@@ -653,6 +655,7 @@ void WlrootsBackend::handle_new_session_lock(struct wl_listener* listener, void*
         self->m_ext_session_locked = true;
         self->sync_locked_flag();
         self->set_layer_surfaces_enabled(false);
+        self->invalidate_unlocked_composed_buffers();
         self->update_lock_cover_geometry();
         self->mark_all_outputs_overlay_dirty(true);
 
@@ -796,6 +799,7 @@ void WlrootsBackend::handle_session_lock_destroy(struct wl_listener* listener, v
         self->m_current_lock = nullptr;
         // Decision 2: if lock was destroyed without unlock (e.g. client crash), keep safety cover active.
         self->sync_locked_flag();
+        self->invalidate_unlocked_composed_buffers();
         self->update_lock_cover_geometry();
         if (self->m_ext_session_locked && !self->m_shutting_down && !self->m_greeter_mode &&
             self->m_lock_sm.tracked_pid() <= 0) {
