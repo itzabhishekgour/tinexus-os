@@ -3,14 +3,19 @@
 #include "common/SplashRenderer.hpp"
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
+#include <limits>
 #include <linux/fb.h>
+#include <linux/vt.h>
 #include <string>
+#include <string_view>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -41,9 +46,80 @@ void handle_signal(int /*sig*/) {
     g_stop_requested = 1;
 }
 
-std::string resolve_splash_pid_path() {
+constexpr uint64_t kDefaultMaxRuntimeMs = 90000;
+constexpr uint64_t kMaxAllowedRuntimeMs = 600000;
+
+struct SplashOptions {
+    std::string fb_device{"/dev/fb0"};
+    std::string pid_dir_override;
+    std::string dri_clients_dir{"/sys/kernel/debug/dri"};
+    uint64_t max_runtime_ms{kDefaultMaxRuntimeMs};
+    bool stop_existing{false};
+};
+
+bool parse_unsigned_dec(std::string_view sv, uint64_t& out) noexcept {
+    if (sv.empty()) return false;
+    uint64_t val = 0;
+    const char* begin = sv.data();
+    const char* end = sv.data() + sv.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, val, 10);
+    if (ec != std::errc{} || ptr != end) return false;
+    out = val;
+    return true;
+}
+
+bool is_all_digits(std::string_view sv) noexcept {
+    if (sv.empty()) return false;
+    for (char c : sv) {
+        if (c < '0' || c > '9') return false;
+    }
+    return true;
+}
+
+bool parse_args(int argc, char** argv, SplashOptions& opts) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i] ? argv[i] : "");
+        auto require_value = [&](std::string_view flag, std::string& out) -> bool {
+            if (i + 1 >= argc || !argv[i + 1] || argv[i + 1][0] == '\0') {
+                (void)flag;
+                return false;
+            }
+            out = argv[++i];
+            return true;
+        };
+        if (arg == "--stop-existing") {
+            opts.stop_existing = true;
+        } else if (arg == "--fb-device") {
+            if (!require_value(arg, opts.fb_device)) return false;
+        } else if (arg == "--pid-dir") {
+            if (!require_value(arg, opts.pid_dir_override)) return false;
+        } else if (arg == "--dri-clients-dir") {
+            if (!require_value(arg, opts.dri_clients_dir)) return false;
+        } else if (arg == "--max-runtime-ms") {
+            std::string raw;
+            uint64_t parsed = 0;
+            if (!require_value(arg, raw) || !parse_unsigned_dec(raw, parsed) ||
+                parsed == 0 || parsed > kMaxAllowedRuntimeMs) {
+                return false;
+            }
+            opts.max_runtime_ms = parsed;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string resolve_splash_pid_path(const std::string& pid_dir_override) {
+    if (!pid_dir_override.empty()) {
+        if (tinexus::common::RuntimePaths::ensure_private_dir(pid_dir_override)) {
+            return pid_dir_override + "/splash.pid";
+        }
+        return {};
+    }
     // Live ISO initramfs and systemd boot splash run as root without a user session;
-    // write to /run/tinexus-splash/splash.pid so the compositor handover finds it cleanly.
+    // keep /run/tinexus-splash private (0700) and splash.pid 0600 — termination is
+    // owned by the root side (self-exit on DRM master/VT/timeout or root ExecStartPre).
     const char* xdg = ::getenv("XDG_RUNTIME_DIR");
     if (::geteuid() == 0 && (!xdg || *xdg == '\0') &&
         tinexus::common::RuntimePaths::ensure_private_dir("/run/tinexus-splash")) {
@@ -61,8 +137,8 @@ std::string resolve_splash_pid_path() {
 
 std::string g_active_pid_path;
 
-void write_pid_files() {
-    const std::string p = resolve_splash_pid_path();
+void write_pid_files(const std::string& pid_dir_override) {
+    const std::string p = resolve_splash_pid_path(pid_dir_override);
     if (p.empty()) return;
 
     const pid_t pid = ::getpid();
@@ -87,6 +163,230 @@ void remove_pid_files() {
         ::unlink(g_active_pid_path.c_str());
         g_active_pid_path.clear();
     }
+}
+
+bool is_tinexus_splash_pid(pid_t pid) {
+    if (pid <= 1 || pid == ::getpid()) {
+        return false;
+    }
+    std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+    if (!comm.is_open()) {
+        return false;
+    }
+    std::string name;
+    if (!std::getline(comm, name)) {
+        return false;
+    }
+    return name.rfind("tinexus-splash", 0) == 0;
+}
+
+bool read_owned_pid_file(const std::string& pid_path, pid_t& out_pid) {
+    const int fd = ::open(pid_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid()) {
+        ::close(fd);
+        return false;
+    }
+    char buf[64]{};
+    const ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
+    ::close(fd);
+    if (n <= 0) {
+        return false;
+    }
+    std::string_view sv(buf, static_cast<size_t>(n));
+    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\n' || sv.front() == '\r')) {
+        sv.remove_prefix(1);
+    }
+    while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\n' || sv.back() == '\r')) {
+        sv.remove_suffix(1);
+    }
+    uint64_t parsed = 0;
+    if (!parse_unsigned_dec(sv, parsed) || parsed <= 1 ||
+        parsed > static_cast<uint64_t>(std::numeric_limits<pid_t>::max())) {
+        return false;
+    }
+    out_pid = static_cast<pid_t>(parsed);
+    return true;
+}
+
+int stop_existing_splash(const std::string& pid_dir_override) {
+    std::vector<std::string> candidates;
+    if (!pid_dir_override.empty()) {
+        candidates.push_back(pid_dir_override + "/splash.pid");
+    } else {
+        candidates.emplace_back("/run/tinexus-splash/splash.pid");
+        candidates.emplace_back("/run/tinexus-splash.pid");
+    }
+    for (const auto& pid_path : candidates) {
+        pid_t pid = 0;
+        if (!read_owned_pid_file(pid_path, pid)) {
+            continue;
+        }
+        if (!is_tinexus_splash_pid(pid)) {
+            continue;
+        }
+        if (::kill(pid, SIGTERM) != 0) {
+            if (errno == ESRCH || errno == EPERM || errno == EACCES) {
+                continue;
+            }
+            return 1;
+        }
+        // Wait briefly for clean handover exit (splash does not clear /dev/fb0 on SIGTERM).
+        for (int i = 0; i < 20; ++i) {
+            if (::kill(pid, 0) != 0 && errno == ESRCH) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+    }
+    return 0;
+}
+
+std::vector<std::string_view> split_ws(std::string_view line) {
+    std::vector<std::string_view> tokens;
+    size_t pos = 0;
+    while (pos < line.size()) {
+        while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t' || line[pos] == '\r')) {
+            ++pos;
+        }
+        if (pos >= line.size()) break;
+        const size_t start = pos;
+        while (pos < line.size() && line[pos] != ' ' && line[pos] != '\t' && line[pos] != '\r') {
+            ++pos;
+        }
+        tokens.emplace_back(line.data() + start, pos - start);
+    }
+    return tokens;
+}
+
+std::vector<std::string_view> split_last_n_ws(std::string_view line, size_t max_tokens) {
+    std::vector<std::string_view> rev;
+    size_t pos = line.size();
+    while (pos > 0 && rev.size() < max_tokens) {
+        while (pos > 0 && (line[pos - 1] == ' ' || line[pos - 1] == '\t' || line[pos - 1] == '\r')) {
+            --pos;
+        }
+        if (pos == 0) break;
+        const size_t end = pos;
+        while (pos > 0 && line[pos - 1] != ' ' && line[pos - 1] != '\t' && line[pos - 1] != '\r') {
+            --pos;
+        }
+        rev.emplace_back(line.data() + pos, end - pos);
+    }
+    return rev;
+}
+
+bool clients_file_has_other_drm_master(const std::string& clients_path, pid_t self_pid) {
+    std::ifstream f(clients_path);
+    if (!f.is_open()) {
+        return false;
+    }
+    std::string header;
+    if (!std::getline(f, header)) {
+        return false;
+    }
+    const auto hdr_tokens = split_ws(header);
+    if (hdr_tokens.size() < 4) {
+        return false;
+    }
+    // Parse offsets from the right so command names containing spaces never shift columns.
+    const size_t n = hdr_tokens.size();
+    size_t master_rev = n;
+    size_t pid_rev = n;
+    for (size_t i = 1; i < n; ++i) {
+        const size_t rev_idx = n - 1 - i;
+        if (hdr_tokens[i] == "master") {
+            master_rev = rev_idx;
+        } else if (hdr_tokens[i] == "tgid" || (hdr_tokens[i] == "pid" && pid_rev == n)) {
+            pid_rev = rev_idx;
+        }
+    }
+    if (master_rev >= n - 1 || pid_rev >= n - 1) {
+        return false;
+    }
+
+    std::string line;
+    while (std::getline(f, line)) {
+        const auto rev = split_last_n_ws(line, n - 1);
+        if (rev.size() <= std::max(master_rev, pid_rev)) {
+            continue;
+        }
+        if (rev[master_rev] != "y") {
+            continue;
+        }
+        uint64_t tgid = 0;
+        if (!parse_unsigned_dec(rev[pid_rev], tgid) || tgid == 0) {
+            continue;
+        }
+        if (static_cast<pid_t>(tgid) != self_pid) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool another_drm_master_active(const std::string& dri_clients_dir, pid_t self_pid) {
+    if (dri_clients_dir.empty()) {
+        return false;
+    }
+    DIR* dir = ::opendir(dri_clients_dir.c_str());
+    if (!dir) {
+        return false;
+    }
+    bool found = false;
+    while (struct dirent* ent = ::readdir(dir)) {
+        const std::string_view name(ent->d_name);
+        if (!is_all_digits(name)) {
+            continue;
+        }
+        const std::string clients_path = dri_clients_dir + "/" + std::string(name) + "/clients";
+        if (clients_file_has_other_drm_master(clients_path, self_pid)) {
+            found = true;
+            break;
+        }
+    }
+    ::closedir(dir);
+    return found;
+}
+
+int read_active_vt() noexcept {
+    const int fd = ::open("/dev/tty0", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return 0;
+    }
+    struct vt_stat vts {};
+    const int rc = ::ioctl(fd, VT_GETSTATE, &vts);
+    ::close(fd);
+    if (rc < 0) {
+        return 0;
+    }
+    return static_cast<int>(vts.v_active);
+}
+
+bool should_handover(const SplashOptions& opts,
+                     pid_t self_pid,
+                     int initial_vt,
+                     std::chrono::steady_clock::time_point start_tp) {
+    if (g_stop_requested) {
+        return true;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - start_tp >= std::chrono::milliseconds(opts.max_runtime_ms)) {
+        return true;
+    }
+    if (another_drm_master_active(opts.dri_clients_dir, self_pid)) {
+        return true;
+    }
+    if (initial_vt > 0) {
+        const int cur_vt = read_active_vt();
+        if (cur_vt > 0 && cur_vt != initial_vt) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void hide_tty_cursor() {
@@ -166,9 +466,17 @@ struct FramebufferTarget {
         line_length = 0;
     }
 
-    bool open_device(const char* dev_path, int max_attempts = 40) {
+    bool open_device(const char* dev_path,
+                     int max_attempts = 40,
+                     const SplashOptions* opts = nullptr,
+                     pid_t self_pid = 0,
+                     int initial_vt = 0,
+                     std::chrono::steady_clock::time_point start_tp = std::chrono::steady_clock::now()) {
         close_device();
         for (int attempt = 0; attempt < max_attempts; ++attempt) {
+            if (g_stop_requested || (opts && should_handover(*opts, self_pid, initial_vt, start_tp))) {
+                return false;
+            }
             fd = ::open(dev_path, O_RDWR | O_CLOEXEC);
             if (fd >= 0) {
                 struct fb_var_screeninfo vinfo {};
@@ -329,21 +637,40 @@ void draw_logo(FramebufferTarget& fb, const SplashMetrics& m,
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    SplashOptions opts;
+    if (!parse_args(argc, argv, opts)) {
+        return 2;
+    }
+    if (opts.stop_existing) {
+        return stop_existing_splash(opts.pid_dir_override);
+    }
+
     struct sigaction sa {};
     sa.sa_handler = handle_signal;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGTERM, &sa, nullptr);
     sigaction(SIGINT, &sa, nullptr);
 
-    write_pid_files();
+    using Clock = std::chrono::steady_clock;
+    const auto start_tp = Clock::now();
+    const pid_t self_pid = ::getpid();
+
+    write_pid_files(opts.pid_dir_override);
     hide_tty_cursor();
 
-    FramebufferTarget fb;
-    if (!fb.open_device("/dev/fb0", 40)) {
+    if (should_handover(opts, self_pid, 0, start_tp)) {
         remove_pid_files();
         return 0;
     }
+
+    FramebufferTarget fb;
+    if (!fb.open_device(opts.fb_device.c_str(), 40, &opts, self_pid, 0, start_tp)) {
+        remove_pid_files();
+        return 0;
+    }
+
+    const int initial_vt = read_active_vt();
 
     int raw_w = 0, raw_h = 0, raw_ch = 0;
     unsigned char* raw_img = nullptr;
@@ -357,20 +684,24 @@ int main() {
     draw_logo(fb, m, raw_img, raw_w, raw_h);
     std::vector<uint32_t> spin_buf(static_cast<size_t>(m.spinner_size) * static_cast<size_t>(m.spinner_size), 0xFF000000u);
 
-    using Clock = std::chrono::steady_clock;
-    const auto start_tp = Clock::now();
     auto last_fb_check = start_tp;
 
     constexpr auto kFrameBudget = std::chrono::milliseconds(kSpinnerPeriodMs / kSpinnerFrameCount); // 20 ms = 50 fps
 
     while (!g_stop_requested) {
         const auto now = Clock::now();
+        if (now - start_tp >= std::chrono::milliseconds(opts.max_runtime_ms)) {
+            break;
+        }
         const float elapsed = std::chrono::duration<float>(now - start_tp).count();
 
         if (now - last_fb_check >= std::chrono::milliseconds(200)) {
             last_fb_check = now;
+            if (should_handover(opts, self_pid, initial_vt, start_tp)) {
+                break;
+            }
             if (fb.needs_rebind()) {
-                if (!fb.open_device("/dev/fb0", 50)) {
+                if (!fb.open_device(opts.fb_device.c_str(), 50, &opts, self_pid, initial_vt, start_tp)) {
                     break;
                 }
                 fb.fill_bg();
@@ -392,7 +723,7 @@ int main() {
         }
     }
 
-    // Do NOT clear framebuffer to black on SIGTERM — compositor splash curtain takes over seamlessly.
+    // Do NOT clear framebuffer to black on handover — compositor splash curtain takes over seamlessly.
     if (raw_img) {
         stbi_image_free(raw_img);
     }

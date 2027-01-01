@@ -35,13 +35,18 @@ std::vector<uint8_t> WlrootsBackend::extract_unpremultiplied_logo_rgba(int& out_
     }
 
 void WlrootsBackend::signal_boot_splash_handover() noexcept {
+        // An unprivileged compositor cannot read /run/tinexus-splash (0700 root) or
+        // SIGTERM a root-owned early-boot splash (KI-100). Root-side handover is owned
+        // by tinexus-splash itself (DRM master takeover, VT switch, monotonic timeout)
+        // and root ExecStartPre in sddm/greetd drop-ins. Here we only signal a splash
+        // owned by the same UID (user session / tests) or when actually running as root.
         const std::string user_splash_pid =
             tinexus::common::RuntimePaths::get_runtime_dir() + "/splash/splash.pid";
-        const std::array<std::string, 3> pid_paths = {
-            user_splash_pid,
-            "/run/tinexus-splash/splash.pid",
-            "/run/tinexus-splash.pid",
-        };
+        std::vector<std::string> pid_paths = {user_splash_pid};
+        if (::geteuid() == 0) {
+            pid_paths.emplace_back("/run/tinexus-splash/splash.pid");
+            pid_paths.emplace_back("/run/tinexus-splash.pid");
+        }
         for (const auto& pid_path : pid_paths) {
             std::ifstream pf(pid_path);
             if (!pf.is_open()) continue;

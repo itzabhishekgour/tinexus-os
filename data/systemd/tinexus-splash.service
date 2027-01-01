@@ -4,10 +4,10 @@ Documentation=https://github.com/itzabhishekgour/tinexus-os
 # Splash runs directly on /dev/fb0 before the compositor is ready.
 # It is stopped automatically the moment tinexus-comp.service reaches active state.
 After=local-fs.target
-Before=tinexus-comp.service
+Before=tinexus-comp.service sddm.service greetd.service
 Conflicts=getty@tty1.service getty@tty.service console-getty.service
-# When tinexus-comp becomes active, systemd stops this unit (ConflictedBy relationship
-# is expressed via the Conflicts= directive on tinexus-comp if needed, or StopWhenUnneeded).
+# When tinexus-comp becomes active, systemd stops this unit; sddm/greetd drop-ins also
+# invoke `tinexus-splash --stop-existing` as root to stop initramfs-launched splash.
 StopWhenUnneeded=yes
 
 [Service]
