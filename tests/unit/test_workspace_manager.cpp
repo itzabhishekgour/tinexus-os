@@ -161,11 +161,60 @@ void test_exit_fullscreen_invalid_fallback_uses_ws1() {
     std::cout << "[PASS] test_exit_fullscreen_invalid_fallback_uses_ws1\n";
 }
 
+// Verify multi-output instant switch disables horizontal slide and prevents
+// off-screen workspace trees from enabling or translating during switches/swipes.
+void test_multi_output_instant_switch_prevents_slide_bleed() {
+    SceneFixture fx;
+    auto& mgr = WorkspaceManager::instance();
+
+    // Ensure ws1 is active and ws2 is disabled at start.
+    wlr_scene_node_set_enabled(&fx.ws1_tree->node, true);
+    wlr_scene_node_set_enabled(&fx.ws2_tree->node, false);
+
+    // Single-output mode slides smoothly.
+    mgr.set_instant_switch(false);
+    CHECK(mgr.switch_workspace(2));
+    CHECK(mgr.has_active_animation());
+    CHECK(fx.ws1_tree->node.enabled);
+    CHECK(fx.ws2_tree->node.enabled);
+
+    // Enabling instant switch mid-slide snaps immediately and hides off-screen tree.
+    mgr.set_instant_switch(true);
+    CHECK(!mgr.has_active_animation());
+    CHECK(!fx.ws1_tree->node.enabled);
+    CHECK(fx.ws2_tree->node.enabled);
+    CHECK(fx.ws2_tree->node.x == 0);
+    CHECK(mgr.active_workspace_id() == 2);
+
+    // Direct switch in multi-output mode never animates or enables the old workspace.
+    CHECK(mgr.switch_workspace(1));
+    CHECK(!mgr.has_active_animation());
+    CHECK(fx.ws1_tree->node.enabled);
+    CHECK(!fx.ws2_tree->node.enabled);
+    CHECK(fx.ws1_tree->node.x == 0);
+
+    // Interactive 3-finger swipe must not reveal or shift ws2 until swipe ends.
+    mgr.begin_gesture_swipe();
+    mgr.update_gesture_swipe(-600.0, 100);
+    CHECK(fx.ws1_tree->node.enabled);
+    CHECK(!fx.ws2_tree->node.enabled);
+    CHECK(fx.ws1_tree->node.x == 0);
+    mgr.end_gesture_swipe(false);
+    CHECK(!mgr.has_active_animation());
+    CHECK(!fx.ws1_tree->node.enabled);
+    CHECK(fx.ws2_tree->node.enabled);
+    CHECK(fx.ws2_tree->node.x == 0);
+    CHECK(mgr.active_workspace_id() == 2);
+
+    std::cout << "[PASS] test_multi_output_instant_switch_prevents_slide_bleed\n";
+}
+
 } // namespace
 
 int main() {
     test_background_fullscreen_exit_preserves_window();
     test_destroy_space_tree_rescues_remaining_children();
     test_exit_fullscreen_invalid_fallback_uses_ws1();
+    test_multi_output_instant_switch_prevents_slide_bleed();
     return 0;
 }

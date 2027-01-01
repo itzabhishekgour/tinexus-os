@@ -147,6 +147,13 @@ void WlrootsBackend::update_workspace_viewport() {
         if (vp_width > 0) {
             WorkspaceManager::instance().set_viewport_width(static_cast<uint32_t>(vp_width));
         }
+        size_t non_mirrored_enabled = 0;
+        for (const auto& o : m_outputs) {
+            if (o && o->get_wlr_output() && o->get_wlr_output()->enabled && !o->mirror_source()) {
+                ++non_mirrored_enabled;
+            }
+        }
+        WorkspaceManager::instance().set_instant_switch(non_mirrored_enabled > 1);
         int32_t max_refresh_mhz = 0;
         for (const auto& o : m_outputs) {
             if (!o || !o->get_wlr_output()) continue;

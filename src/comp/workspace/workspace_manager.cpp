@@ -45,6 +45,7 @@ void WorkspaceManager::initialize_default_workspaces(uint32_t count) {
     m_active_id = 1;
     m_slide_spring.reset(0.0, 0.0);
     m_is_sliding = false;
+    m_instant_switch = false;
     m_in_gesture = false;
     notify_state_changed();
 }
@@ -217,6 +218,28 @@ bool WorkspaceManager::switch_workspace(uint32_t workspace_id) {
     if (to_slot < 0) {
         log::warn("Attempted to switch to invalid workspace ID: {}", workspace_id);
         return false;
+    }
+
+    if (m_instant_switch) {
+        for (auto& ws : m_workspaces) {
+            ws.is_active = (ws.id == workspace_id);
+            if (ws.scene_tree) {
+                wlr_scene_node_set_enabled(&ws.scene_tree->node, ws.is_active);
+            }
+        }
+        m_active_id = workspace_id;
+        m_is_sliding = false;
+        m_in_gesture = false;
+        const double target_offset = static_cast<double>(to_slot) * static_cast<double>(m_viewport_width);
+        m_slide_spring.reset(target_offset, target_offset);
+        reposition_all_workspace_trees();
+        prune_pending_fullscreen_spaces();
+        if (m_frame_scheduler) {
+            m_frame_scheduler();
+        }
+        notify_state_changed();
+        log::info("Switched instantly to Workspace {} (slot={}, multi-output containment)", workspace_id, to_slot + 1);
+        return true;
     }
 
     int32_t from_slot = workspace_slot(m_active_id);
@@ -453,12 +476,14 @@ void WorkspaceManager::begin_gesture_swipe() noexcept {
     m_gesture_last_time = 0;
     m_gesture_velocity = 0.0;
 
-    int min_slot = (m_gesture_start_slot > 0) ? static_cast<int>(m_gesture_start_slot) - 1 : 0;
-    int end_slot = std::min<int>(static_cast<int>(m_gesture_start_slot) + 1, max_slot);
-    for (int i = 0; i < static_cast<int>(m_workspaces.size()); ++i) {
-        auto& ws = m_workspaces[static_cast<size_t>(i)];
-        if (ws.scene_tree && i >= min_slot && i <= end_slot) {
-            wlr_scene_node_set_enabled(&ws.scene_tree->node, true);
+    if (!m_instant_switch) {
+        int min_slot = (m_gesture_start_slot > 0) ? static_cast<int>(m_gesture_start_slot) - 1 : 0;
+        int end_slot = std::min<int>(static_cast<int>(m_gesture_start_slot) + 1, max_slot);
+        for (int i = 0; i < static_cast<int>(m_workspaces.size()); ++i) {
+            auto& ws = m_workspaces[static_cast<size_t>(i)];
+            if (ws.scene_tree && i >= min_slot && i <= end_slot) {
+                wlr_scene_node_set_enabled(&ws.scene_tree->node, true);
+            }
         }
     }
     notify_state_changed();
@@ -481,6 +506,12 @@ void WorkspaceManager::update_gesture_swipe(double dx, uint32_t time_msec) noexc
     }
     m_gesture_last_time = time_msec;
     m_gesture_accum_dx += dx;
+
+    if (m_instant_switch) {
+        // Multi-output fallback: do not translate or reveal off-screen workspace trees
+        // because wlroots 0.19 has no generic container clip node for full scene subtrees.
+        return;
+    }
 
     double delta_offset = -dx;
     double max_offset = static_cast<double>(m_workspaces.size() - 1) * vw;
@@ -524,7 +555,7 @@ void WorkspaceManager::end_gesture_swipe(bool cancelled) noexcept {
     uint32_t target_slot = m_gesture_start_slot;
     uint32_t max_slot = m_workspaces.empty() ? 0 : static_cast<uint32_t>(m_workspaces.size() - 1);
     double start_offset = static_cast<double>(m_gesture_start_slot) * vw;
-    double total_travel = m_slide_spring.value - start_offset;
+    double total_travel = m_instant_switch ? (-m_gesture_accum_dx) : (m_slide_spring.value - start_offset);
 
     if (!cancelled) {
         constexpr double FLICK_VELOCITY_THRESHOLD = 500.0;
@@ -545,6 +576,12 @@ void WorkspaceManager::end_gesture_swipe(bool cancelled) noexcept {
     }
 
     uint32_t target_ws = m_workspaces[target_slot].id;
+    if (m_instant_switch) {
+        switch_workspace(target_ws);
+        log::info("[Gesture] WorkspaceManager: Instant swipe end (target_ws={}, slot={}, velocity={:.1f}, travel={:.1f})",
+                  target_ws, target_slot + 1, m_gesture_velocity, total_travel);
+        return;
+    }
     m_active_id = target_ws;
     for (auto& ws : m_workspaces) {
         ws.is_active = (ws.id == target_ws);
@@ -596,6 +633,30 @@ double WorkspaceManager::effective_viewport_width() const noexcept {
         if (out.width > 0) return static_cast<double>(out.width);
     }
     return 1920.0;
+}
+
+void WorkspaceManager::set_instant_switch(bool instant) noexcept {
+    if (m_instant_switch == instant) return;
+    m_instant_switch = instant;
+    if (m_instant_switch && (m_is_sliding || m_in_gesture)) {
+        m_is_sliding = false;
+        m_in_gesture = false;
+        for (auto& ws : m_workspaces) {
+            ws.is_active = (ws.id == m_active_id);
+            if (ws.scene_tree) {
+                wlr_scene_node_set_enabled(&ws.scene_tree->node, ws.is_active);
+            }
+        }
+        const int32_t active_slot = std::max(0, workspace_slot(m_active_id));
+        const double target_offset = static_cast<double>(active_slot) * static_cast<double>(m_viewport_width);
+        m_slide_spring.reset(target_offset, target_offset);
+        reposition_all_workspace_trees();
+        prune_pending_fullscreen_spaces();
+        if (m_frame_scheduler) {
+            m_frame_scheduler();
+        }
+        notify_state_changed();
+    }
 }
 
 void WorkspaceManager::set_viewport_width(uint32_t width) noexcept {
