@@ -36,54 +36,75 @@
 static int handle_cmd_fifo(int fd, uint32_t mask, void* data) {
     if (mask & WL_EVENT_READABLE) {
         auto* backend = static_cast<tinexus::comp::Backend*>(data);
-        char buf[256];
+        char buf[1024];
         ssize_t n = read(fd, buf, sizeof(buf) - 1);
         if (n > 0) {
             buf[n] = '\0';
-            std::string cmd(buf);
-            if (cmd.starts_with("focus ")) {
-                std::string app_id = cmd.substr(6);
-                while (!app_id.empty() && (app_id.back() == '\n' || app_id.back() == '\r')) {
-                    app_id.pop_back();
+            std::istringstream iss(buf);
+            std::string cmd;
+            while (std::getline(iss, cmd)) {
+                while (!cmd.empty() && (cmd.back() == '\r' || cmd.back() == '\n')) {
+                    cmd.pop_back();
                 }
-                backend->focus_app(app_id);
-            } else if (cmd.starts_with("click_ssd")) {
-                tinexus::log::info("[Server] Simulating click at cursor position via FIFO");
-                backend->simulate_click(0x110, 1);
-                backend->simulate_click(0x110, 0);
-            } else if (cmd.starts_with("btn_down")) {
-                tinexus::log::info("[Server] Simulating button down via FIFO");
-                backend->simulate_click(0x110, 1);
-            } else if (cmd.starts_with("btn_up")) {
-                tinexus::log::info("[Server] Simulating button up via FIFO");
-                backend->simulate_click(0x110, 0);
-            } else if (cmd.starts_with("click")) {
-                tinexus::log::info("[Server] Simulating pointer click via FIFO");
-                tinexus::comp::SeatManager::instance().notify_button(0, 0x110, 1);
-                tinexus::comp::SeatManager::instance().notify_button(0, 0x110, 0);
-            } else if (cmd.starts_with("fullscreen")) {
-                tinexus::log::info("[Server] Fullscreen toggle via FIFO");
-                backend->fullscreen_active_window();
-            } else if (cmd.starts_with("show_desktop")) {
-                tinexus::log::info("[Server] Show desktop (minimize) via FIFO");
-                backend->show_desktop_minimize();
-            } else if (cmd.starts_with("restore_desktop")) {
-                tinexus::log::info("[Server] Restore desktop via FIFO");
-                backend->show_desktop_restore();
-            } else if (cmd.starts_with("lock")) {
-                tinexus::log::info("[Server] Lock requested via FIFO");
-                backend->request_lock();
-            } else if (cmd.starts_with("screenshot ")) {
-                std::string path = cmd.substr(11);
-                while (!path.empty() && (path.back() == '\n' || path.back() == '\r' || path.back() == ' ')) {
-                    path.pop_back();
-                }
-                tinexus::log::info("[Server] Requested screenshot to '{}'", path);
-                backend->dump_screenshot(path);
-            } else if (cmd.starts_with("warp ")) {
-                double x = 0, y = 0;
-                if (sscanf(cmd.c_str() + 5, "%lf %lf", &x, &y) == 2) {
-                    backend->warp_cursor(x, y);
+                if (cmd.empty()) continue;
+                if (cmd.starts_with("focus ")) {
+                    std::string app_id = cmd.substr(6);
+                    backend->focus_app(app_id);
+                } else if (cmd.starts_with("click_ssd")) {
+                    tinexus::log::info("[Server] Simulating click at cursor position via FIFO");
+                    backend->simulate_click(0x110, 1);
+                    backend->simulate_click(0x110, 0);
+                } else if (cmd.starts_with("btn_down")) {
+                    tinexus::log::info("[Server] Simulating button down via FIFO");
+                    backend->simulate_click(0x110, 1);
+                } else if (cmd.starts_with("btn_up")) {
+                    tinexus::log::info("[Server] Simulating button up via FIFO");
+                    backend->simulate_click(0x110, 0);
+                } else if (cmd.starts_with("click")) {
+                    tinexus::log::info("[Server] Simulating pointer click via FIFO");
+                    tinexus::comp::SeatManager::instance().notify_button(0, 0x110, 1);
+                    tinexus::comp::SeatManager::instance().notify_button(0, 0x110, 0);
+                } else if (cmd.starts_with("fullscreen")) {
+                    tinexus::log::info("[Server] Fullscreen toggle via FIFO");
+                    backend->fullscreen_active_window();
+                } else if (cmd.starts_with("show_desktop")) {
+                    tinexus::log::info("[Server] Show desktop (minimize) via FIFO");
+                    backend->show_desktop_minimize();
+                } else if (cmd.starts_with("restore_desktop")) {
+                    tinexus::log::info("[Server] Restore desktop via FIFO");
+                    backend->show_desktop_restore();
+                } else if (cmd.starts_with("lock")) {
+                    tinexus::log::info("[Server] Lock requested via FIFO");
+                    backend->request_lock();
+                } else if (cmd.starts_with("screenshot ")) {
+                    std::string path = cmd.substr(11);
+                    while (!path.empty() && path.back() == ' ') path.pop_back();
+                    tinexus::log::info("[Server] Requested screenshot to '{}'", path);
+                    backend->dump_screenshot(path);
+                } else if (cmd.starts_with("warp ")) {
+                    double x = 0, y = 0;
+                    if (sscanf(cmd.c_str() + 5, "%lf %lf", &x, &y) == 2) {
+                        backend->warp_cursor(x, y);
+                    }
+                } else if (cmd.starts_with("dump_layout ")) {
+                    std::string path = cmd.substr(12);
+                    while (!path.empty() && path.back() == ' ') path.pop_back();
+                    backend->dump_layout_state(path);
+                } else if (cmd.starts_with("move_win ")) {
+                    char app_buf[128]{};
+                    int32_t mx = 0, my = 0;
+                    if (sscanf(cmd.c_str() + 9, "%127s %d %d", app_buf, &mx, &my) == 3) {
+                        backend->move_window_for_test(app_buf, mx, my);
+                    }
+                } else if (cmd.starts_with("hotplug_add ")) {
+                    uint32_t hw = 0, hh = 0;
+                    if (sscanf(cmd.c_str() + 12, "%u %u", &hw, &hh) == 2) {
+                        backend->headless_add_output_for_test(hw, hh);
+                    }
+                } else if (cmd.starts_with("hotplug_remove ")) {
+                    std::string conn = cmd.substr(15);
+                    while (!conn.empty() && conn.back() == ' ') conn.pop_back();
+                    backend->headless_remove_output_for_test(conn);
                 }
             }
         }

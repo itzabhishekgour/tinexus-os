@@ -1,8 +1,126 @@
 // Copyright (c) 2026 Abhishek Gour
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wlroots_backend_internal.hpp"
+#include "common/AtomicFile.hpp"
+
+extern "C" {
+#include <wlr/backend/headless.h>
+#include <wlr/backend/multi.h>
+}
 
 namespace tinexus::comp {
+
+namespace {
+
+struct wlr_backend* find_headless_backend(struct wlr_backend* root) {
+    if (!root) return nullptr;
+    if (wlr_backend_is_headless(root)) {
+        return root;
+    }
+    if (wlr_backend_is_multi(root)) {
+        struct wlr_backend* found = nullptr;
+        wlr_multi_for_each_backend(
+            root,
+            [](struct wlr_backend* b, void* data) {
+                auto** out = static_cast<struct wlr_backend**>(data);
+                if (!*out && wlr_backend_is_headless(b)) {
+                    *out = b;
+                }
+            },
+            &found);
+        return found;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+bool WlrootsBackend::dump_layout_state(const std::string& path) {
+        if (!find_headless_backend(m_wlr_backend)) {
+            return false;
+        }
+        std::ostringstream out;
+        struct wlr_output* prim = get_primary_output();
+        out << "projection|" << static_cast<int>(m_projection_mode) << "\n";
+        for (const auto& op : m_outputs) {
+            if (!op || !op->get_wlr_output()) continue;
+            struct wlr_output* o = op->get_wlr_output();
+            struct wlr_box box{};
+            bool in_layout = false;
+            bool auto_cfg = false;
+            if (m_output_layout) {
+                if (struct wlr_output_layout_output* lo = wlr_output_layout_get(m_output_layout, o)) {
+                    in_layout = true;
+                    auto_cfg = lo->auto_configured;
+                    wlr_output_layout_get_box(m_output_layout, o, &box);
+                }
+            }
+            out << "out|" << (o->name ? o->name : "unknown")
+                << "|" << (o->enabled ? 1 : 0)
+                << "|" << (in_layout ? 1 : 0)
+                << "|" << (auto_cfg ? 1 : 0)
+                << "|" << box.x
+                << "|" << box.y
+                << "|" << box.width
+                << "|" << box.height
+                << "|" << ((prim && prim == o) ? 1 : 0) << "\n";
+        }
+        for (const auto& top : m_toplevels) {
+            if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;
+            auto* assigned = static_cast<struct wlr_output*>(top->state_machine.geometry().assigned_output);
+            const char* app = top->toplevel->app_id ? top->toplevel->app_id : "";
+            const char* out_name = (assigned && assigned->name) ? assigned->name : "";
+            const int32_t w = top->toplevel->base->current.geometry.width;
+            const int32_t h = top->toplevel->base->current.geometry.height;
+            out << "win|" << app
+                << "|" << top->scene_tree->node.x
+                << "|" << top->scene_tree->node.y
+                << "|" << w
+                << "|" << h
+                << "|" << out_name
+                << "|" << to_string(top->state_machine.state())
+                << "|" << top->saved_x
+                << "|" << top->saved_y << "\n";
+        }
+        std::string err;
+        return tinexus::common::write_file_atomic_locked(path, out.str(), &err, 0600);
+    }
+
+bool WlrootsBackend::move_window_for_test(const std::string& app_id, int32_t x, int32_t y) {
+        if (!find_headless_backend(m_wlr_backend) || !m_output_layout) {
+            return false;
+        }
+        for (auto& top : m_toplevels) {
+            if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;
+            const char* app = top->toplevel->app_id ? top->toplevel->app_id : "";
+            if (app_id != app) continue;
+            const int32_t cw = std::max(100, top->toplevel->base->current.geometry.width);
+            const int32_t ch = std::max(100, top->toplevel->base->current.geometry.height);
+            wlr_scene_node_set_position(&top->scene_tree->node, x, y);
+            top->saved_x = x;
+            top->saved_y = y;
+            top->state_machine.update_floating_geometry(x, y, cw, ch);
+            if (struct wlr_output* o = wlr_output_layout_output_at(m_output_layout, x + cw / 2, y + ch / 2)) {
+                set_wrapper_assigned_output(top.get(), o);
+            }
+            return true;
+        }
+        return false;
+    }
+
+bool WlrootsBackend::headless_add_output_for_test(uint32_t width, uint32_t height) {
+        struct wlr_backend* hb = find_headless_backend(m_wlr_backend);
+        if (!hb) return false;
+        return wlr_headless_add_output(hb, width, height) != nullptr;
+    }
+
+bool WlrootsBackend::headless_remove_output_for_test(const std::string& connector) {
+        if (!find_headless_backend(m_wlr_backend)) return false;
+        TinexusOutput* target = find_output_wrapper(connector);
+        if (!target || !target->get_wlr_output()) return false;
+        wlr_output_destroy(target->get_wlr_output());
+        return true;
+    }
 
 void WlrootsBackend::warp_cursor(double x, double y) {
         if (m_cursor) {
