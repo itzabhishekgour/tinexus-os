@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Abhishek Gour
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wlroots_backend_internal.hpp"
+#include "comp/wlr_buffer_compat.hpp"
 
 namespace tinexus::comp {
 
@@ -278,7 +279,7 @@ struct wlr_buffer* WlrootsBackend::capture_window_diffusion_snapshot(
 
         struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_wlr_renderer, buf, nullptr);
         if (!pass) {
-            wlr_buffer_drop(buf);
+            safe_wlr_buffer_drop(buf);
             return nullptr;
         }
 
@@ -413,12 +414,12 @@ struct wlr_buffer* WlrootsBackend::capture_window_diffusion_snapshot(
             if (t) wlr_texture_destroy(t);
         }
         if (!submitted) {
-            wlr_buffer_drop(buf);
+            safe_wlr_buffer_drop(buf);
             log::warn("[Diffusion] Offscreen snapshot render pass failed");
             return nullptr;
         }
         if (include_unmapped_surfaces && textures.empty()) {
-            wlr_buffer_drop(buf);
+            safe_wlr_buffer_drop(buf);
             if (log_debug) {
                 log::info("[DiffusionSnap] skipping empty unmapped snapshot (no surface textures)");
             }
@@ -457,7 +458,7 @@ void WlrootsBackend::release_gl_warp_resources(DiffusionAnimState& st) noexcept 
         }
         for (auto*& wb : st.warp_buffers) {
             if (wb) {
-                wlr_buffer_drop(wb);
+                safe_wlr_buffer_drop(wb);
                 wb = nullptr;
             }
         }
@@ -681,7 +682,7 @@ void WlrootsBackend::cleanup_diffusion_state(uint64_t window_id, bool restore_re
             st->diffusion_tree = nullptr;
         }
         if (st->snapshot_buf) {
-            wlr_buffer_drop(st->snapshot_buf);
+            safe_wlr_buffer_drop(st->snapshot_buf);
             st->snapshot_buf = nullptr;
         }
 
@@ -743,7 +744,7 @@ void WlrootsBackend::cancel_all_diffusion_animations() noexcept {
         for (auto& [id, ps] : m_pending_close_snapshots) {
             (void)id;
             if (ps.snapshot_buf) {
-                wlr_buffer_drop(ps.snapshot_buf);
+                safe_wlr_buffer_drop(ps.snapshot_buf);
                 ps.snapshot_buf = nullptr;
             }
         }
@@ -757,7 +758,7 @@ uint64_t WlrootsBackend::make_close_diffusion_anim_id() noexcept {
 void WlrootsBackend::prune_stale_pending_close_snapshots(int64_t now_ms) noexcept {
         for (auto it = m_pending_close_snapshots.begin(); it != m_pending_close_snapshots.end(); ) {
             if (now_ms - it->second.captured_ms > 5000) {
-                if (it->second.snapshot_buf) wlr_buffer_drop(it->second.snapshot_buf);
+                if (it->second.snapshot_buf) safe_wlr_buffer_drop(it->second.snapshot_buf);
                 it = m_pending_close_snapshots.erase(it);
             } else {
                 ++it;
@@ -769,7 +770,7 @@ void WlrootsBackend::discard_pending_close_snapshot(uint64_t window_id) noexcept
         auto it = m_pending_close_snapshots.find(window_id);
         if (it == m_pending_close_snapshots.end()) return;
         if (it->second.snapshot_buf) {
-            wlr_buffer_drop(it->second.snapshot_buf);
+            safe_wlr_buffer_drop(it->second.snapshot_buf);
         }
         m_pending_close_snapshots.erase(it);
     }
@@ -996,12 +997,12 @@ bool WlrootsBackend::start_diffusion_close_from_snapshot(
         bool is_xwayland,
         double start_t) noexcept {
         if (!snapshot_buf || !parent_tree || m_shutting_down) {
-            if (snapshot_buf) wlr_buffer_drop(snapshot_buf);
+            if (snapshot_buf) safe_wlr_buffer_drop(snapshot_buf);
             return false;
         }
         const double clamped_start_t = std::clamp(start_t, 0.0, 1.0);
         if (clamped_start_t <= 0.02) {
-            wlr_buffer_drop(snapshot_buf);
+            safe_wlr_buffer_drop(snapshot_buf);
             return false;
         }
 
@@ -1025,7 +1026,7 @@ bool WlrootsBackend::start_diffusion_close_from_snapshot(
             : (m_scene_tree_normal ? m_scene_tree_normal : parent_tree);
         struct wlr_scene_tree* diffusion_tree = wlr_scene_tree_create(close_parent);
         if (!diffusion_tree) {
-            wlr_buffer_drop(snapshot_buf);
+            safe_wlr_buffer_drop(snapshot_buf);
             return false;
         }
         wlr_scene_node_raise_to_top(&diffusion_tree->node);
@@ -1056,13 +1057,13 @@ bool WlrootsBackend::start_diffusion_close_from_snapshot(
         if (use_fade) {
             if (!init_fade_node(*st)) {
                 wlr_scene_node_destroy(&diffusion_tree->node);
-                wlr_buffer_drop(snapshot_buf);
+                safe_wlr_buffer_drop(snapshot_buf);
                 return false;
             }
         } else if (force_strips || !init_gl_warp_resources(*st)) {
             if (!init_strip_fallback_nodes(*st)) {
                 wlr_scene_node_destroy(&diffusion_tree->node);
-                wlr_buffer_drop(snapshot_buf);
+                safe_wlr_buffer_drop(snapshot_buf);
                 return false;
             }
         }
@@ -1155,7 +1156,7 @@ void WlrootsBackend::try_start_close_diffusion_for_toplevel(ToplevelWrapper* wra
                     ps.snap_scale, ps.snap_px_w, ps.snap_px_h, false, 1.0);
                 return;
             }
-            if (ps.snapshot_buf) wlr_buffer_drop(ps.snapshot_buf);
+            if (ps.snapshot_buf) safe_wlr_buffer_drop(ps.snapshot_buf);
         }
 
         // 3. Self-close (CSD button, Ctrl+Q, exit, kill): snapshot current scene tree now.
@@ -1220,7 +1221,7 @@ void WlrootsBackend::try_start_close_diffusion_for_xwayland(XwaylandWrapper* wra
                     ps.snap_scale, ps.snap_px_w, ps.snap_px_h, true, 1.0);
                 return;
             }
-            if (ps.snapshot_buf) wlr_buffer_drop(ps.snapshot_buf);
+            if (ps.snapshot_buf) safe_wlr_buffer_drop(ps.snapshot_buf);
         }
 
         struct wlr_output* out = nullptr;
@@ -1339,14 +1340,14 @@ bool WlrootsBackend::start_diffusion_tray_from_snapshot(
         bool is_minimize,
         double start_t) noexcept {
         if (!snapshot_buf || !real_scene_tree || !real_scene_tree->node.parent || m_shutting_down) {
-            if (snapshot_buf) wlr_buffer_drop(snapshot_buf);
+            if (snapshot_buf) safe_wlr_buffer_drop(snapshot_buf);
             return false;
         }
         const double clamped_start_t = std::clamp(start_t, 0.0, 1.0);
         const double target_t = is_minimize ? 0.0 : 1.0;
         const double dist_t = std::abs(clamped_start_t - target_t);
         if (dist_t <= 0.02) {
-            wlr_buffer_drop(snapshot_buf);
+            safe_wlr_buffer_drop(snapshot_buf);
             return false;
         }
 
@@ -1369,7 +1370,7 @@ bool WlrootsBackend::start_diffusion_tray_from_snapshot(
             : (m_scene_tree_normal ? m_scene_tree_normal : real_scene_tree->node.parent);
         struct wlr_scene_tree* diffusion_tree = wlr_scene_tree_create(diffusion_parent);
         if (!diffusion_tree) {
-            wlr_buffer_drop(snapshot_buf);
+            safe_wlr_buffer_drop(snapshot_buf);
             return false;
         }
         wlr_scene_node_raise_to_top(&diffusion_tree->node);
@@ -1401,13 +1402,13 @@ bool WlrootsBackend::start_diffusion_tray_from_snapshot(
         if (use_fade) {
             if (!init_fade_node(*st)) {
                 wlr_scene_node_destroy(&diffusion_tree->node);
-                wlr_buffer_drop(snapshot_buf);
+                safe_wlr_buffer_drop(snapshot_buf);
                 return false;
             }
         } else if (force_strips || !init_gl_warp_resources(*st)) {
             if (!init_strip_fallback_nodes(*st)) {
                 wlr_scene_node_destroy(&diffusion_tree->node);
-                wlr_buffer_drop(snapshot_buf);
+                safe_wlr_buffer_drop(snapshot_buf);
                 return false;
             }
         }
@@ -1680,7 +1681,7 @@ bool WlrootsBackend::start_diffusion_open_animation(
 
         struct wlr_scene_tree* diffusion_tree = wlr_scene_tree_create(real_scene_tree->node.parent);
         if (!diffusion_tree) {
-            wlr_buffer_drop(snapshot_buf);
+            safe_wlr_buffer_drop(snapshot_buf);
             return false;
         }
         wlr_scene_node_place_above(&diffusion_tree->node, &real_scene_tree->node);
@@ -1712,13 +1713,13 @@ bool WlrootsBackend::start_diffusion_open_animation(
         if (use_fade) {
             if (!init_fade_node(*st)) {
                 wlr_scene_node_destroy(&diffusion_tree->node);
-                wlr_buffer_drop(snapshot_buf);
+                safe_wlr_buffer_drop(snapshot_buf);
                 return false;
             }
         } else if (force_strips || !init_gl_warp_resources(*st)) {
             if (!init_strip_fallback_nodes(*st)) {
                 wlr_scene_node_destroy(&diffusion_tree->node);
-                wlr_buffer_drop(snapshot_buf);
+                safe_wlr_buffer_drop(snapshot_buf);
                 return false;
             }
         }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Abhishek Gour
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wlroots_backend_internal.hpp"
+#include "comp/wlr_buffer_compat.hpp"
 
 namespace tinexus::comp {
 
@@ -190,7 +191,7 @@ void WlrootsBackend::remove_splash_curtain_for_output(struct wlr_output* wlr_out
             wlr_scene_node_destroy(&it->second.tree->node);
         }
         if (it->second.logo_buf) {
-            wlr_buffer_drop(it->second.logo_buf);
+            safe_wlr_buffer_drop(it->second.logo_buf);
         }
         m_splash_curtains.erase(it);
     }
@@ -212,14 +213,14 @@ void WlrootsBackend::destroy_splash_curtains() noexcept {
                 wlr_scene_node_destroy(&entry.tree->node);
             }
             if (entry.logo_buf) {
-                wlr_buffer_drop(entry.logo_buf);
+                safe_wlr_buffer_drop(entry.logo_buf);
             }
         }
         m_splash_curtains.clear();
         for (auto& [sz, frames] : m_splash_spinner_cache) {
             (void)sz;
             for (struct wlr_buffer* b : frames) {
-                if (b) wlr_buffer_drop(b);
+                if (b) safe_wlr_buffer_drop(b);
             }
         }
         m_splash_spinner_cache.clear();
@@ -238,7 +239,7 @@ std::vector<struct wlr_buffer*>* WlrootsBackend::ensure_spinner_cache(int spinne
             struct wlr_buffer* buf = create_argb_buffer(spinner_size, spinner_size, std::move(argb));
             if (!buf) {
                 for (struct wlr_buffer* b : frames) {
-                    if (b) wlr_buffer_drop(b);
+                    if (b) safe_wlr_buffer_drop(b);
                 }
                 return nullptr;
             }
@@ -265,7 +266,7 @@ void WlrootsBackend::ensure_splash_curtains() {
             }
             if (!alive) {
                 if (it->second.tree) wlr_scene_node_destroy(&it->second.tree->node);
-                if (it->second.logo_buf) wlr_buffer_drop(it->second.logo_buf);
+                if (it->second.logo_buf) safe_wlr_buffer_drop(it->second.logo_buf);
                 it = m_splash_curtains.erase(it);
             } else {
                 ++it;
@@ -361,7 +362,7 @@ void WlrootsBackend::ensure_splash_curtains() {
                         wlr_scene_node_set_position(&logo_node->node, logo_lx, logo_ly);
                         wlr_scene_buffer_set_opacity(logo_node, cur_opacity);
                     } else {
-                        wlr_buffer_drop(logo_buf);
+                        safe_wlr_buffer_drop(logo_buf);
                         logo_buf = nullptr;
                     }
                 }

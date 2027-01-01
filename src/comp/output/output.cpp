@@ -4,6 +4,7 @@
 #include "comp/output/output.hpp"
 #include "comp/output/output_frame_state.hpp"
 #include "comp/output/output_manager.hpp"
+#include "comp/wlr_buffer_compat.hpp"
 #include "comp/render/frame_scheduler.hpp"
 #include "comp/surface/blur_manager.hpp"
 #include "comp/workspace/workspace_manager.hpp"
@@ -174,7 +175,7 @@ void TinexusOutput::release_backdrop_resources() {
         m_last_backdrop_buffer = nullptr;
     }
     if (m_backdrop_swapchain) {
-        wlr_swapchain_destroy(m_backdrop_swapchain);
+        safe_wlr_swapchain_destroy(m_backdrop_swapchain);
         m_backdrop_swapchain = nullptr;
     }
     m_prev_blur_targets.clear();

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Abhishek Gour
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wlroots_backend_internal.hpp"
+#include "comp/wlr_buffer_compat.hpp"
 
 namespace tinexus::comp {
 
@@ -1386,7 +1387,7 @@ bool WlrootsBackend::initialize() {
             m_ws_windows_sync_pending = false;
             m_pending_close_window_id = 0;
             if (m_thumb_scratch_buf) {
-                wlr_buffer_drop(m_thumb_scratch_buf);
+                safe_wlr_buffer_drop(m_thumb_scratch_buf);
                 m_thumb_scratch_buf = nullptr;
             }
             m_thumb_slots.clear();
@@ -1753,7 +1754,7 @@ void WlrootsBackend::shutdown() {
             m_ws_windows_sync_pending = false;
             m_pending_close_window_id = 0;
             if (m_thumb_scratch_buf) {
-                wlr_buffer_drop(m_thumb_scratch_buf);
+                safe_wlr_buffer_drop(m_thumb_scratch_buf);
                 m_thumb_scratch_buf = nullptr;
             }
             m_thumb_slots.clear();

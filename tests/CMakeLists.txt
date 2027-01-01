@@ -406,6 +406,7 @@ add_executable(unit_test_deferred_output_config
 )
 
 target_include_directories(unit_test_deferred_output_config PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/include
     ${CMAKE_SOURCE_DIR}/src/comp/output/include
     ${CMAKE_SOURCE_DIR}/src/comp/render/include
     ${CMAKE_SOURCE_DIR}/src/comp/animation/include
