@@ -431,12 +431,20 @@ void ExtSessionLockClient::handleLockFinished() {
 }
 
 void ExtSessionLockClient::handleSurfaceConfigure(OutputEntry* out, uint32_t serial, uint32_t w, uint32_t h) {
-    if (!out || !out->lockSurface) return;
-    out->width = w > 0 ? w : 1280;
-    out->height = h > 0 ? h : 720;
+    if (!out || !out->lockSurface || m_displayFailed) return;
+    const uint32_t nextW = w > 0 ? w : 1280;
+    const uint32_t nextH = h > 0 ? h : 720;
+    const bool needImmediateRender = (!out->configured || out->width != nextW || out->height != nextH);
+    out->width = nextW;
+    out->height = nextH;
     out->configured = true;
     ext_session_lock_surface_v1_ack_configure(out->lockSurface, serial);
-    renderOutput(out);
+    if (needImmediateRender) {
+        renderOutput(out);
+    } else {
+        m_renderDirty = true;
+        if (!m_renderTimer.isActive()) m_renderTimer.start();
+    }
 }
 
 void ExtSessionLockClient::handleOutputName(OutputEntry* out, const char* name) {
@@ -637,12 +645,16 @@ bool ExtSessionLockClient::commitShmImage(OutputEntry* out, const QImage& img) {
     wl_surface_damage_buffer(out->surface, 0, 0, w, h);
     wl_surface_commit(out->surface);
     wl_buffer_destroy(buf);
-    wl_display_flush(m_display);
+    if (wl_display_flush(m_display) < 0 &&
+        errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        handleDisplayError("wl_display_flush(commitShmImage)", errno);
+        return false;
+    }
     return true;
 }
 
 void ExtSessionLockClient::renderOutput(OutputEntry* out) {
-    if (!out || !out->configured || out->width == 0 || out->height == 0) return;
+    if (!out || !out->configured || out->width == 0 || out->height == 0 || m_displayFailed) return;
     QImage img(static_cast<int>(out->width), static_cast<int>(out->height), QImage::Format_ARGB32_Premultiplied);
     img.fill(QColor(12, 16, 24));
     if (out->isPrimary) {
@@ -666,7 +678,9 @@ void ExtSessionLockClient::renderOutput(OutputEntry* out) {
 }
 
 void ExtSessionLockClient::renderAllOutputs() {
+    if (m_displayFailed) return;
     for (auto& out : m_outputs) {
+        if (m_displayFailed) return;
         renderOutput(out.get());
     }
 }
