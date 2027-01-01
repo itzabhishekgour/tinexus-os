@@ -363,5 +363,16 @@ target_link_libraries(test-files-marquee-sidebar PRIVATE
 set_target_properties(test-files-marquee-sidebar PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME test-files-marquee-sidebar COMMAND test-files-marquee-sidebar)
 
+# ── Archive Preflight Suite: fail-closed listing, pipe draining, 7z support ───
+add_executable(test-files-archive-preflight
+    test_files_archive_preflight.cpp
+)
+target_link_libraries(test-files-archive-preflight PRIVATE
+    tinexus_files_core
+    Qt6::Core
+)
+set_target_properties(test-files-archive-preflight PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-archive-preflight COMMAND test-files-archive-preflight)
+
 
 

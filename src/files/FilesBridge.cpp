@@ -26,6 +26,7 @@
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QDateTime>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -5562,30 +5563,124 @@ bool FilesBridge::extractArchive(const QString& archivePath) {
             }
         }
 
-        auto hasUnsafeArchivePath = [](const QByteArray& listing) -> bool {
-            const QList<QByteArray> lines = listing.split('\n');
-            for (const QByteArray& raw : lines) {
-                QString entry = QString::fromUtf8(raw).trimmed();
-                if (entry.isEmpty()) continue;
-                entry.replace(QLatin1Char('\\'), QLatin1Char('/'));
-                if (entry.startsWith(QLatin1Char('/'))) return true;
-                const QStringList parts = entry.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-                if (parts.contains(QStringLiteral(".."))) return true;
-            }
-            return false;
+        auto isUnsafeArchiveEntry = [](const QString& rawEntry) -> bool {
+            QString entry = rawEntry.trimmed();
+            if (entry.isEmpty()) return false;
+            entry.replace(QLatin1Char('\\'), QLatin1Char('/'));
+            if (entry.startsWith(QLatin1Char('/'))) return true;
+            const QStringList parts = entry.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            return parts.contains(QStringLiteral(".."));
         };
 
-        auto archivePreflightSafe = [&](const QString& listExe, const QStringList& listArgs, QString& outErr) -> bool {
+        auto stopPreflightProcess = [](QProcess& lproc) {
+            lproc.terminate();
+            if (!lproc.waitForFinished(250)) {
+                lproc.kill();
+                lproc.waitForFinished(1000);
+            }
+        };
+
+        auto archivePreflightSafe = [&](const QString& listExe,
+                                        const QStringList& listArgs,
+                                        bool sevenZipSlt,
+                                        QString& outErr) -> bool {
+            constexpr qint64 kPreflightTimeoutMs = 5000;
+            constexpr qint64 kMaxListingBytes = 16LL * 1024 * 1024;
+
             QProcess lproc;
+            lproc.setProcessChannelMode(QProcess::SeparateChannels);
             lproc.start(listExe, listArgs);
-            if (!lproc.waitForFinished(5000) || lproc.exitStatus() != QProcess::NormalExit) {
-                return true; // If listing helper times out or is unavailable, defer to extractor.
+            lproc.closeWriteChannel();
+            if (!lproc.waitForStarted(2000)) {
+                outErr = QStringLiteral("Failed to verify archive contents before extraction.");
+                return false;
             }
-            if (lproc.exitCode() != 0) {
-                return true;
+
+            QByteArray pending;
+            qint64 totalBytes = 0;
+            bool unsafeFound = false;
+            bool overflowed = false;
+
+            auto scanChunk = [&]() {
+                (void)lproc.readAllStandardError();
+                const QByteArray chunk = lproc.readAllStandardOutput();
+                if (chunk.isEmpty()) return;
+                totalBytes += chunk.size();
+                if (totalBytes > kMaxListingBytes) {
+                    overflowed = true;
+                    return;
+                }
+                pending.append(chunk);
+                while (true) {
+                    const qsizetype nl = pending.indexOf('\n');
+                    if (nl < 0) break;
+                    const QByteArray rawLine = pending.left(nl);
+                    pending.remove(0, nl + 1);
+                    const QString line = QString::fromUtf8(rawLine).trimmed();
+                    if (sevenZipSlt) {
+                        if (line.startsWith(QStringLiteral("Path = "))) {
+                            if (isUnsafeArchiveEntry(line.mid(7))) {
+                                unsafeFound = true;
+                                return;
+                            }
+                        }
+                    } else {
+                        if (isUnsafeArchiveEntry(line)) {
+                            unsafeFound = true;
+                            return;
+                        }
+                    }
+                }
+            };
+
+            QElapsedTimer elapsed;
+            elapsed.start();
+            while (!lproc.waitForFinished(50)) {
+                scanChunk();
+                if (unsafeFound) {
+                    stopPreflightProcess(lproc);
+                    outErr = QStringLiteral("Archive contains unsafe paths outside the extraction folder.");
+                    return false;
+                }
+                if (overflowed) {
+                    stopPreflightProcess(lproc);
+                    outErr = QStringLiteral("Archive listing exceeded safety limit.");
+                    return false;
+                }
+                if (st.stop_requested()) {
+                    stopPreflightProcess(lproc);
+                    outErr = QStringLiteral("Extraction cancelled.");
+                    return false;
+                }
+                if (elapsed.elapsed() >= kPreflightTimeoutMs) {
+                    stopPreflightProcess(lproc);
+                    outErr = QStringLiteral("Timed out verifying archive contents before extraction.");
+                    return false;
+                }
             }
-            if (hasUnsafeArchivePath(lproc.readAllStandardOutput())) {
+
+            scanChunk();
+            if (!unsafeFound && !overflowed && !pending.isEmpty()) {
+                const QString tail = QString::fromUtf8(pending).trimmed();
+                if (sevenZipSlt) {
+                    if (tail.startsWith(QStringLiteral("Path = ")) && isUnsafeArchiveEntry(tail.mid(7))) {
+                        unsafeFound = true;
+                    }
+                } else if (isUnsafeArchiveEntry(tail)) {
+                    unsafeFound = true;
+                }
+            }
+
+            if (unsafeFound) {
                 outErr = QStringLiteral("Archive contains unsafe paths outside the extraction folder.");
+                return false;
+            }
+            if (overflowed) {
+                outErr = QStringLiteral("Archive listing exceeded safety limit.");
+                return false;
+            }
+            if (lproc.exitStatus() != QProcess::NormalExit || lproc.exitCode() != 0) {
+                outErr = QStringLiteral("Failed to verify archive contents before extraction.");
                 return false;
             }
             return true;
@@ -5594,11 +5689,17 @@ bool FilesBridge::extractArchive(const QString& archivePath) {
         if (exe.isEmpty()) {
             errMsg = QStringLiteral("Required open-source archive tool (unzip/7z/tar) not installed.");
         } else if (!st.stop_requested()) {
-            bool safeToExtract = true;
-            if (lower.endsWith(QStringLiteral(".zip")) && exe.endsWith(QStringLiteral("unzip"))) {
-                safeToExtract = archivePreflightSafe(exe, {QStringLiteral("-Z1"), absArchive}, errMsg);
-            } else if (exe.endsWith(QStringLiteral("tar"))) {
-                safeToExtract = archivePreflightSafe(exe, {QStringLiteral("-tf"), absArchive}, errMsg);
+            const QString exeName = QFileInfo(exe).fileName();
+            bool safeToExtract = false;
+            if (exeName == QStringLiteral("unzip")) {
+                safeToExtract = archivePreflightSafe(exe, {QStringLiteral("-Z1"), absArchive}, false, errMsg);
+            } else if (exeName == QStringLiteral("tar")) {
+                safeToExtract = archivePreflightSafe(exe, {QStringLiteral("-tf"), absArchive}, false, errMsg);
+            } else if (exeName == QStringLiteral("7z") || exeName == QStringLiteral("7zz")) {
+                safeToExtract = archivePreflightSafe(
+                    exe, {QStringLiteral("l"), QStringLiteral("-slt"), QStringLiteral("-ba"), absArchive}, true, errMsg);
+            } else {
+                errMsg = QStringLiteral("Unsupported archive verifier.");
             }
             if (safeToExtract) {
                 QProcess proc;
