@@ -12,26 +12,34 @@ QWidget, QMainWindow, QDialog {
     selection-color: #191816;
 }
 
-QFrame, QStackedWidget, QScrollArea, QWidget#qt_scrollarea_viewport, QGroupBox {
+QFrame, QStackedWidget, QScrollArea, QWidget#qt_scrollarea_viewport {
     background-color: #191816;
     color: #F4F2ED;
     border-color: #33312D;
 }
 
+QAbstractScrollArea::corner {
+    background: transparent;
+}
+
 QGroupBox {
     background-color: #242320;
+    color: #F4F2ED;
     border: 1px solid #33312D;
     border-radius: 12px;
-    margin-top: 12px;
-    padding: 14px 12px 12px 12px;
+    margin-top: 14px;
+    padding: 16px 14px 14px 14px;
     font-weight: 600;
 }
 
 QGroupBox::title {
     subcontrol-origin: margin;
+    subcontrol-position: top left;
     left: 14px;
-    padding: 0 6px;
+    padding: 0 8px;
+    background-color: #191816;
     color: #9E9B93;
+    border-radius: 4px;
 }
 
 /* ── Main Window & Optional Sidebar ────────────────────────────────────────── */
@@ -66,7 +74,7 @@ QPushButton {
     color: #F4F2ED;
     border: 1px solid #33312D;
     border-radius: 10px;
-    padding: 8px 20px;
+    padding: 7px 18px;
     min-height: 22px;
     font-weight: 500;
 }
@@ -92,22 +100,94 @@ QPushButton:disabled {
     border-color: #292723;
 }
 
-/* Primary Action Buttons (Next / Install / Finish) */
-QPushButton#nextButton, QPushButton#installButton, QPushButton#finishButton {
+/* Primary Action Buttons (Next / Install / Finish / Partition Create) */
+QPushButton#nextButton,
+QPushButton#installButton,
+QPushButton#finishButton,
+QPushButton#createButton {
     background-color: #4E88EB;
     color: #191816;
     border: 1px solid #4E88EB;
     font-weight: 600;
 }
 
-QPushButton#nextButton:hover, QPushButton#installButton:hover, QPushButton#finishButton:hover {
+QPushButton#nextButton:hover,
+QPushButton#installButton:hover,
+QPushButton#finishButton:hover,
+QPushButton#createButton:hover {
     background-color: #6A9AEE;
     border-color: #6A9AEE;
 }
 
-QPushButton#nextButton:pressed, QPushButton#installButton:pressed, QPushButton#finishButton:pressed {
+QPushButton#nextButton:pressed,
+QPushButton#installButton:pressed,
+QPushButton#finishButton:pressed,
+QPushButton#createButton:pressed {
     background-color: #417FEA;
     border-color: #417FEA;
+}
+
+QPushButton#createButton:disabled {
+    background-color: #242320;
+    color: #5E5C56;
+    border-color: #33312D;
+}
+
+/* Destructive Action Button (Manual Partition Delete) */
+QPushButton#deleteButton {
+    background-color: #242320;
+    color: #F87171;
+    border: 1px solid #5B2E2E;
+}
+
+QPushButton#deleteButton:hover {
+    background-color: #342121;
+    border-color: #F87171;
+}
+
+QPushButton#deleteButton:pressed {
+    background-color: #3E2525;
+    border-color: #F87171;
+}
+
+QPushButton#deleteButton:disabled {
+    background-color: #191816;
+    color: #5E5C56;
+    border-color: #292723;
+}
+
+/* ── Partition Module (ChoicePage & Manual PartitionPage) ──────────────────── */
+QWidget#ChoicePage, QWidget#PartitionPage {
+    background-color: #191816;
+}
+
+QWidget#ChoicePage QRadioButton {
+    background-color: #242320;
+    border: 1px solid #33312D;
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin: 2px 0;
+}
+
+QWidget#ChoicePage QRadioButton:hover {
+    background-color: #2D2B27;
+    border-color: #4A4741;
+}
+
+QWidget#ChoicePage QRadioButton:checked {
+    border-color: #4E88EB;
+    background-color: #232A36;
+}
+
+PartitionBarsView, PartitionLabelsView {
+    background-color: #242320;
+    border: 1px solid #33312D;
+    border-radius: 10px;
+    padding: 6px;
+}
+
+DeviceInfoWidget, BootInfoWidget, EncryptWidget, QWidget#m_encryptWidget {
+    background-color: transparent;
 }
 
 /* ── Inputs, Combos, Radios & Checkboxes ───────────────────────────────────── */
@@ -116,8 +196,12 @@ QLineEdit, QSpinBox, QComboBox, QTextEdit, QPlainTextEdit {
     color: #F4F2ED;
     border: 1px solid #33312D;
     border-radius: 10px;
-    padding: 8px 12px;
+    padding: 7px 12px;
     min-height: 22px;
+}
+
+QComboBox {
+    padding-right: 32px;
 }
 
 QLineEdit:hover, QSpinBox:hover, QComboBox:hover {
@@ -135,9 +219,17 @@ QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {
 }
 
 QComboBox::drop-down {
-    border: none;
-    width: 28px;
+    subcontrol-origin: padding;
     subcontrol-position: center right;
+    width: 28px;
+    border: none;
+    background: transparent;
+}
+
+QComboBox::down-arrow {
+    image: url(/etc/calamares/branding/tinexus/chevron-dark.svg);
+    width: 12px;
+    height: 12px;
 }
 
 QComboBox QAbstractItemView {
@@ -155,6 +247,10 @@ QRadioButton, QCheckBox {
     background: transparent;
     color: #F4F2ED;
     spacing: 10px;
+}
+
+QRadioButton:disabled, QCheckBox:disabled {
+    color: #5E5C56;
 }
 
 QRadioButton::indicator, QCheckBox::indicator {
@@ -177,19 +273,19 @@ QRadioButton::indicator:hover, QCheckBox::indicator:hover {
 }
 
 QRadioButton::indicator:checked {
-    background-color: #4E88EB;
-    border: 4px solid #242320;
-    outline: 1px solid #4E88EB;
+    border: none;
+    background: transparent;
+    image: url(/etc/calamares/branding/tinexus/radio-dark.svg);
 }
 
 QCheckBox::indicator:checked {
-    background-color: #4E88EB;
-    border: 1px solid #4E88EB;
+    border: none;
+    background: transparent;
     image: url(/etc/calamares/branding/tinexus/check-dark.svg);
 }
 
 /* ── ListViews, TreeViews, TableViews & Headers ────────────────────────────── */
-QListView, QTreeView, QTableView {
+QListView, QTreeView, QTableView, QTreeView#partitionTreeView {
     background-color: #242320;
     alternate-background-color: #201F1C;
     color: #F4F2ED;
@@ -200,9 +296,14 @@ QListView, QTreeView, QTableView {
     gridline-color: #2F2D29;
 }
 
-QListView::item, QTreeView::item, QTableView::item {
-    padding: 8px 10px;
-    border-radius: 8px;
+QListView::item {
+    padding: 7px 10px;
+    border-radius: 7px;
+}
+
+QTreeView::item, QTableView::item {
+    padding: 7px 10px;
+    border-radius: 0px;
 }
 
 QListView::item:hover, QTreeView::item:hover, QTableView::item:hover {
@@ -214,6 +315,10 @@ QListView::item:selected, QTreeView::item:selected, QTableView::item:selected {
     color: #191816;
 }
 
+QHeaderView {
+    background-color: transparent;
+}
+
 QHeaderView::section {
     background-color: #1F1E1B;
     color: #9E9B93;
@@ -222,6 +327,36 @@ QHeaderView::section {
     border-right: 1px solid #2F2D29;
     padding: 7px 10px;
     font-weight: 600;
+}
+
+QHeaderView::section:first {
+    border-top-left-radius: 8px;
+}
+
+QHeaderView::section:last {
+    border-top-right-radius: 8px;
+    border-right: none;
+}
+
+/* ── Tabs (Dialogs & Advanced Views) ───────────────────────────────────────── */
+QTabWidget::pane {
+    background-color: #242320;
+    border: 1px solid #33312D;
+    border-radius: 10px;
+    top: -1px;
+}
+
+QTabBar::tab {
+    background-color: transparent;
+    color: #9E9B93;
+    padding: 7px 14px;
+    border-bottom: 2px solid transparent;
+    margin-right: 4px;
+}
+
+QTabBar::tab:selected {
+    color: #F4F2ED;
+    border-bottom: 2px solid #4E88EB;
 }
 
 /* ── Progress Bar ──────────────────────────────────────────────────────────── */
@@ -241,12 +376,22 @@ QProgressBar::chunk {
 }
 
 /* ── Tooltips & Menus ──────────────────────────────────────────────────────── */
-QToolTip {
+QToolTip, QMenu {
     background-color: #242320;
     color: #F4F2ED;
     border: 1px solid #33312D;
-    border-radius: 6px;
+    border-radius: 8px;
     padding: 5px 8px;
+}
+
+QMenu::item {
+    padding: 6px 14px;
+    border-radius: 6px;
+}
+
+QMenu::item:selected {
+    background-color: #4E88EB;
+    color: #191816;
 }
 
 /* ── Scrollbars ────────────────────────────────────────────────────────────── */
