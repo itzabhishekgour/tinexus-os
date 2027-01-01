@@ -1852,6 +1852,16 @@ mkdir -p /newroot/dev/shm /newroot/dev/pts
 /bin/mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /newroot/run 2>/dev/null || true
 /bin/mount -t tmpfs tmpfs /newroot/tmp 2>/dev/null || true
 
+# Preserve initramfs /run/tinexus-splash/splash.pid (0700/0600) across switch_root
+# so sddm/greetd root ExecStartPre (--stop-existing) can find and stop it cleanly.
+if [ -d /run/tinexus-splash ] && [ -f /run/tinexus-splash/splash.pid ]; then
+    mkdir -m 0700 -p /newroot/run/tinexus-splash
+    cp -pf /run/tinexus-splash/splash.pid /newroot/run/tinexus-splash/splash.pid 2>/dev/null || true
+    chmod 0700 /newroot/run/tinexus-splash 2>/dev/null || true
+    chmod 0600 /newroot/run/tinexus-splash/splash.pid 2>/dev/null || true
+    log_step "STEP 8.2: Preserved /run/tinexus-splash/splash.pid across switch_root."
+fi
+
 # Preserve the mounted live medium (USB or DVD/ISO) across switch_root inside /run/live/medium
 # so Calamares unpackfs can read /run/live/medium/live/rootfs.squashfs.
 mkdir -p /newroot/run/live/medium
@@ -1908,8 +1918,10 @@ if [ ! -x "/newroot$INIT_EXEC" ]; then
 fi
 if [ "$IS_DEBUG" != "1" ]; then
     echo "0 0 0 0" > /proc/sys/kernel/printk 2>/dev/null || true
-    printf '\033[?25l\033[?1c\033[30;40m\033[2J\033[H' > /dev/tty0 2>/dev/null || true
-    printf '\033[?25l\033[?1c\033[30;40m\033[2J\033[H' > /dev/tty1 2>/dev/null || true
+    # Hide cursor only — do NOT clear tty0/tty1 with ESC[2J, which erases the splash
+    # logo and #191816 backdrop while tinexus-splash is still painting only the spinner.
+    printf '\033[?25l\033[?1c' > /dev/tty0 2>/dev/null || true
+    printf '\033[?25l\033[?1c' > /dev/tty1 2>/dev/null || true
 fi
 log_step "Executing switch_root -c /dev/console /newroot $INIT_EXEC..."
 exec switch_root -c /dev/console /newroot "$INIT_EXEC"

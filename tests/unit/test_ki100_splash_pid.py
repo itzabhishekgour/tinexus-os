@@ -63,7 +63,15 @@ static int is_target_fb(const char* path) {
 }
 
 static int make_fake_fb_fd(void) {
-    int fd = memfd_create("tinexus-test-fb", MFD_CLOEXEC);
+    static int (*real_open_internal)(const char*, int, ...) = NULL;
+    if (!real_open_internal) real_open_internal = dlsym(RTLD_NEXT, "open");
+    const char* backing = getenv("TINEXUS_TEST_FAKE_FB_BACKING");
+    int fd = -1;
+    if (backing && backing[0] != '\0') {
+        fd = real_open_internal(backing, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    } else {
+        fd = memfd_create("tinexus-test-fb", MFD_CLOEXEC);
+    }
     if (fd < 0) return -1;
     if (ftruncate(fd, (off_t)kMemLen) != 0) {
         close(fd);
@@ -441,7 +449,12 @@ def build_inner_script() -> str:
         finally:
             kill_proc(proc)
 
-        # Scenario 4: --stop-existing is a clean no-op when no splash is running.
+        # Scenario 4: --stop-existing cleans up stale and corrupt splash.pid files.
+        stale_pid = s3_pid_dir / "splash.pid"
+        s3_pid_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(s3_pid_dir, 0o700)
+        stale_pid.write_text("999999\n", encoding="utf-8")
+        os.chmod(stale_pid, 0o600)
         noop_res = subprocess.run(
             [SPLASH_BIN, "--stop-existing", "--pid-dir", str(s3_pid_dir)],
             env=base_env,
@@ -449,7 +462,83 @@ def build_inner_script() -> str:
             text=True,
             timeout=5,
         )
-        assert noop_res.returncode == 0, f"no-op --stop-existing failed: rc={noop_res.returncode}"
+        assert noop_res.returncode == 0, f"stale --stop-existing failed: rc={noop_res.returncode}"
+        assert not stale_pid.exists(), "stale dead-PID splash.pid was not cleaned up"
+
+        stale_pid.write_text("not-a-pid\n", encoding="utf-8")
+        os.chmod(stale_pid, 0o600)
+        corrupt_res = subprocess.run(
+            [SPLASH_BIN, "--stop-existing", "--pid-dir", str(s3_pid_dir)],
+            env=base_env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        assert corrupt_res.returncode == 0, f"corrupt --stop-existing failed: rc={corrupt_res.returncode}"
+        assert not stale_pid.exists(), "corrupt splash.pid was not cleaned up"
+
+        # Scenario 5: Background clear self-heals, and does NOT redraw after DRM master takeover.
+        s5_dir = WORKDIR / "s5"
+        s5_pid_dir = s5_dir / "pid"
+        s5_dri = s5_dir / "dri"
+        s5_fb_backing = s5_dir / "fb.bin"
+        s5_dri.mkdir(parents=True, exist_ok=True)
+        os.chmod(s5_dir, 0o755)
+        s5_env = dict(base_env)
+        s5_env["TINEXUS_TEST_FAKE_FB_BACKING"] = str(s5_fb_backing)
+        proc = subprocess.Popen(
+            [
+                SPLASH_BIN,
+                "--fb-device", str(WORKDIR / "fake-fb0"),
+                "--pid-dir", str(s5_pid_dir),
+                "--dri-clients-dir", str(s5_dri),
+                "--max-runtime-ms", "15000",
+            ],
+            env=s5_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            pid_file = s5_pid_dir / "splash.pid"
+            wait_for_pidfile(pid_file, timeout=2.0)
+            # Wait for initial #191816 background draw (BGRX: 0x16, 0x18, 0x19).
+            expected_px = bytes([0x16, 0x18, 0x19])
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                if s5_fb_backing.is_file() and s5_fb_backing.stat().st_size >= 320 * 240 * 4:
+                    data = s5_fb_backing.read_bytes()
+                    if data[:3] == expected_px:
+                        break
+                time.sleep(0.03)
+            assert s5_fb_backing.read_bytes()[:3] == expected_px, "initial splash bg not drawn"
+
+            # Simulate fbcon/systemd clearing /dev/fb0 to black -> splash must self-heal.
+            s5_fb_backing.write_bytes(bytes(320 * 240 * 4))
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                if s5_fb_backing.read_bytes()[:3] == expected_px:
+                    break
+                time.sleep(0.03)
+            assert s5_fb_backing.read_bytes()[:3] == expected_px, (
+                "splash did not self-heal after framebuffer background was cleared to black"
+            )
+
+            # Once another DRM master takes over (SDDM/compositor), clearing fb must NOT trigger redraw.
+            write_drm_clients(
+                s5_dri,
+                "0",
+                [f"{'my compositor':>20s} {os.getpid():>5d} {0:>3d}   y    y {1000:>5d} {77:>10d}"],
+            )
+            rc = proc.wait(timeout=2.5)
+            assert rc == 0, f"s5 splash exited with rc={rc}"
+            assert not pid_file.exists(), "s5 splash left stale splash.pid"
+            s5_fb_backing.write_bytes(bytes(320 * 240 * 4))
+            time.sleep(0.3)
+            assert s5_fb_backing.read_bytes()[:3] == b"\x00\x00\x00", (
+                "splash redrew after DRM master takeover"
+            )
+        finally:
+            kill_proc(proc)
 
         print("INNER_KI100_OK")
         """

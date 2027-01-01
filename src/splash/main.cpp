@@ -41,9 +41,20 @@ using tinexus::common::splash::render_logo_premultiplied_argb;
 using tinexus::common::splash::render_spinner_frame_over_bg;
 
 volatile sig_atomic_t g_stop_requested = 0;
+char g_active_pid_buf[4096] = {};
 
 void handle_signal(int /*sig*/) {
     g_stop_requested = 1;
+}
+
+void handle_sigbus(int /*sig*/) {
+    // Framebuffer unbind (e.g. simpledrm -> DRM driver switch) can SIGBUS on a stale mmap;
+    // unlink our PID file using async-signal-safe unlink() and exit cleanly.
+    if (g_active_pid_buf[0] != '\0') {
+        ::unlink(g_active_pid_buf);
+        g_active_pid_buf[0] = '\0';
+    }
+    ::_exit(0);
 }
 
 constexpr uint64_t kDefaultMaxRuntimeMs = 90000;
@@ -155,6 +166,9 @@ void write_pid_files(const std::string& pid_dir_override) {
         (void)written;
         ::close(fd);
         g_active_pid_path = p;
+        if (p.size() < sizeof(g_active_pid_buf)) {
+            std::memcpy(g_active_pid_buf, p.c_str(), p.size() + 1);
+        }
     }
 }
 
@@ -163,6 +177,7 @@ void remove_pid_files() {
         ::unlink(g_active_pid_path.c_str());
         g_active_pid_path.clear();
     }
+    g_active_pid_buf[0] = '\0';
 }
 
 bool is_tinexus_splash_pid(pid_t pid) {
@@ -180,7 +195,8 @@ bool is_tinexus_splash_pid(pid_t pid) {
     return name.rfind("tinexus-splash", 0) == 0;
 }
 
-bool read_owned_pid_file(const std::string& pid_path, pid_t& out_pid) {
+bool read_owned_pid_file(const std::string& pid_path, pid_t& out_pid, bool& out_corrupt_owned) {
+    out_corrupt_owned = false;
     const int fd = ::open(pid_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) {
         return false;
@@ -194,6 +210,7 @@ bool read_owned_pid_file(const std::string& pid_path, pid_t& out_pid) {
     const ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
     ::close(fd);
     if (n <= 0) {
+        out_corrupt_owned = true;
         return false;
     }
     std::string_view sv(buf, static_cast<size_t>(n));
@@ -206,6 +223,7 @@ bool read_owned_pid_file(const std::string& pid_path, pid_t& out_pid) {
     uint64_t parsed = 0;
     if (!parse_unsigned_dec(sv, parsed) || parsed <= 1 ||
         parsed > static_cast<uint64_t>(std::numeric_limits<pid_t>::max())) {
+        out_corrupt_owned = true;
         return false;
     }
     out_pid = static_cast<pid_t>(parsed);
@@ -222,24 +240,44 @@ int stop_existing_splash(const std::string& pid_dir_override) {
     }
     for (const auto& pid_path : candidates) {
         pid_t pid = 0;
-        if (!read_owned_pid_file(pid_path, pid)) {
+        bool corrupt_owned = false;
+        if (!read_owned_pid_file(pid_path, pid, corrupt_owned)) {
+            if (corrupt_owned) {
+                ::unlink(pid_path.c_str());
+            }
+            continue;
+        }
+        if (::kill(pid, 0) != 0 && errno == ESRCH) {
+            // Stale PID file from a process that already exited abnormally.
+            ::unlink(pid_path.c_str());
             continue;
         }
         if (!is_tinexus_splash_pid(pid)) {
+            // PID was reused by a different process (or died mid-check); remove stale file.
+            ::unlink(pid_path.c_str());
             continue;
         }
         if (::kill(pid, SIGTERM) != 0) {
-            if (errno == ESRCH || errno == EPERM || errno == EACCES) {
+            if (errno == ESRCH) {
+                ::unlink(pid_path.c_str());
+                continue;
+            }
+            if (errno == EPERM || errno == EACCES) {
                 continue;
             }
             return 1;
         }
         // Wait briefly for clean handover exit (splash does not clear /dev/fb0 on SIGTERM).
+        bool exited = false;
         for (int i = 0; i < 20; ++i) {
             if (::kill(pid, 0) != 0 && errno == ESRCH) {
+                exited = true;
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        if (exited) {
+            ::unlink(pid_path.c_str());
         }
     }
     return 0;
@@ -445,6 +483,8 @@ struct FramebufferTarget {
     uint32_t blue_shift{0};
     std::string fb_id;
     std::string sysfs_name;
+    dev_t rdev{0};
+    bool has_rdev{false};
 
     ~FramebufferTarget() {
         close_device();
@@ -499,6 +539,13 @@ struct FramebufferTarget {
                     std::memcpy(id_buf, finfo.id, 16);
                     fb_id = id_buf;
                     sysfs_name = read_sysfs_trimmed("/sys/class/graphics/fb0/name");
+                    struct stat fd_st {};
+                    if (::fstat(fd, &fd_st) == 0) {
+                        rdev = fd_st.st_rdev;
+                        has_rdev = true;
+                    } else {
+                        has_rdev = false;
+                    }
 
                     const size_t min_len = (static_cast<size_t>(yoffset) + static_cast<size_t>(height)) *
                                            static_cast<size_t>(line_length);
@@ -519,8 +566,14 @@ struct FramebufferTarget {
         return false;
     }
 
-    bool needs_rebind() const {
+    bool needs_rebind(const char* dev_path) const {
         if (fd < 0 || !ptr) return true;
+        if (has_rdev && dev_path) {
+            struct stat cur_st {};
+            if (::stat(dev_path, &cur_st) != 0 || cur_st.st_rdev != rdev) {
+                return true;
+            }
+        }
         struct fb_var_screeninfo vinfo {};
         struct fb_fix_screeninfo finfo {};
         if (::ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) < 0 ||
@@ -540,6 +593,36 @@ struct FramebufferTarget {
         const std::string cur_name = read_sysfs_trimmed("/sys/class/graphics/fb0/name");
         if (!cur_name.empty() && !sysfs_name.empty() && cur_name != sysfs_name) {
             return true;
+        }
+        return false;
+    }
+
+    bool bg_was_cleared() const noexcept {
+        if (!ptr || width <= 0 || height <= 0) return false;
+        const uint32_t expected = pack_pixel(kBgR, kBgG, kBgB);
+        const uint32_t rgb_mask = (bpp == 32)
+            ? ((0xFFu << red_shift) | (0xFFu << green_shift) | (0xFFu << blue_shift))
+            : 0xFFFFu;
+        const int samples[5][2] = {
+            {0, 0},
+            {width - 1, 0},
+            {0, height - 1},
+            {width - 1, height - 1},
+            {width / 2, 0},
+        };
+        for (const auto& pt : samples) {
+            const uint8_t* row = ptr + (static_cast<size_t>(pt[1]) + yoffset) * line_length;
+            if (bpp == 32) {
+                const uint32_t* px = reinterpret_cast<const uint32_t*>(row) + xoffset;
+                if ((px[pt[0]] & rgb_mask) != (expected & rgb_mask)) {
+                    return true;
+                }
+            } else {
+                const uint16_t* px = reinterpret_cast<const uint16_t*>(row) + xoffset;
+                if (px[pt[0]] != static_cast<uint16_t>(expected)) {
+                    return true;
+                }
+            }
         }
         return false;
     }
@@ -651,6 +734,10 @@ int main(int argc, char** argv) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGTERM, &sa, nullptr);
     sigaction(SIGINT, &sa, nullptr);
+    struct sigaction sa_bus {};
+    sa_bus.sa_handler = handle_sigbus;
+    sigemptyset(&sa_bus.sa_mask);
+    sigaction(SIGBUS, &sa_bus, nullptr);
 
     using Clock = std::chrono::steady_clock;
     const auto start_tp = Clock::now();
@@ -695,13 +782,16 @@ int main(int argc, char** argv) {
         }
         const float elapsed = std::chrono::duration<float>(now - start_tp).count();
 
-        if (now - last_fb_check >= std::chrono::milliseconds(200)) {
+        if (now - last_fb_check >= std::chrono::milliseconds(100)) {
             last_fb_check = now;
             if (should_handover(opts, self_pid, initial_vt, start_tp)) {
                 break;
             }
-            if (fb.needs_rebind()) {
+            if (fb.needs_rebind(opts.fb_device.c_str())) {
                 if (!fb.open_device(opts.fb_device.c_str(), 50, &opts, self_pid, initial_vt, start_tp)) {
+                    break;
+                }
+                if (should_handover(opts, self_pid, initial_vt, start_tp)) {
                     break;
                 }
                 fb.fill_bg();
@@ -709,6 +799,15 @@ int main(int argc, char** argv) {
                 draw_logo(fb, m, raw_img, raw_w, raw_h);
                 spin_buf.assign(static_cast<size_t>(m.spinner_size) * static_cast<size_t>(m.spinner_size), 0xFF000000u);
             }
+        }
+
+        if (fb.bg_was_cleared()) {
+            // Never repaint over a compositor/display manager that has taken over.
+            if (should_handover(opts, self_pid, initial_vt, start_tp)) {
+                break;
+            }
+            fb.fill_bg();
+            draw_logo(fb, m, raw_img, raw_w, raw_h);
         }
 
         const float alpha = fade_in_alpha(elapsed);
