@@ -384,7 +384,7 @@ static void registry_handle_global(void*, struct wl_registry* reg,
 static void registry_handle_global_remove(void*, struct wl_registry*, uint32_t name) {
     for (auto it = g_outputs.begin(); it != g_outputs.end(); ) {
         auto& out = it->second;
-        if (out.wl_name == name || (!out.configured && out.layer_surf)) {
+        if (out.wl_name == name) {
             if (out.layer_surf) zwlr_layer_surface_v1_destroy(out.layer_surf);
             if (out.frac_scale) wp_fractional_scale_v1_destroy(out.frac_scale);
             if (out.viewport)   wp_viewport_destroy(out.viewport);

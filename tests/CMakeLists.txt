@@ -1744,6 +1744,13 @@ if(Python3_FOUND)
         TIMEOUT 45
         SKIP_RETURN_CODE 77
     )
+    add_test(NAME integration_test_wallpaper_output_remove
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_wallpaper_output_remove.py)
+    set_tests_properties(integration_test_wallpaper_output_remove PROPERTIES
+        ENVIRONMENT "TINEXUS_WALLPAPER_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-wallpaper"
+        TIMEOUT 20
+        SKIP_RETURN_CODE 77
+    )
     add_test(NAME integration_test_comp_window_state
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_window_state.py)
     set_tests_properties(integration_test_comp_window_state PROPERTIES
