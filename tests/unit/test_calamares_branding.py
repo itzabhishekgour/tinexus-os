@@ -69,10 +69,12 @@ def main() -> None:
     if "Provides: polkit-1-auth-agent" not in deb_text:
         fail("tools/package_tinexus_debs.sh missing 'Provides: polkit-1-auth-agent'")
 
-    # 7. QComboBox dropdown selected item color must be explicit for custom delegates
+    # 7. QComboBox dropdown popup must use compact list mode and style selected items
     dark_qss = (BRAND_DIR / "stylesheet-dark.qss").read_text(encoding="utf-8")
     if "QComboBox QAbstractItemView::item:selected" not in dark_qss:
         fail("stylesheet-dark.qss missing QComboBox QAbstractItemView::item:selected rule")
+    if "combobox-popup: 0" not in dark_qss:
+        fail("stylesheet-dark.qss missing 'combobox-popup: 0' (removes white QComboBoxPrivateScroller bars)")
 
     # 8. Real calamares -D6 smoke test (if calamares binary & qml dir exist)
     calamares_bin = shutil.which("calamares")

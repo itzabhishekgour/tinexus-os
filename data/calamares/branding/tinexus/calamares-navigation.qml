@@ -16,7 +16,9 @@ Rectangle {
     implicitHeight: 72
     height: 72
 
-    readonly property bool isFinishedStep: stepRepeater.count > 0
+    readonly property bool isFinishedStep: !ViewManager.backAndNextVisible
+                                           && ViewManager.quitVisible
+                                           && stepRepeater.count > 0
                                            && ViewManager.currentStepIndex >= (stepRepeater.count - 1)
     readonly property bool showPrimaryNext: ViewManager.backAndNextVisible
     readonly property bool showPrimaryQuit: !ViewManager.backAndNextVisible && ViewManager.quitVisible

@@ -89,7 +89,6 @@ Item {
                 id: view
                 width: parent.width
                 height: 96
-                currentIndex: indicator.currentIndex
 
                 Repeater {
                     model: presentation.tips

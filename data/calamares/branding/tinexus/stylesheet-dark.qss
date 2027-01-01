@@ -181,6 +181,7 @@ QWidget#ChoicePage QRadioButton:checked {
 
 PartitionBarsView, PartitionLabelsView {
     background-color: #242320;
+    color: #F4F2ED;
     border: 1px solid #33312D;
     border-radius: 10px;
     padding: 6px;
@@ -202,6 +203,54 @@ QLineEdit, QSpinBox, QComboBox, QTextEdit, QPlainTextEdit {
 
 QComboBox {
     padding-right: 32px;
+    combobox-popup: 0;
+}
+
+QSpinBox {
+    padding-right: 28px;
+}
+
+QSpinBox::up-button, QSpinBox::down-button {
+    subcontrol-origin: border;
+    width: 24px;
+    background-color: #2B2926;
+    border-left: 1px solid #33312D;
+    border-right: 1px solid transparent;
+}
+
+QSpinBox::up-button {
+    subcontrol-position: top right;
+    top: 1px;
+    right: 1px;
+    border-top-right-radius: 9px;
+    border-bottom: 1px solid #33312D;
+}
+
+QSpinBox::down-button {
+    subcontrol-position: bottom right;
+    bottom: 1px;
+    right: 1px;
+    border-bottom-right-radius: 9px;
+}
+
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {
+    background-color: #36332F;
+}
+
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {
+    background-color: #4E88EB;
+}
+
+QSpinBox::up-arrow {
+    image: url(/etc/calamares/branding/tinexus/spin-up-dark.svg);
+    width: 10px;
+    height: 10px;
+}
+
+QSpinBox::down-arrow {
+    image: url(/etc/calamares/branding/tinexus/spin-down-dark.svg);
+    width: 10px;
+    height: 10px;
 }
 
 QLineEdit:hover, QSpinBox:hover, QComboBox:hover {
@@ -241,6 +290,18 @@ QComboBox QAbstractItemView {
     selection-background-color: #4E88EB;
     selection-color: #191816;
     outline: none;
+}
+
+QComboBoxPrivateContainer {
+    background-color: #242320;
+    border: 1px solid #33312D;
+    border-radius: 10px;
+}
+
+QComboBoxPrivateScroller {
+    background-color: #242320;
+    color: #9E9B93;
+    border: none;
 }
 
 QComboBox QAbstractItemView::item {
