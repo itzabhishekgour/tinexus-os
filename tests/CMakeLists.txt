@@ -1825,6 +1825,9 @@ if(Python3_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki100_splash_pid.py)
     add_test(NAME unit_test_ki052_rootfs_shim
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki052_rootfs_shim.py)
+    add_test(NAME unit_test_calamares_branding
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_calamares_branding.py)
+    set_tests_properties(unit_test_calamares_branding PROPERTIES SKIP_RETURN_CODE 77)
     set_tests_properties(integration_test_comp_focus_popups PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
         SKIP_RETURN_CODE 77
