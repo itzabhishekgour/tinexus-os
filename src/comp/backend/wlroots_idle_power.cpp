@@ -425,11 +425,9 @@ void WlrootsBackend::setup_switch(struct wlr_input_device* device) {
                             }
                         }
                     } else {
-                        log::info("[Power] Laptop lid closed — locking and suspending via logind");
+                        log::info("[Power] Laptop lid closed — ensuring session lock before logind suspends");
                         if (!w->backend->trigger_session_lock_if_enabled()) {
-                            log::error("[Power] Refusing lid-close suspend because compositor failed to confirm locked state");
-                        } else {
-                            request_logind_suspend();
+                            log::error("[Power] Failed to confirm locked state on lid close");
                         }
                     }
                 } else if (ev->switch_state == WLR_SWITCH_STATE_OFF) {

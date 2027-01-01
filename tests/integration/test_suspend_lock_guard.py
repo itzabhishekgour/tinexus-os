@@ -36,8 +36,15 @@ def check_source_guards(repo: Path) -> list[str]:
         errors.append("expected trigger_session_lock_if_enabled() callers to be intact")
     if "if (!self->trigger_session_lock_if_enabled())" not in idle_cpp:
         errors.append("handle_idle_timer() does not gate suspend on trigger_session_lock_if_enabled()")
-    if "if (!w->backend->trigger_session_lock_if_enabled())" not in idle_cpp:
-        errors.append("setup_switch() lid close does not gate suspend on trigger_session_lock_if_enabled()")
+    switch_idx = idle_cpp.find("void WlrootsBackend::setup_switch(")
+    if switch_idx < 0:
+        errors.append("setup_switch() not found in wlroots_idle_power.cpp")
+    else:
+        switch_body = idle_cpp[switch_idx:]
+        if "trigger_session_lock_if_enabled()" not in switch_body:
+            errors.append("setup_switch() lid close does not trigger session lock")
+        if "request_logind_suspend()" in switch_body:
+            errors.append("setup_switch() lid close still calls request_logind_suspend() (logind owns lid suspend)")
 
     sleep_cpp = (repo / "src/session/sleep_inhibitor.cpp").read_text(encoding="utf-8")
     if "bool SleepInhibitor::ensure_lock_screen_active()" not in sleep_cpp:
@@ -121,6 +128,13 @@ def check_headless_comp_ctl(comp_bin: Path) -> list[str]:
         after = send_ctl(ctl_sock, "is_locked")
         if after != "OK":
             errors.append(f"expected is_locked=OK after lock_confirm, got {after!r}")
+
+        # Even after a failed lock-client exec/respawn tick, the compositor must remain locked
+        # with its opaque black cover active.
+        time.sleep(0.5)
+        still_locked = send_ctl(ctl_sock, "is_locked")
+        if still_locked != "OK":
+            errors.append(f"expected is_locked=OK after failed lock-client start, got {still_locked!r}")
     finally:
         if comp_proc is not None and comp_proc.poll() is None:
             comp_proc.terminate()
