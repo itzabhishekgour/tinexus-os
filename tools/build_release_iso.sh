@@ -1351,16 +1351,52 @@ EOF_SOF
     rem_debs="$(find "$ROOTFS_DIR/var/cache/apt/archives" -maxdepth 1 -name '*.deb' 2>/dev/null | wc -l)"
     info "Cleaned rootfs apt archive cache (remaining .debs: $rem_debs)."
 
+    # Run all ConditionNeedsUpdate tasks at build time so Live ISO boot skips them cleanly.
+    info "Running build-time ldconfig, hwdb, journal catalog, and sysusers updates..."
+    chroot "$ROOTFS_DIR" env -i \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        /bin/bash -c '
+            set -euo pipefail
+            ldconfig
+            if command -v systemd-hwdb >/dev/null 2>&1; then
+                systemd-hwdb update
+            fi
+            if command -v journalctl >/dev/null 2>&1; then
+                journalctl --update-catalog
+            fi
+            if command -v systemd-sysusers >/dev/null 2>&1; then
+                systemd-sysusers
+            fi
+        '
+
     info "Unmounting chroot virtual filesystems..."
     umount -lf "$ROOTFS_DIR/dev/pts" 2>/dev/null || true
     umount -lf "$ROOTFS_DIR/dev" 2>/dev/null || true
     umount -lf "$ROOTFS_DIR/sys" 2>/dev/null || true
     umount -lf "$ROOTFS_DIR/proc" 2>/dev/null || true
 
-    # Run ldconfig to cache all shared libraries
-    if command -v ldconfig >/dev/null 2>&1; then
-        ldconfig -r "$ROOTFS_DIR" 2>/dev/null || true
+    # Write /etc/.updated and /var/.updated at the very end, strictly >= 1s newer than /usr mtime,
+    # so systemd ConditionNeedsUpdate units (ldconfig, hwdb, journal catalog, sysusers) are skipped
+    # on Live boot. Must stay immediately before mksquashfs after all /usr, /etc, and /var writes.
+    local usr_mtime now_epoch stamp_epoch stamp_file
+    usr_mtime="$(stat -c %Y "$ROOTFS_DIR/usr")"
+    now_epoch="$(date +%s)"
+    stamp_epoch="$((usr_mtime + 2))"
+    if [ "$now_epoch" -gt "$stamp_epoch" ]; then
+        stamp_epoch="$now_epoch"
     fi
+    for stamp_file in "$ROOTFS_DIR/etc/.updated" "$ROOTFS_DIR/var/.updated"; do
+        printf '%s\n' "# This file was created by Tinexus ISO build (mirrors systemd-update-done)." \
+                      "TIMESTAMP_NSEC=${stamp_epoch}000000000" > "$stamp_file"
+        chmod 0644 "$stamp_file"
+        touch -d "@${stamp_epoch}" "$stamp_file"
+        local actual_mtime
+        actual_mtime="$(stat -c %Y "$stamp_file")"
+        if [ "$actual_mtime" -lt "$((usr_mtime + 1))" ]; then
+            fatal "$stamp_file mtime ($actual_mtime) is not at least 1s newer than /usr ($usr_mtime)!"
+        fi
+    done
+    info "Stamped /etc/.updated and /var/.updated (stamp=$stamp_epoch, /usr=$usr_mtime)."
 
     info "Compressing rootfs with mksquashfs..."
     mkdir -p "$ISO_TREE/live"
