@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "SystemController.hpp"
 #include <common/DBusNames.hpp>
+#include <common/RestoreClient.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/dbus_power.hpp>
 #include <common/logger.hpp>
@@ -472,8 +473,10 @@ void SystemController::sessionLock() {
 
 void SystemController::sessionSuspend() {
     if (tinexus::common::dbus_power::is_lock_on_sleep_enabled()) {
-        if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
-            log::warn("[Settings] Failed to request pre-sleep lock via compositor FIFO.");
+        if (!tinexus::common::request_compositor_lock_and_confirm(1500)) {
+            log::error("[Settings] Refusing suspend because compositor failed to confirm locked state.");
+            emit toastRequested(QStringLiteral("Suspend cancelled: could not lock screen"), true);
+            return;
         }
         QThread::msleep(200);
     }

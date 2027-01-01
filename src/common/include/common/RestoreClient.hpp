@@ -73,14 +73,12 @@ inline bool should_restore_existing_window(std::string_view app_or_desktop_id,
 }
 
 /**
- * @brief Synchronously asks tinexus-comp over comp-ctl.sock to restore and focus
- *        an existing window matching @p app_id (exact app_id / StartupWMClass).
- *
- * Returns true ONLY if the compositor replies "OK". On any miss, socket error,
- * invalid ownership, or timeout, returns false so the caller falls back to spawn.
+ * @brief Sends a single line command over comp-ctl.sock and returns true iff
+ *        the compositor replies "OK". Fails closed on missing socket, invalid
+ *        ownership, error, or timeout.
  */
-inline bool try_restore_app_via_compositor(std::string_view app_id, int timeout_ms = 150) noexcept {
-    if (!is_valid_ctl_app_id(app_id) || timeout_ms <= 0) {
+inline bool send_comp_ctl_command(std::string_view cmd_line, int timeout_ms = 150) noexcept {
+    if (cmd_line.empty() || timeout_ms <= 0) {
         return false;
     }
     const std::string sock_path = RuntimePaths::get_comp_ctl_socket_path();
@@ -131,10 +129,11 @@ inline bool try_restore_app_via_compositor(std::string_view app_id, int timeout_
     }
 
     std::string req;
-    req.reserve(app_id.size() + 9);
-    req.append("restore ");
-    req.append(app_id);
-    req.push_back('\n');
+    req.reserve(cmd_line.size() + 1);
+    req.append(cmd_line);
+    if (req.back() != '\n') {
+        req.push_back('\n');
+    }
 
     size_t sent = 0;
     while (sent < req.size()) {
@@ -199,6 +198,33 @@ inline bool try_restore_app_via_compositor(std::string_view app_id, int timeout_
     ::close(fd);
     resp[got] = '\0';
     return std::strncmp(resp, "OK\n", 3) == 0 || std::strcmp(resp, "OK") == 0;
+}
+
+/**
+ * @brief Synchronously asks tinexus-comp over comp-ctl.sock to lock the session
+ *        and returns true ONLY once the compositor confirms it is locked
+ *        (either lock UI active or fail-closed cover raised).
+ */
+inline bool request_compositor_lock_and_confirm(int timeout_ms = 1500) noexcept {
+    return send_comp_ctl_command("lock_confirm", timeout_ms);
+}
+
+/**
+ * @brief Synchronously asks tinexus-comp over comp-ctl.sock to restore and focus
+ *        an existing window matching @p app_id (exact app_id / StartupWMClass).
+ *
+ * Returns true ONLY if the compositor replies "OK". On any miss, socket error,
+ * invalid ownership, or timeout, returns false so the caller falls back to spawn.
+ */
+inline bool try_restore_app_via_compositor(std::string_view app_id, int timeout_ms = 150) noexcept {
+    if (!is_valid_ctl_app_id(app_id) || timeout_ms <= 0) {
+        return false;
+    }
+    std::string req;
+    req.reserve(app_id.size() + 8);
+    req.append("restore ");
+    req.append(app_id);
+    return send_comp_ctl_command(req, timeout_ms);
 }
 
 /**

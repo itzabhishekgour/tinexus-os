@@ -1213,7 +1213,7 @@ private:
 
     static bool is_system_on_battery() noexcept;
 
-    void trigger_session_lock_if_enabled() noexcept;
+    bool trigger_session_lock_if_enabled() noexcept;
 
     static bool request_logind_suspend() noexcept;
 

@@ -280,10 +280,13 @@ bool WlrootsBackend::is_system_on_battery() noexcept {
         }
     }
 
-void WlrootsBackend::trigger_session_lock_if_enabled() noexcept {
-        if (!m_lock_on_sleep || m_greeter_mode || is_locked()) return;
+bool WlrootsBackend::trigger_session_lock_if_enabled() noexcept {
+        if (!m_lock_on_sleep || m_greeter_mode || is_locked()) {
+            return true;
+        }
         log::info("[Power] Locking session before blank/sleep");
         request_lock();
+        return is_locked();
     }
 
 bool WlrootsBackend::request_logind_suspend() noexcept {
@@ -306,7 +309,12 @@ bool WlrootsBackend::request_logind_suspend() noexcept {
             0);
         const bool ok = (r >= 0);
         if (!ok) {
-            log::warn("[Power] logind Suspend failed: {}", err.message ? err.message : std::strerror(-r));
+            if (err.name && std::strcmp(err.name, "org.freedesktop.login1.OperationInProgress") == 0) {
+                log::debug("[Power] logind Suspend already in progress: {}",
+                           err.message ? err.message : std::strerror(-r));
+            } else {
+                log::warn("[Power] logind Suspend failed: {}", err.message ? err.message : std::strerror(-r));
+            }
         }
         sd_bus_error_free(&err);
         if (reply) sd_bus_message_unref(reply);
@@ -368,8 +376,12 @@ int WlrootsBackend::handle_idle_timer(void* data) {
             log::info("[Power] Idle {}s >= {}s — requesting logind Suspend",
                       static_cast<int>(idle_sec), static_cast<int>(sleep_sec));
             self->m_sleep_triggered = true;
-            self->trigger_session_lock_if_enabled();
-            request_logind_suspend();
+            if (!self->trigger_session_lock_if_enabled()) {
+                log::error("[Power] Refusing idle suspend because compositor failed to confirm locked state");
+                self->m_sleep_triggered = false;
+            } else {
+                request_logind_suspend();
+            }
         }
 
         if (self->m_idle_timer) {
@@ -414,8 +426,11 @@ void WlrootsBackend::setup_switch(struct wlr_input_device* device) {
                         }
                     } else {
                         log::info("[Power] Laptop lid closed — locking and suspending via logind");
-                        w->backend->trigger_session_lock_if_enabled();
-                        request_logind_suspend();
+                        if (!w->backend->trigger_session_lock_if_enabled()) {
+                            log::error("[Power] Refusing lid-close suspend because compositor failed to confirm locked state");
+                        } else {
+                            request_logind_suspend();
+                        }
                     }
                 } else if (ev->switch_state == WLR_SWITCH_STATE_OFF) {
                     log::info("[Power] Laptop lid opened — waking outputs");

@@ -33,7 +33,7 @@ private:
     void run_loop();
     void acquire_delay_inhibitor(sd_bus* bus);
     void release_delay_inhibitor();
-    void ensure_lock_screen_active();
+    bool ensure_lock_screen_active();
     bool is_lock_on_sleep_enabled() const;
 
     std::filesystem::path m_runtime_dir;

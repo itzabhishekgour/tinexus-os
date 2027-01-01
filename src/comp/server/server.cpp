@@ -345,10 +345,17 @@ int TinexusServer::handle_ctl_client(int fd, uint32_t mask, void* data) {
     }
 
     bool ok = false;
-    if (self->m_backend && line.starts_with("restore ")) {
-        const std::string app_id = line.substr(8);
-        if (tinexus::common::is_valid_ctl_app_id(app_id)) {
-            ok = self->m_backend->restore_window_by_app_id(app_id);
+    if (self->m_backend) {
+        if (line.starts_with("restore ")) {
+            const std::string app_id = line.substr(8);
+            if (tinexus::common::is_valid_ctl_app_id(app_id)) {
+                ok = self->m_backend->restore_window_by_app_id(app_id);
+            }
+        } else if (line == "lock_confirm") {
+            (void)self->m_backend->request_lock();
+            ok = self->m_backend->is_locked();
+        } else if (line == "is_locked") {
+            ok = self->m_backend->is_locked();
         }
     }
     const char* reply = ok ? "OK\n" : "MISS\n";

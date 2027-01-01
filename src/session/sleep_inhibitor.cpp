@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "session/sleep_inhibitor.hpp"
+#include "common/RestoreClient.hpp"
 #include "common/RuntimePaths.hpp"
 #include "common/dbus_power.hpp"
 #include "common/logger.hpp"
@@ -129,34 +130,38 @@ void SleepInhibitor::release_delay_inhibitor() {
     }
 }
 
-void SleepInhibitor::ensure_lock_screen_active() {
+bool SleepInhibitor::ensure_lock_screen_active() {
     if (is_tinexus_lock_held(m_runtime_dir)) {
         log::info("[SleepInhibitor] tinexus-lock is already active.");
-        return;
+        return true;
     }
 
-    log::info("[SleepInhibitor] Requesting lock screen via compositor FIFO prior to suspend...");
-    if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
-        log::error("[SleepInhibitor] Failed to send lock request to compositor FIFO.");
-        return;
-    }
-
-    // Wait up to 1500 ms for the compositor-managed lock screen to acquire its lock file and map
-    for (int i = 0; i < 60; ++i) {
-        if (is_tinexus_lock_held(m_runtime_dir)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-            return;
+    log::info("[SleepInhibitor] Requesting confirmed lock state via compositor control socket prior to suspend...");
+    if (tinexus::common::request_compositor_lock_and_confirm(1500)) {
+        for (int i = 0; i < 20; ++i) {
+            if (is_tinexus_lock_held(m_runtime_dir)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        return true;
     }
-    log::warn("[SleepInhibitor] Timed out waiting for compositor-managed lock screen startup prior to suspend.");
+
+    if (is_tinexus_lock_held(m_runtime_dir)) {
+        return true;
+    }
+
+    log::error("[SleepInhibitor] Compositor failed to confirm locked state (UI or fail-closed cover).");
+    return false;
 }
 
 void SleepInhibitor::handle_prepare_for_sleep(bool suspending) {
     if (suspending) {
         log::info("[SleepInhibitor] Received PrepareForSleep(true).");
-        if (is_lock_on_sleep_enabled()) {
-            ensure_lock_screen_active();
+        if (is_lock_on_sleep_enabled() && !ensure_lock_screen_active()) {
+            log::error("[SleepInhibitor] Retaining sleep delay inhibitor because compositor did not confirm lock.");
+            return;
         }
         release_delay_inhibitor();
     } else {

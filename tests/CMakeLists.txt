@@ -1602,6 +1602,16 @@ if(Qt6_FOUND AND Qt6Qml_FOUND)
         tinexus_sanitizers
     )
     add_test(NAME unit_test_serviced_sigchld_loop COMMAND unit_test_serviced_sigchld_loop)
+
+    add_executable(unit_test_comp_ctl_lock_confirm
+        unit/test_comp_ctl_lock_confirm.cpp
+    )
+    target_link_libraries(unit_test_comp_ctl_lock_confirm PRIVATE
+        tinexus_common
+        tinexus_warnings
+        tinexus_sanitizers
+    )
+    add_test(NAME unit_test_comp_ctl_lock_confirm COMMAND unit_test_comp_ctl_lock_confirm)
 endif()
 
 if(Qt6_FOUND AND Qt6Gui_FOUND AND Qt6Quick_FOUND)
@@ -1715,6 +1725,13 @@ if(Python3_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_focus_popups.py)
     add_test(NAME unit_test_serviced_sigchld
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_serviced_sigchld.py)
+    add_test(NAME integration_test_suspend_lock_guard
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_suspend_lock_guard.py
+                     $<TARGET_FILE:tinexus-comp>)
+    set_tests_properties(integration_test_suspend_lock_guard PROPERTIES
+        TIMEOUT 60
+        SKIP_RETURN_CODE 77
+    )
     set_tests_properties(integration_test_comp_focus_popups PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
         SKIP_RETURN_CODE 77
