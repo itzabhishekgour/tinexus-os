@@ -1462,6 +1462,8 @@ private:
     static void handle_output_mgr_apply(struct wl_listener* listener, void* data);
 
     bool apply_profile_immediate(const DisplayLayoutProfile& prof, std::string* err_out = nullptr) noexcept;
+    void fill_missing_entry_geometry(OutputProfileEntry& e, const struct wlr_output* o) const noexcept;
+    bool enforce_non_overlapping_extend_outputs(bool sync_windows = true) noexcept;
 
     static int handle_display_revert_timer(void* data);
 

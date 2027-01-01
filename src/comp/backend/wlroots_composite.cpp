@@ -1203,6 +1203,9 @@ void WlrootsBackend::on_output_config_applied(struct wlr_output* output, uint8_t
                 }
             }
         }
+        if (m_projection_mode == 0) {
+            enforce_non_overlapping_extend_outputs(true);
+        }
         update_background_fill();
         ensure_splash_curtains();
         update_lock_cover_geometry();

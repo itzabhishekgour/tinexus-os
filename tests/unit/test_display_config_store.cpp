@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/output/display_config_store.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -290,6 +291,92 @@ int main() {
         CHECK(!start_store.should_start_output_disabled("id:gamma", "out-c", {a}));
         // Saved enabled output -> never disabled.
         CHECK(!start_store.should_start_output_disabled(a.id, a.connector, {b}));
+    }
+
+    // 10. resolve_non_overlapping_extend_layout(): universal nearest-edge snap.
+    {
+        auto overlaps = [](const OutputProfileEntry& a, const OutputProfileEntry& b) {
+            auto lsize = [](const OutputProfileEntry& e) {
+                const double sc = static_cast<double>(std::clamp(e.scale, 0.5f, 4.0f));
+                int32_t lw = static_cast<int32_t>(std::lround(static_cast<double>(e.width) / sc));
+                int32_t lh = static_cast<int32_t>(std::lround(static_cast<double>(e.height) / sc));
+                if ((e.transform % 2) == 1) std::swap(lw, lh);
+                return std::pair<int32_t, int32_t>{lw, lh};
+            };
+            const auto [aw, ah] = lsize(a);
+            const auto [bw, bh] = lsize(b);
+            return a.x < b.x + bw && a.x + aw > b.x && a.y < b.y + bh && a.y + ah > b.y;
+        };
+
+        // Exact x=-1197 overlap: 1366x768 left of 1920x1080 primary snaps to -1366,0 (169px shift).
+        std::vector<OutputProfileEntry> left_ov = {
+            {"id:p", "out-p", true, true, 0, 0, 1920, 1080, 60000, 1.0f, 0, false, ""},
+            {"id:s", "out-s", true, false, -1197, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+        };
+        CHECK(DisplayConfigStore::resolve_non_overlapping_extend_layout(left_ov));
+        CHECK(left_ov[0].x == 0 && left_ov[0].y == 0);
+        CHECK(left_ov[1].x == -1366 && left_ov[1].y == 0);
+        CHECK(!overlaps(left_ov[0], left_ov[1]));
+
+        // Right-side overlap snaps flush right.
+        std::vector<OutputProfileEntry> right_ov = {
+            {"id:p", "out-p", true, true, 0, 0, 1920, 1080, 60000, 1.0f, 0, false, ""},
+            {"id:s", "out-s", true, false, 1500, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+        };
+        CHECK(DisplayConfigStore::resolve_non_overlapping_extend_layout(right_ov));
+        CHECK(right_ov[1].x == 1920 && right_ov[1].y == 0);
+
+        // Top/bottom overlap snaps vertically when that is nearest.
+        std::vector<OutputProfileEntry> top_ov = {
+            {"id:p", "out-p", true, true, 0, 0, 1920, 1080, 60000, 1.0f, 0, false, ""},
+            {"id:s", "out-s", true, false, 300, -700, 1366, 768, 60000, 1.0f, 0, false, ""},
+        };
+        CHECK(DisplayConfigStore::resolve_non_overlapping_extend_layout(top_ov));
+        CHECK(top_ov[1].x == 300 && top_ov[1].y == -768);
+
+        // Scale + 90-degree transform: 2000x1000 @2x rotated 90deg -> logical 500x1000.
+        std::vector<OutputProfileEntry> rot_ov = {
+            {"id:p", "out-p", true, true, 0, 0, 1920, 1080, 60000, 1.0f, 0, false, ""},
+            {"id:s", "out-s", true, false, -400, 0, 2000, 1000, 60000, 2.0f, 1, false, ""},
+        };
+        CHECK(DisplayConfigStore::resolve_non_overlapping_extend_layout(rot_ov));
+        CHECK(rot_ov[1].x == -500 && rot_ov[1].y == 0);
+        CHECK(!overlaps(rot_ov[0], rot_ov[1]));
+
+        // Exact (0,0) origin collision snaps right of primary.
+        std::vector<OutputProfileEntry> same_origin = {
+            {"id:p", "out-p", true, true, 0, 0, 1920, 1080, 60000, 1.0f, 0, false, ""},
+            {"id:s", "out-s", true, false, 0, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+        };
+        CHECK(DisplayConfigStore::resolve_non_overlapping_extend_layout(same_origin));
+        CHECK(same_origin[1].x == 1920 && same_origin[1].y == 0);
+
+        // 3-output layout: valid second output stays untouched, third overlapping output snaps cleanly.
+        std::vector<OutputProfileEntry> three = {
+            {"id:a", "out-a", true, true, 0, 0, 1920, 1080, 60000, 1.0f, 0, false, ""},
+            {"id:b", "out-b", true, false, 1920, 0, 1280, 720, 60000, 1.0f, 0, false, ""},
+            {"id:c", "out-c", true, false, 3000, 0, 1280, 720, 60000, 1.0f, 0, false, ""},
+        };
+        CHECK(DisplayConfigStore::resolve_non_overlapping_extend_layout(three));
+        CHECK(three[0].x == 0 && three[1].x == 1920);
+        CHECK(!overlaps(three[0], three[1]) && !overlaps(three[0], three[2]) && !overlaps(three[1], three[2]));
+        CHECK(three[2].x == 3200 && three[2].y == 0);
+
+        // Mirror entries and disabled entries are ignored.
+        std::vector<OutputProfileEntry> mir_and_off = {
+            {"id:p", "out-p", true, true, 0, 0, 1920, 1080, 60000, 1.0f, 0, false, ""},
+            {"id:m", "out-m", true, false, 0, 0, 1366, 768, 60000, 1.0f, 0, false, "id:p"},
+            {"id:d", "out-d", false, false, 0, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+        };
+        CHECK(!DisplayConfigStore::resolve_non_overlapping_extend_layout(mir_and_off));
+        CHECK(mir_and_off[1].x == 0 && mir_and_off[2].x == 0);
+
+        // Already non-overlapping layout is a no-op.
+        std::vector<OutputProfileEntry> clean = {
+            {"id:p", "out-p", true, true, 0, 0, 1920, 1080, 60000, 1.0f, 0, false, ""},
+            {"id:s", "out-s", true, false, -1366, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+        };
+        CHECK(!DisplayConfigStore::resolve_non_overlapping_extend_layout(clean));
     }
 
     std::filesystem::remove_all(dir, ec);

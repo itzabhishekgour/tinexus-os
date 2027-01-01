@@ -256,6 +256,168 @@ void DisplayConfigStore::ensure_safe_layout(std::vector<OutputProfileEntry>& ent
     }
 }
 
+bool DisplayConfigStore::resolve_non_overlapping_extend_layout(
+    std::vector<OutputProfileEntry>& entries) noexcept {
+    struct Box {
+        int32_t x{0};
+        int32_t y{0};
+        int32_t w{0};
+        int32_t h{0};
+    };
+
+    auto logical_size = [](const OutputProfileEntry& e) -> std::pair<int32_t, int32_t> {
+        if (e.width <= 0 || e.height <= 0) {
+            return {0, 0};
+        }
+        const double sc = static_cast<double>(std::clamp(e.scale > 0.0f ? e.scale : 1.0f, 0.5f, 4.0f));
+        int32_t lw = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(e.width) / sc)));
+        int32_t lh = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(e.height) / sc)));
+        if ((e.transform % 2) == 1) {
+            std::swap(lw, lh);
+        }
+        return {lw, lh};
+    };
+
+    auto overlaps = [](const Box& a, const Box& b) noexcept {
+        return a.x < b.x + b.w && a.x + a.w > b.x &&
+               a.y < b.y + b.h && a.y + a.h > b.y;
+    };
+
+    // Collect enabled, non-mirrored entries with known dimensions.
+    std::vector<size_t> active;
+    active.reserve(entries.size());
+    size_t primary_pos = 0;
+    bool found_primary = false;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto& e = entries[i];
+        if (!e.enabled || !e.mirror_of.empty()) {
+            continue;
+        }
+        const auto [lw, lh] = logical_size(e);
+        if (lw <= 0 || lh <= 0) {
+            continue;
+        }
+        if (!found_primary && e.primary) {
+            primary_pos = active.size();
+            found_primary = true;
+        }
+        active.push_back(i);
+    }
+    if (active.size() < 2) {
+        return false;
+    }
+
+    // Anchor primary (or first enabled) output first so it stays stationary.
+    std::swap(active[0], active[primary_pos]);
+
+    std::vector<Box> placed;
+    placed.reserve(active.size());
+    bool any_moved = false;
+
+    const auto& anchor_e = entries[active[0]];
+    const auto [aw, ah] = logical_size(anchor_e);
+    placed.push_back(Box{anchor_e.x, anchor_e.y, aw, ah});
+
+    // Pass 1: Keep already non-overlapping entries where the user placed them.
+    std::vector<size_t> pending_overlap;
+    for (size_t k = 1; k < active.size(); ++k) {
+        const size_t idx = active[k];
+        const auto& e = entries[idx];
+        const auto [w, h] = logical_size(e);
+        const Box cur{e.x, e.y, w, h};
+        bool collides = false;
+        for (const auto& b : placed) {
+            if (overlaps(cur, b)) {
+                collides = true;
+                break;
+            }
+        }
+        if (!collides) {
+            placed.push_back(cur);
+        } else {
+            pending_overlap.push_back(idx);
+        }
+    }
+
+    // Pass 2: Snap every overlapping entry to the nearest non-overlapping adjacent edge.
+    for (size_t idx : pending_overlap) {
+        auto& e = entries[idx];
+        const auto [w, h] = logical_size(e);
+        const Box cur{e.x, e.y, w, h};
+
+        bool exact_origin_collision = false;
+        for (const auto& b : placed) {
+            if (cur.x == b.x && cur.y == b.y) {
+                exact_origin_collision = true;
+                break;
+            }
+        }
+
+        bool found = false;
+        int32_t best_x = cur.x;
+        int32_t best_y = cur.y;
+        double best_dist2 = 0.0;
+        int32_t best_dy = 0;
+
+        auto consider = [&](int32_t cx, int32_t cy) {
+            const Box cand{cx, cy, w, h};
+            for (const auto& b : placed) {
+                if (overlaps(cand, b)) {
+                    return;
+                }
+            }
+            const double dx = static_cast<double>(cx) - static_cast<double>(cur.x);
+            const double dy = static_cast<double>(cy) - static_cast<double>(cur.y);
+            const double dist2 = dx * dx + dy * dy;
+            const int32_t ady = std::abs(cy - cur.y);
+            if (!found ||
+                dist2 < best_dist2 ||
+                (dist2 == best_dist2 && (ady < best_dy ||
+                                         (ady == best_dy && (cx < best_x || (cx == best_x && cy < best_y)))))) {
+                found = true;
+                best_x = cx;
+                best_y = cy;
+                best_dist2 = dist2;
+                best_dy = ady;
+            }
+        };
+
+        if (exact_origin_collision) {
+            // Identical origin stacked at (b.x, b.y): prefer horizontal right edge flush with the box.
+            for (const auto& b : placed) {
+                if (cur.x == b.x && cur.y == b.y) {
+                    consider(b.x + b.w, b.y);
+                }
+            }
+        }
+        if (!found) {
+            for (const auto& b : placed) {
+                consider(b.x - w, cur.y);
+                consider(b.x + b.w, cur.y);
+                consider(cur.x, b.y - h);
+                consider(cur.x, b.y + b.h);
+                consider(b.x - w, b.y);
+                consider(b.x + b.w, b.y);
+                consider(b.x, b.y - h);
+                consider(b.x, b.y + b.h);
+            }
+        }
+
+        if (found) {
+            if (e.x != best_x || e.y != best_y) {
+                e.x = best_x;
+                e.y = best_y;
+                any_moved = true;
+            }
+            placed.push_back(Box{best_x, best_y, w, h});
+        } else {
+            placed.push_back(cur);
+        }
+    }
+
+    return any_moved;
+}
+
 void DisplayConfigStore::normalize_profile_projection(DisplayLayoutProfile& profile) noexcept {
     using tinexus::ipcd::protocol::DisplayProjectionMode;
     bool was_legacy_builtin = false;

@@ -372,25 +372,29 @@ void WlrootsBackend::finish_apply_display_config(struct wlr_output* target,
                     }
                 }
 
-                if (m_projection_mode == 0 && !m_has_custom_positions && m_outputs.size() >= 2) {
-                    int32_t next_x = 0;
-                    for (const auto& op : m_outputs) {
-                        struct wlr_output* o = op ? op->get_wlr_output() : nullptr;
-                        if (o && o->enabled && is_builtin_connector(o)) {
-                            int32_t lw = 0, lh = 0;
-                            wlr_output_effective_resolution(o, &lw, &lh);
-                            layout_attach_output_at(o, next_x, 0);
-                            next_x += lw > 0 ? lw : 1920;
+                if (m_projection_mode == 0 && m_outputs.size() >= 2) {
+                    if (!m_has_custom_positions) {
+                        int32_t next_x = 0;
+                        for (const auto& op : m_outputs) {
+                            struct wlr_output* o = op ? op->get_wlr_output() : nullptr;
+                            if (o && o->enabled && is_builtin_connector(o)) {
+                                int32_t lw = 0, lh = 0;
+                                wlr_output_effective_resolution(o, &lw, &lh);
+                                layout_attach_output_at(o, next_x, 0);
+                                next_x += lw > 0 ? lw : 1920;
+                            }
                         }
-                    }
-                    for (const auto& op : m_outputs) {
-                        struct wlr_output* o = op ? op->get_wlr_output() : nullptr;
-                        if (o && o->enabled && !is_builtin_connector(o)) {
-                            int32_t lw = 0, lh = 0;
-                            wlr_output_effective_resolution(o, &lw, &lh);
-                            layout_attach_output_at(o, next_x, 0);
-                            next_x += lw > 0 ? lw : 1920;
+                        for (const auto& op : m_outputs) {
+                            struct wlr_output* o = op ? op->get_wlr_output() : nullptr;
+                            if (o && o->enabled && !is_builtin_connector(o)) {
+                                int32_t lw = 0, lh = 0;
+                                wlr_output_effective_resolution(o, &lw, &lh);
+                                layout_attach_output_at(o, next_x, 0);
+                                next_x += lw > 0 ? lw : 1920;
+                            }
                         }
+                    } else {
+                        enforce_non_overlapping_extend_outputs(true);
                     }
                 }
 
@@ -888,6 +892,100 @@ void WlrootsBackend::sync_windows_after_layout_change(
         }
     }
 
+void WlrootsBackend::fill_missing_entry_geometry(OutputProfileEntry& e,
+                                                 const struct wlr_output* o) const noexcept {
+        if (!o) return;
+        if (e.width <= 0 || e.height <= 0) {
+            if (o->current_mode && o->current_mode->width > 0 && o->current_mode->height > 0) {
+                e.width = o->current_mode->width;
+                e.height = o->current_mode->height;
+            } else if (o->width > 0 && o->height > 0) {
+                e.width = o->width;
+                e.height = o->height;
+            } else if (struct wlr_output_mode* pref = wlr_output_preferred_mode(const_cast<struct wlr_output*>(o))) {
+                e.width = pref->width;
+                e.height = pref->height;
+            }
+        }
+        if (e.scale < 0.5f || e.scale > 4.0f) {
+            e.scale = (o->scale >= 0.5f && o->scale <= 4.0f) ? o->scale : 1.0f;
+        }
+    }
+
+bool WlrootsBackend::enforce_non_overlapping_extend_outputs(bool sync_windows) noexcept {
+        if (!m_output_layout ||
+            m_projection_mode != static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend) ||
+            m_outputs.size() < 2) {
+            return false;
+        }
+        struct wlr_output* primary = get_primary_output();
+        std::vector<OutputProfileEntry> entries;
+        std::vector<TinexusOutput*> wrappers;
+        entries.reserve(m_outputs.size());
+        wrappers.reserve(m_outputs.size());
+
+        for (const auto& op : m_outputs) {
+            if (!op || !op->get_wlr_output()) continue;
+            struct wlr_output* o = op->get_wlr_output();
+            if (!o->enabled || op->mirror_source() != nullptr) continue;
+            if (!wlr_output_layout_get(m_output_layout, o)) continue;
+            struct wlr_box box{};
+            wlr_output_layout_get_box(m_output_layout, o, &box);
+            int32_t eff_w = 0, eff_h = 0;
+            wlr_output_effective_resolution(o, &eff_w, &eff_h);
+            if (eff_w <= 0 || eff_h <= 0) {
+                eff_w = box.width;
+                eff_h = box.height;
+            }
+            if (eff_w <= 0 || eff_h <= 0) continue;
+            OutputProfileEntry e{};
+            e.connector = o->name ? o->name : "";
+            e.enabled = true;
+            e.primary = (o == primary);
+            e.x = box.x;
+            e.y = box.y;
+            // Already effective logical dimensions; avoid double-scaling or double-rotating.
+            e.width = eff_w;
+            e.height = eff_h;
+            e.scale = 1.0f;
+            e.transform = 0;
+            entries.push_back(std::move(e));
+            wrappers.push_back(op.get());
+        }
+        if (entries.size() < 2) {
+            return false;
+        }
+
+        const std::vector<OutputProfileEntry> before = entries;
+        if (!DisplayConfigStore::resolve_non_overlapping_extend_layout(entries)) {
+            return false;
+        }
+
+        const auto old_boxes = snapshot_output_boxes();
+        bool moved_any = false;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            if (entries[i].x == before[i].x && entries[i].y == before[i].y) {
+                continue;
+            }
+            struct wlr_output* o = wrappers[i]->get_wlr_output();
+            log::info("[DisplayLayout] Snapped overlapping Extend output '{}' from ({}, {}) to ({}, {})",
+                      entries[i].connector, before[i].x, before[i].y, entries[i].x, entries[i].y);
+            layout_attach_output_at(o, entries[i].x, entries[i].y);
+            wrappers[i]->invalidate_backdrop_cache();
+            moved_any = true;
+        }
+        if (moved_any && sync_windows) {
+            sync_windows_after_layout_change(old_boxes, primary, false, nullptr);
+            update_background_fill();
+            update_workspace_viewport();
+            update_lock_cover_geometry();
+            publish_display_telemetry();
+            mark_all_outputs_overlay_dirty(true);
+            schedule_all_outputs_frame();
+        }
+        return moved_any;
+    }
+
 bool WlrootsBackend::apply_profile_immediate(const DisplayLayoutProfile& prof, std::string* err_out) noexcept {
         if (!m_output_layout || m_outputs.empty()) {
             if (err_out) *err_out = "No active outputs";
@@ -909,6 +1007,24 @@ bool WlrootsBackend::apply_profile_immediate(const DisplayLayoutProfile& prof, s
             }
         }
         m_has_custom_positions = true;
+
+        // Enforce non-overlapping Extend positions before applying any layout.
+        if (m_projection_mode == static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend)) {
+            for (auto& e : entries) {
+                if (TinexusOutput* w = find_output_wrapper(e.connector)) {
+                    fill_missing_entry_geometry(e, w->get_wlr_output());
+                }
+            }
+            const auto before = entries;
+            if (DisplayConfigStore::resolve_non_overlapping_extend_layout(entries)) {
+                for (size_t i = 0; i < entries.size(); ++i) {
+                    if (entries[i].x != before[i].x || entries[i].y != before[i].y) {
+                        log::info("[DisplayLayout] Snapped overlapping Extend profile output '{}' from ({}, {}) to ({}, {})",
+                                  entries[i].connector, before[i].x, before[i].y, entries[i].x, entries[i].y);
+                    }
+                }
+            }
+        }
 
         std::string new_primary;
         for (const auto& e : entries) {
@@ -1063,6 +1179,14 @@ bool WlrootsBackend::apply_display_layout(const tinexus::ipcd::protocol::Display
         }
         next.profile_key = DisplayConfigStore::make_profile_key(std::move(ids));
         DisplayConfigStore::ensure_safe_layout(next.entries);
+        if (next.projection_mode == static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend)) {
+            for (auto& e : next.entries) {
+                if (TinexusOutput* w = find_output_wrapper(e.connector)) {
+                    fill_missing_entry_geometry(e, w->get_wlr_output());
+                }
+            }
+            DisplayConfigStore::resolve_non_overlapping_extend_layout(next.entries);
+        }
 
         std::string err;
         if (!apply_profile_immediate(next, &err)) {
@@ -1829,6 +1953,9 @@ void WlrootsBackend::handle_new_output(struct wl_listener* listener, void* data)
             if (self->m_outputs.size() >= 2 && self->m_projection_mode != 0) {
                 self->apply_display_projection(self->m_projection_mode, self->m_projection_external);
                 return;
+            }
+            if (self->m_outputs.size() >= 2 && self->m_projection_mode == 0) {
+                self->enforce_non_overlapping_extend_outputs(true);
             }
             self->update_background_fill();
             self->update_workspace_viewport();

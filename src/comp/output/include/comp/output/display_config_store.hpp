@@ -67,6 +67,11 @@ public:
     // Enforces: at least one entry enabled, and exactly one enabled entry marked primary.
     static void ensure_safe_layout(std::vector<OutputProfileEntry>& entries) noexcept;
 
+    // Enforces non-overlapping logical boxes among enabled, non-mirrored entries in Extend mode.
+    // Anchors the primary output (or first enabled output) and snaps any overlapping output to the
+    // nearest non-overlapping adjacent edge. Returns true if any entry position was adjusted.
+    static bool resolve_non_overlapping_extend_layout(std::vector<OutputProfileEntry>& entries) noexcept;
+
     // Normalizes projection_mode to the canonical DisplayProjectionMode (0=Extend, 1=Mirror, 2=Single),
     // migrating legacy value 3 (BuiltInOnly) to Single with the built-in/primary entry enabled, and
     // ensuring at least one output remains enabled.
