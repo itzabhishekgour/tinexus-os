@@ -21,13 +21,13 @@ Item {
             Accessible.ignored: true
         }
 
-        // Translucent vertical scrim so foreground screenshots and text keep crisp contrast
+        // Translucent vertical scrim for crisp contrast across the entire liquid-glass backdrop
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(0.04, 0.05, 0.07, 0.36) }
-                GradientStop { position: 0.55; color: Qt.rgba(0.04, 0.05, 0.07, 0.54) }
-                GradientStop { position: 1.0; color: Qt.rgba(0.04, 0.05, 0.07, 0.80) }
+                GradientStop { position: 0.0; color: Qt.rgba(0.04, 0.05, 0.07, 0.34) }
+                GradientStop { position: 0.52; color: Qt.rgba(0.04, 0.05, 0.07, 0.52) }
+                GradientStop { position: 1.0; color: Qt.rgba(0.04, 0.05, 0.07, 0.78) }
             }
         }
 
@@ -41,14 +41,14 @@ Item {
                 Rectangle {
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 96, 560)
-                    height: welcomeCol.implicitHeight + 56
-                    radius: 18
-                    color: Qt.rgba(0.07, 0.07, 0.09, 0.58)
+                    height: slide1Col.implicitHeight + 60
+                    radius: 20
+                    color: Qt.rgba(0.07, 0.07, 0.09, 0.54)
                     border.width: 1
                     border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
 
                     Column {
-                        id: welcomeCol
+                        id: slide1Col
                         anchors.centerIn: parent
                         spacing: 14
                         width: parent.width - 56
@@ -68,7 +68,7 @@ Item {
                             width: parent.width
                             color: "#F4F2ED"
                             font.family: "Inter"
-                            font.pixelSize: 26
+                            font.pixelSize: 28
                             font.weight: Font.DemiBold
                             horizontalAlignment: Text.AlignHCenter
                         }
@@ -88,142 +88,184 @@ Item {
             }
 
             Item {
-                Column {
+                Rectangle {
                     anchors.centerIn: parent
-                    spacing: 12
-                    width: Math.min(parent.width - 80, 620)
+                    width: Math.min(parent.width - 96, 560)
+                    height: slide2Col.implicitHeight + 64
+                    radius: 20
+                    color: Qt.rgba(0.07, 0.07, 0.09, 0.54)
+                    border.width: 1
+                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
 
-                    Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 448
-                        height: 238
-                        radius: 12
-                        color: Qt.rgba(0.07, 0.07, 0.09, 0.70)
-                        border.width: 1
-                        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.18)
+                    Column {
+                        id: slide2Col
+                        anchors.centerIn: parent
+                        spacing: 14
+                        width: parent.width - 56
 
-                        Image {
-                            anchors.fill: parent
-                            anchors.margins: 4
-                            source: "slide-jellyfluid.png"
-                            sourceSize: Qt.size(720, 380)
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            radius: 10
+                            color: Qt.rgba(0.31, 0.53, 0.92, 0.18)
+                            border.width: 1
+                            border.color: Qt.rgba(0.31, 0.53, 0.92, 0.42)
+                            implicitWidth: eyebrow2.implicitWidth + 24
+                            implicitHeight: 26
+
+                            Text {
+                                id: eyebrow2
+                                anchors.centerIn: parent
+                                text: qsTr("DESIGN SYSTEM")
+                                color: "#8AB4F8"
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 1.1
+                            }
                         }
-                    }
 
-                    Text {
-                        text: qsTr("JellyFluid & Aura Interface")
-                        width: parent.width
-                        color: "#F4F2ED"
-                        font.family: "Inter"
-                        font.pixelSize: 22
-                        font.weight: Font.DemiBold
-                        horizontalAlignment: Text.AlignHCenter
-                    }
+                        Text {
+                            text: qsTr("JellyFluid & Aura Interface")
+                            width: parent.width
+                            color: "#F4F2ED"
+                            font.family: "Inter"
+                            font.pixelSize: 28
+                            font.weight: Font.DemiBold
+                            horizontalAlignment: Text.AlignHCenter
+                        }
 
-                    Text {
-                        text: qsTr("Layered Dusk and Daylight palettes, refined typography, and fluid Qt Quick controls.")
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        color: "#DEDCD5"
-                        font.family: "Inter"
-                        font.pixelSize: 13
-                        horizontalAlignment: Text.AlignHCenter
+                        Text {
+                            text: qsTr("Layered Dusk and Daylight palettes, refined typography, and fluid Qt Quick controls.")
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            color: "#DEDCD5"
+                            font.family: "Inter"
+                            font.pixelSize: 14
+                            lineHeight: 1.4
+                            horizontalAlignment: Text.AlignHCenter
+                        }
                     }
                 }
             }
 
             Item {
-                Column {
+                Rectangle {
                     anchors.centerIn: parent
-                    spacing: 12
-                    width: Math.min(parent.width - 80, 620)
+                    width: Math.min(parent.width - 96, 560)
+                    height: slide3Col.implicitHeight + 64
+                    radius: 20
+                    color: Qt.rgba(0.07, 0.07, 0.09, 0.54)
+                    border.width: 1
+                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
 
-                    Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 448
-                        height: 238
-                        radius: 12
-                        color: Qt.rgba(0.07, 0.07, 0.09, 0.70)
-                        border.width: 1
-                        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.18)
+                    Column {
+                        id: slide3Col
+                        anchors.centerIn: parent
+                        spacing: 14
+                        width: parent.width - 56
 
-                        Image {
-                            anchors.fill: parent
-                            anchors.margins: 4
-                            source: "slide-compositor.png"
-                            sourceSize: Qt.size(720, 380)
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            radius: 10
+                            color: Qt.rgba(0.29, 0.87, 0.50, 0.16)
+                            border.width: 1
+                            border.color: Qt.rgba(0.29, 0.87, 0.50, 0.40)
+                            implicitWidth: eyebrow3.implicitWidth + 24
+                            implicitHeight: 26
+
+                            Text {
+                                id: eyebrow3
+                                anchors.centerIn: parent
+                                text: qsTr("WAYLAND COMPOSITOR")
+                                color: "#6EE7B7"
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 1.1
+                            }
                         }
-                    }
 
-                    Text {
-                        text: qsTr("TArk Compositor")
-                        width: parent.width
-                        color: "#F4F2ED"
-                        font.family: "Inter"
-                        font.pixelSize: 22
-                        font.weight: Font.DemiBold
-                        horizontalAlignment: Text.AlignHCenter
-                    }
+                        Text {
+                            text: qsTr("TArk Compositor")
+                            width: parent.width
+                            color: "#F4F2ED"
+                            font.family: "Inter"
+                            font.pixelSize: 28
+                            font.weight: Font.DemiBold
+                            horizontalAlignment: Text.AlignHCenter
+                        }
 
-                    Text {
-                        text: qsTr("Tinexus OS · TArk — wlroots-0.19 compositor with Dual-Kawase blur and multi-monitor support.")
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        color: "#DEDCD5"
-                        font.family: "Inter"
-                        font.pixelSize: 13
-                        horizontalAlignment: Text.AlignHCenter
+                        Text {
+                            text: qsTr("Tinexus OS · TArk — wlroots-0.19 compositor with Dual-Kawase blur and multi-monitor support.")
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            color: "#DEDCD5"
+                            font.family: "Inter"
+                            font.pixelSize: 14
+                            lineHeight: 1.4
+                            horizontalAlignment: Text.AlignHCenter
+                        }
                     }
                 }
             }
 
             Item {
-                Column {
+                Rectangle {
                     anchors.centerIn: parent
-                    spacing: 12
-                    width: Math.min(parent.width - 80, 620)
+                    width: Math.min(parent.width - 96, 560)
+                    height: slide4Col.implicitHeight + 64
+                    radius: 20
+                    color: Qt.rgba(0.07, 0.07, 0.09, 0.54)
+                    border.width: 1
+                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
 
-                    Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 448
-                        height: 238
-                        radius: 12
-                        color: Qt.rgba(0.07, 0.07, 0.09, 0.70)
-                        border.width: 1
-                        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.18)
+                    Column {
+                        id: slide4Col
+                        anchors.centerIn: parent
+                        spacing: 14
+                        width: parent.width - 56
 
-                        Image {
-                            anchors.fill: parent
-                            anchors.margins: 4
-                            source: "slide-launcher.png"
-                            sourceSize: Qt.size(720, 380)
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            radius: 10
+                            color: Qt.rgba(0.98, 0.75, 0.14, 0.16)
+                            border.width: 1
+                            border.color: Qt.rgba(0.98, 0.75, 0.14, 0.40)
+                            implicitWidth: eyebrow4.implicitWidth + 24
+                            implicitHeight: 26
+
+                            Text {
+                                id: eyebrow4
+                                anchors.centerIn: parent
+                                text: qsTr("FAST & PRIVATE")
+                                color: "#FCD34D"
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 1.1
+                            }
                         }
-                    }
 
-                    Text {
-                        text: qsTr("Alt+Space Launcher & Pure C++20 Core")
-                        width: parent.width
-                        color: "#F4F2ED"
-                        font.family: "Inter"
-                        font.pixelSize: 22
-                        font.weight: Font.DemiBold
-                        horizontalAlignment: Text.AlignHCenter
-                    }
+                        Text {
+                            text: qsTr("Alt+Space & Pure C++20 Core")
+                            width: parent.width
+                            color: "#F4F2ED"
+                            font.family: "Inter"
+                            font.pixelSize: 28
+                            font.weight: Font.DemiBold
+                            horizontalAlignment: Text.AlignHCenter
+                        }
 
-                    Text {
-                        text: qsTr("Liquid-drop search capsule, supervised by tinexus-serviced with zero telemetry.")
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        color: "#DEDCD5"
-                        font.family: "Inter"
-                        font.pixelSize: 13
-                        horizontalAlignment: Text.AlignHCenter
+                        Text {
+                            text: qsTr("Press Alt+Space for the liquid-drop search capsule.\nSupervised by tinexus-serviced with zero telemetry.")
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            color: "#DEDCD5"
+                            font.family: "Inter"
+                            font.pixelSize: 14
+                            lineHeight: 1.4
+                            horizontalAlignment: Text.AlignHCenter
+                        }
                     }
                 }
             }
