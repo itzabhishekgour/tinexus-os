@@ -319,6 +319,17 @@ def main() -> int:
             print(f"SKIP: failed to compile test client: {cc.stderr}", file=sys.stderr)
             return 77
 
+        # Isolate tinexus-comp beside a harmless stub tinexus-lock so KI-006 respawn
+        # NEVER runs /usr/bin/tinexus-lock or build/debug/bin/tinexus-lock.
+        iso_bin = tdir / "bin"
+        iso_bin.mkdir(mode=0o700)
+        iso_comp = iso_bin / comp.name
+        shutil.copy2(comp, iso_comp)
+        stub_pids = tdir / "spawned_locks.pid"
+        stub_lock = iso_bin / "tinexus-lock"
+        stub_lock.write_text(f"#!/bin/sh\necho $$ >> '{stub_pids}'\nexec sleep 15\n", encoding="utf-8")
+        stub_lock.chmod(0o755)
+
         env = os.environ.copy()
         env.update({
             "HOME": str(home),
@@ -326,6 +337,7 @@ def main() -> int:
             "XDG_DATA_HOME": str(home / ".local/share"),
             "XDG_STATE_HOME": str(home / ".local/state"),
             "XDG_RUNTIME_DIR": str(rt),
+            "LD_LIBRARY_PATH": str(comp.parent.parent / "lib"),
             "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tdir}/no-dbus",
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tdir}/no-session-dbus",
             "WLR_BACKENDS": "headless",
@@ -347,7 +359,7 @@ def main() -> int:
             if not ipc_sock.exists():
                 raise RuntimeError("tinexus-ipcd did not create ipc.sock")
 
-            comp_proc = subprocess.Popen([str(comp)], env=env, stdout=logf, stderr=subprocess.STDOUT)
+            comp_proc = subprocess.Popen([str(iso_comp)], env=env, stdout=logf, stderr=subprocess.STDOUT)
             procs.append(comp_proc)
             try:
                 sock_name = None
@@ -460,17 +472,45 @@ def main() -> int:
                 return 0
             finally:
                 comp_rc = None
+                if comp_proc.poll() is None:
+                    comp_proc.terminate()
+                    try:
+                        comp_rc = comp_proc.wait(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        comp_proc.kill()
+                        comp_rc = comp_proc.wait(timeout=2.0)
+                else:
+                    comp_rc = comp_proc.returncode
                 for p in reversed(procs):
                     if p.poll() is None:
                         p.terminate()
                 for p in reversed(procs):
                     try:
-                        rc = p.wait(timeout=3.0)
+                        p.wait(timeout=3.0)
                     except subprocess.TimeoutExpired:
                         p.kill()
-                        rc = p.wait(timeout=2.0)
-                    if p is comp_proc:
-                        comp_rc = rc
+                        p.wait(timeout=2.0)
+                if stub_pids.exists():
+                    leaked = []
+                    for line in stub_pids.read_text(encoding="utf-8", errors="replace").splitlines():
+                        line = line.strip()
+                        if not line.isdigit():
+                            continue
+                        pid = int(line)
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        deadline = time.monotonic() + 2.0
+                        while time.monotonic() < deadline:
+                            try:
+                                os.kill(pid, 0)
+                                time.sleep(0.02)
+                            except ProcessLookupError:
+                                break
+                        else:
+                            leaked.append(pid)
+                    assert not leaked, f"Leaked respawned lock processes: {leaked}"
                 if comp_rc is not None and comp_rc != 0:
                     raise AssertionError(f"tinexus-comp exited with {comp_rc} while mirroring+locked:\n{log_path.read_text(errors='replace')[-2500:]}")
 

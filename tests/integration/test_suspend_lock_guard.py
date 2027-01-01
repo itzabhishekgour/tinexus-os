@@ -74,18 +74,23 @@ def check_headless_comp_ctl(comp_bin: Path) -> list[str]:
         cfg.mkdir(mode=0o700)
         ctl_sock = xdg_rt / "tinexus" / "comp-ctl.sock"
 
-        # Copy comp into an isolated dir without tinexus-lock sibling so we test
-        # fail-closed cover confirmation without touching the live session.
+        # Copy comp into an isolated dir with a failing stub tinexus-lock sibling so we
+        # test fail-closed cover confirmation without EVER executing /usr/bin/tinexus-lock.
         isolated_dir = tmp_root / "bin"
         isolated_dir.mkdir(mode=0o700)
         isolated_comp = isolated_dir / comp_bin.name
         shutil.copy2(comp_bin, isolated_comp)
+        stub_pids = tmp_root / "spawned_locks.pid"
+        stub_lock = isolated_dir / "tinexus-lock"
+        stub_lock.write_text(f"#!/bin/sh\necho $$ >> '{stub_pids}'\nexit 1\n", encoding="utf-8")
+        stub_lock.chmod(0o755)
 
         env = os.environ.copy()
         env.update({
             "XDG_RUNTIME_DIR": str(xdg_rt),
             "HOME": str(home),
             "XDG_CONFIG_HOME": str(cfg),
+            "LD_LIBRARY_PATH": str(comp_bin.parent.parent / "lib"),
             "WLR_BACKENDS": "headless",
             "WLR_RENDERER": "pixman",
             "TINEXUS_NO_XWAYLAND": "1",
@@ -143,6 +148,29 @@ def check_headless_comp_ctl(comp_bin: Path) -> list[str]:
             except subprocess.TimeoutExpired:
                 comp_proc.kill()
                 comp_proc.wait(timeout=2)
+        stub_pids = tmp_root / "spawned_locks.pid"
+        if stub_pids.exists():
+            leaked = []
+            for line in stub_pids.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = line.strip()
+                if not line.isdigit():
+                    continue
+                pid = int(line)
+                try:
+                    os.kill(pid, 9)
+                except ProcessLookupError:
+                    pass
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                        time.sleep(0.02)
+                    except ProcessLookupError:
+                        break
+                else:
+                    leaked.append(pid)
+            if leaked:
+                errors.append(f"Leaked stub lock processes: {leaked}")
         shutil.rmtree(tmp_root, ignore_errors=True)
     return errors
 

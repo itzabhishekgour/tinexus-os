@@ -151,11 +151,6 @@ def main() -> int:
                 return 1
             pids = [p.strip() for p in marker.read_text(encoding="utf-8").splitlines() if p.strip()]
             assert send_ctl(ctl_sock, "is_locked") == "OK", "comp unlocked during respawn"
-            for p in pids:
-                try:
-                    os.kill(int(p), 9)
-                except OSError:
-                    pass
             print(f"PASS: test_ki006_ext_lock_respawn (respawned pid={pids})")
             return 0
     finally:
@@ -170,6 +165,29 @@ def main() -> int:
                 comp.kill()
                 comp_rc = comp.wait(timeout=2)
             assert comp_rc == 0, f"tinexus-comp exited with {comp_rc}"
+        # Kill and verify zero leaked respawned stub lock processes on success, failure, or timeout
+        marker = tmp / "respawn.log"
+        if marker.exists():
+            leaked = []
+            for line in marker.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = line.strip()
+                if not line.isdigit():
+                    continue
+                pid = int(line)
+                try:
+                    os.kill(pid, 9)
+                except ProcessLookupError:
+                    pass
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                        time.sleep(0.02)
+                    except ProcessLookupError:
+                        break
+                else:
+                    leaked.append(pid)
+            assert not leaked, f"Leaked respawned lock processes: {leaked}"
         shutil.rmtree(tmp, ignore_errors=True)
 
 

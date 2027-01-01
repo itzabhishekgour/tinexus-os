@@ -580,6 +580,31 @@ def assert_clean(label: str, cond: bool, msg: str):
         raise AssertionError(f"[{label}] {msg}")
 
 
+def reap_pid_file(pid_file: Path):
+    if not pid_file.exists():
+        return
+    leaked = []
+    for line in pid_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line.isdigit():
+            continue
+        pid = int(line)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+                time.sleep(0.02)
+            except ProcessLookupError:
+                break
+        else:
+            leaked.append(pid)
+    assert not leaked, f"Leaked spawned stub lock processes: {leaked}"
+
+
 def test_ext_session_lock(tmp: Path, iso_comp: Path, launcher_bin: Path, cli_bin: Path):
     print("--- Phase 1: ext-session-lock-v1 ---")
     rt = tmp / "rt1"
@@ -588,6 +613,12 @@ def test_ext_session_lock(tmp: Path, iso_comp: Path, launcher_bin: Path, cli_bin
     for d in (rt, home, cfg):
         d.mkdir(mode=0o700, exist_ok=True)
     log_path = tmp / "comp1.log"
+    # Stage a harmless sibling stub tinexus-lock BEFORE Phase 1 so KI-006 respawn
+    # after SIGKILL NEVER falls back to /usr/bin/tinexus-lock!
+    stub_pids = tmp / "ext_spawned_locks.pid"
+    stub_lock = iso_comp.parent / "tinexus-lock"
+    stub_lock.write_text(f"#!/bin/sh\necho $$ >> '{stub_pids}'\nexec sleep 15\n", encoding="utf-8")
+    stub_lock.chmod(0o755)
     comp, log_f, fifo, cenv = start_comp(iso_comp, rt, home, cfg, log_path)
     clients = []
     try:
@@ -720,6 +751,7 @@ def test_ext_session_lock(tmp: Path, iso_comp: Path, launcher_bin: Path, cli_bin
         for c in clients:
             c.stop()
         rc = stop_comp(comp, log_f)
+        reap_pid_file(stub_pids)
         assert_clean("ext", rc == 0, f"compositor exited with rc={rc}:\n{log_path.read_text()[-1500:]}")
     print("PASS: Phase 1 (ext-session-lock-v1)")
 
@@ -733,8 +765,9 @@ def test_fallback_lock(tmp: Path, iso_comp: Path, launcher_bin: Path, cli_bin: P
         d.mkdir(mode=0o700, exist_ok=True)
     log_path = tmp / "comp2.log"
     ev_path = tmp / "fb_lock_events.txt"
+    stub_pids = tmp / "fb_spawned_locks.pid"
     fake_lock = iso_comp.parent / "tinexus-lock"
-    fake_lock.write_text(f"#!/bin/sh\nexec '{cli_bin}' fallback-lock '{ev_path}'\n", encoding="utf-8")
+    fake_lock.write_text(f"#!/bin/sh\necho $$ >> '{stub_pids}'\nexec '{cli_bin}' fallback-lock '{ev_path}'\n", encoding="utf-8")
     fake_lock.chmod(0o755)
 
     comp, log_f, fifo, cenv = start_comp(iso_comp, rt, home, cfg, log_path)
@@ -812,6 +845,7 @@ def test_fallback_lock(tmp: Path, iso_comp: Path, launcher_bin: Path, cli_bin: P
         for c in clients:
             c.stop()
         rc = stop_comp(comp, log_f)
+        reap_pid_file(stub_pids)
         assert_clean("fb", rc == 0, f"compositor exited with rc={rc}:\n{log_path.read_text()[-1500:]}")
     print("PASS: Phase 2 (fallback layer-shell lock)")
 

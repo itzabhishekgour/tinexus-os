@@ -434,7 +434,7 @@ void WlrootsBackend::finish_unlock_transition() noexcept {
     }
 
 void WlrootsBackend::schedule_lock_respawn(int delay_ms) noexcept {
-        if (m_shutting_down || m_greeter_mode) return;
+        if (m_stopping || m_shutting_down || m_greeter_mode) return;
         struct wl_event_loop* loop = m_display ? wl_display_get_event_loop(m_display) : nullptr;
         if (!loop) return;
         if (!m_lock_respawn_timer) {
@@ -448,6 +448,7 @@ void WlrootsBackend::schedule_lock_respawn(int delay_ms) noexcept {
 void WlrootsBackend::handle_lock_process_exited(pid_t pid, int status) noexcept {
         const bool was_expected = (m_lock_sm.state() == LockState::UNLOCKING);
         clear_lock_process_monitors();
+        if (m_stopping || m_shutting_down) return;
         const auto respawn = m_lock_sm.lock_client_exited(pid, was_expected);
         sync_locked_flag();
         if (respawn.finished_unlock || m_lock_sm.state() == LockState::UNLOCKED) {
@@ -505,7 +506,7 @@ int WlrootsBackend::handle_lock_reap_poll(void* data) {
 
 int WlrootsBackend::handle_lock_respawn_timer(void* data) {
         auto* self = static_cast<WlrootsBackend*>(data);
-        if (!self || self->m_shutting_down || self->m_greeter_mode) return 0;
+        if (!self || self->m_stopping || self->m_shutting_down || self->m_greeter_mode) return 0;
         if (self->m_current_lock != nullptr) return 0;
         if (self->m_lock_sm.state() == LockState::LOCKED && self->m_lock_sm.tracked_pid() <= 0) {
             self->spawn_tracked_lock_client();
@@ -531,7 +532,7 @@ int WlrootsBackend::handle_lock_unlock_timeout(void* data) {
     }
 
 bool WlrootsBackend::spawn_tracked_lock_client() noexcept {
-        if (m_greeter_mode || m_shutting_down) return false;
+        if (m_greeter_mode || m_stopping || m_shutting_down) return false;
         if (m_lock_sm.tracked_pid() > 0) return true;
         if (m_lock_bin_path.empty()) resolve_lock_binary_path();
 
@@ -835,7 +836,7 @@ void WlrootsBackend::handle_session_lock_destroy(struct wl_listener* listener, v
         }
         self->invalidate_unlocked_composed_buffers();
         self->update_lock_cover_geometry();
-        if (self->m_ext_session_locked && !self->m_shutting_down && !self->m_greeter_mode &&
+        if (self->m_ext_session_locked && !self->m_stopping && !self->m_shutting_down && !self->m_greeter_mode &&
             self->m_lock_sm.tracked_pid() <= 0) {
             static constexpr size_t kMaxExtLockRespawnAttempts = 5;
             if (self->m_ext_lock_respawn_attempts < kMaxExtLockRespawnAttempts) {

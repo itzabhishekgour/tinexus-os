@@ -659,6 +659,7 @@ private:
     // Session lock state — when true, ALL global shortcuts are suppressed
     // and keyboard input goes exclusively to the lock client
     bool m_is_locked{false};
+    bool m_stopping{false};
     bool m_greeter_mode{false};
     bool m_greeter_locked{false};
     bool m_ext_session_locked{false};

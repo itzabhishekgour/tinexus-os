@@ -346,6 +346,17 @@ def main() -> int:
         c_src.write_text(CLIENT_SRC, encoding="utf-8")
         subprocess.check_call(["cc", "-O1", "-o", str(c_bin), str(c_src), *srcs, f"-I{gen}", "-lwayland-client", "-lrt"])
 
+        # Isolate tinexus-comp beside a harmless stub tinexus-lock so KI-006 respawn
+        # NEVER runs /usr/bin/tinexus-lock or build/debug/bin/tinexus-lock.
+        iso_bin = tdir / "bin"
+        iso_bin.mkdir(mode=0o700)
+        iso_comp = iso_bin / comp.name
+        shutil.copy2(comp, iso_comp)
+        stub_pids = tdir / "spawned_locks.pid"
+        stub_lock = iso_bin / "tinexus-lock"
+        stub_lock.write_text(f"#!/bin/sh\necho $$ >> '{stub_pids}'\nexec sleep 15\n", encoding="utf-8")
+        stub_lock.chmod(0o755)
+
         env = os.environ.copy()
         env.update({
             "HOME": str(home),
@@ -353,6 +364,7 @@ def main() -> int:
             "XDG_DATA_HOME": str(home / ".local/share"),
             "XDG_STATE_HOME": str(home / ".local/state"),
             "XDG_RUNTIME_DIR": str(rt),
+            "LD_LIBRARY_PATH": str(comp.parent.parent / "lib"),
             "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tdir}/no-dbus",
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tdir}/no-session-dbus",
             "WLR_BACKENDS": "headless",
@@ -368,7 +380,7 @@ def main() -> int:
             deadline = time.monotonic() + 4.0
             while time.monotonic() < deadline and not ipc_sock.exists():
                 time.sleep(0.05)
-            procs.append(subprocess.Popen([str(comp)], env=env, stdout=logf, stderr=subprocess.STDOUT))
+            procs.append(subprocess.Popen([str(iso_comp)], env=env, stdout=logf, stderr=subprocess.STDOUT))
             try:
                 fifo = tx_rt / "comp-cmd.fifo"
                 deadline = time.monotonic() + 8.0
@@ -473,17 +485,46 @@ def main() -> int:
                 return 0
             finally:
                 comp_rc = None
+                # Terminate compositor BEFORE lock client so KI-006 respawn is never triggered during teardown.
+                if len(procs) >= 2 and procs[1].poll() is None:
+                    procs[1].terminate()
+                    try:
+                        comp_rc = procs[1].wait(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        procs[1].kill()
+                        comp_rc = procs[1].wait(timeout=2.0)
+                elif len(procs) >= 2:
+                    comp_rc = procs[1].returncode
                 for p in reversed(procs):
                     if p.poll() is None:
                         p.terminate()
                 for p in reversed(procs):
                     try:
-                        rc = p.wait(timeout=3.0)
+                        p.wait(timeout=3.0)
                     except subprocess.TimeoutExpired:
                         p.kill()
-                        rc = p.wait(timeout=2.0)
-                    if p is procs[1]:
-                        comp_rc = rc
+                        p.wait(timeout=2.0)
+                if stub_pids.exists():
+                    leaked = []
+                    for line in stub_pids.read_text(encoding="utf-8", errors="replace").splitlines():
+                        line = line.strip()
+                        if not line.isdigit():
+                            continue
+                        pid = int(line)
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        deadline = time.monotonic() + 2.0
+                        while time.monotonic() < deadline:
+                            try:
+                                os.kill(pid, 0)
+                                time.sleep(0.02)
+                            except ProcessLookupError:
+                                break
+                        else:
+                            leaked.append(pid)
+                    assert not leaked, f"Leaked respawned lock processes: {leaked}"
                 if comp_rc is not None and comp_rc != 0:
                     raise AssertionError(f"tinexus-comp exited with {comp_rc} while mirroring:\n{(tdir / 'comp.log').read_text(errors='replace')[-2500:]}")
 

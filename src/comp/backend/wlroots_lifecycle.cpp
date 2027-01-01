@@ -1534,6 +1534,11 @@ bool WlrootsBackend::start() {
 
 void WlrootsBackend::stop() {
         log::info("[Backend] Stopping wlroots backend...");
+        m_stopping = true;
+        if (m_lock_respawn_timer) {
+            wl_event_source_remove(m_lock_respawn_timer);
+            m_lock_respawn_timer = nullptr;
+        }
     }
 
 void WlrootsBackend::blank_outputs_for_shutdown() noexcept {
@@ -1546,6 +1551,7 @@ void WlrootsBackend::blank_outputs_for_shutdown() noexcept {
 
 void WlrootsBackend::shutdown() {
         if (m_shutting_down) return;
+        m_stopping = true;
         m_shutting_down = true;
         if (m_alive_token) {
             *m_alive_token = false;

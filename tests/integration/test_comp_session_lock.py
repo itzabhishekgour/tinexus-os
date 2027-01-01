@@ -504,9 +504,23 @@ def main() -> int:
             return run_missing_lock_bin(comp_bin, client_bin, root)
 
         # Scenario A: ext-session-lock-v1 + rogue layer-shell + competing lock + unlock + SIGKILL fail-closed + recovery
+        # Stage comp beside a harmless stub tinexus-lock so KI-006 respawn after SIGKILL
+        # NEVER runs /usr/bin/tinexus-lock or build/debug/bin/tinexus-lock.
         d1 = root / "run1"
         d1.mkdir(mode=0o700)
-        comp, lf, log, cenv = start_comp(comp_bin, d1)
+        iso_bin1 = root / "iso1"
+        iso_bin1.mkdir(mode=0o700)
+        iso_comp1 = iso_bin1 / comp_bin.name
+        shutil.copy2(comp_bin, iso_comp1)
+        stub_pids1 = root / "spawned_locks1.pid"
+        stub_lock1 = iso_bin1 / "tinexus-lock"
+        stub_lock1.write_text(f"#!/bin/sh\necho $$ >> '{stub_pids1}'\nexec sleep 15\n", encoding="utf-8")
+        stub_lock1.chmod(0o755)
+        extra_env1: dict[str, str] = {}
+        lib_dir1 = comp_bin.parent.parent / "lib"
+        if lib_dir1.is_dir():
+            extra_env1["LD_LIBRARY_PATH"] = str(lib_dir1)
+        comp, lf, log, cenv = start_comp(iso_comp1, d1, extra_env1)
         normal = lock_proc = None
         try:
             normal = subprocess.Popen(
@@ -605,6 +619,27 @@ def main() -> int:
                 normal.kill()
                 normal.wait(timeout=2)
             rc = stop_comp(comp, lf)
+            if stub_pids1.exists():
+                leaked = []
+                for line in stub_pids1.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = line.strip()
+                    if not line.isdigit():
+                        continue
+                    pid = int(line)
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    deadline = time.monotonic() + 2.0
+                    while time.monotonic() < deadline:
+                        try:
+                            os.kill(pid, 0)
+                            time.sleep(0.02)
+                        except ProcessLookupError:
+                            break
+                    else:
+                        leaked.append(pid)
+                assert not leaked, f"Leaked respawned lock processes: {leaked}"
             assert rc == 0, f"run1 compositor exited {rc}:\n{log.read_text(errors='replace')[-2000:]}"
 
     print("PASS: session lock fail-closed, unlock, and SIGKILL recovery checks passed")
