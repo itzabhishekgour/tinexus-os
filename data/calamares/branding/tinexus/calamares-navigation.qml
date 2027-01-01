@@ -3,6 +3,7 @@
 // calamares-navigation.qml — Tinexus OS Custom Calamares Bottom Bar
 // Styled with Tinexus Dusk / Daylight tokens via showTheme.js
 // ============================================================================
+import io.calamares.ui 1.0
 import io.calamares.core 1.0
 import QtQuick
 import QtQuick.Controls.Basic

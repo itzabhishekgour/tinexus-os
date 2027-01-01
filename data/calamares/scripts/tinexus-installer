@@ -78,6 +78,7 @@ if [ -d "$BRAND_DIR" ]; then
     if [ "$mode" = "light" ]; then
         [ -f "$BRAND_DIR/branding-light.desc" ] && cp -f "$BRAND_DIR/branding-light.desc" "$BRAND_DIR/branding.desc.tmp" && mv -f "$BRAND_DIR/branding.desc.tmp" "$BRAND_DIR/branding.desc"
         [ -f "$BRAND_DIR/stylesheet-light.qss" ] && cp -f "$BRAND_DIR/stylesheet-light.qss" "$BRAND_DIR/stylesheet.qss.tmp" && mv -f "$BRAND_DIR/stylesheet.qss.tmp" "$BRAND_DIR/stylesheet.qss"
+        [ -f "$BRAND_DIR/language-light.svg" ] && cp -f "$BRAND_DIR/language-light.svg" "$BRAND_DIR/language-icon.svg.tmp" && mv -f "$BRAND_DIR/language-icon.svg.tmp" "$BRAND_DIR/language-icon.svg"
         cat > "$BRAND_DIR/showTheme.js.tmp" << 'EOF_JS'
 var isDark = false;
 var bg = "#F4F3EF";
@@ -101,6 +102,7 @@ EOF_JS
     else
         [ -f "$BRAND_DIR/branding-dark.desc" ] && cp -f "$BRAND_DIR/branding-dark.desc" "$BRAND_DIR/branding.desc.tmp" && mv -f "$BRAND_DIR/branding.desc.tmp" "$BRAND_DIR/branding.desc"
         [ -f "$BRAND_DIR/stylesheet-dark.qss" ] && cp -f "$BRAND_DIR/stylesheet-dark.qss" "$BRAND_DIR/stylesheet.qss.tmp" && mv -f "$BRAND_DIR/stylesheet.qss.tmp" "$BRAND_DIR/stylesheet.qss"
+        [ -f "$BRAND_DIR/language-dark.svg" ] && cp -f "$BRAND_DIR/language-dark.svg" "$BRAND_DIR/language-icon.svg.tmp" && mv -f "$BRAND_DIR/language-icon.svg.tmp" "$BRAND_DIR/language-icon.svg"
         cat > "$BRAND_DIR/showTheme.js.tmp" << 'EOF_JS'
 var isDark = true;
 var bg = "#191816";
