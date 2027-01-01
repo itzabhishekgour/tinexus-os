@@ -42,6 +42,13 @@ void handle_signal(int /*sig*/) {
 }
 
 std::string resolve_splash_pid_path() {
+    // Live ISO initramfs and systemd boot splash run as root without a user session;
+    // write to /run/tinexus-splash/splash.pid so the compositor handover finds it cleanly.
+    const char* xdg = ::getenv("XDG_RUNTIME_DIR");
+    if (::geteuid() == 0 && (!xdg || *xdg == '\0') &&
+        tinexus::common::RuntimePaths::ensure_private_dir("/run/tinexus-splash")) {
+        return "/run/tinexus-splash/splash.pid";
+    }
     const std::string sub = tinexus::common::RuntimePaths::ensure_secure_subdir("splash");
     if (!sub.empty()) {
         return sub + "/splash.pid";

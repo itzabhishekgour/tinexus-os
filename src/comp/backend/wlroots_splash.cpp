@@ -35,7 +35,14 @@ std::vector<uint8_t> WlrootsBackend::extract_unpremultiplied_logo_rgba(int& out_
     }
 
 void WlrootsBackend::signal_boot_splash_handover() noexcept {
-        for (const char* pid_path : {"/run/tinexus-splash.pid", "/run/tinexus-splash/splash.pid"}) {
+        const std::string user_splash_pid =
+            tinexus::common::RuntimePaths::get_runtime_dir() + "/splash/splash.pid";
+        const std::array<std::string, 3> pid_paths = {
+            user_splash_pid,
+            "/run/tinexus-splash/splash.pid",
+            "/run/tinexus-splash.pid",
+        };
+        for (const auto& pid_path : pid_paths) {
             std::ifstream pf(pid_path);
             if (!pf.is_open()) continue;
             pid_t pid = 0;
@@ -45,7 +52,8 @@ void WlrootsBackend::signal_boot_splash_handover() noexcept {
             if (comm.is_open() && std::getline(comm, comm_name)) {
                 if (comm_name.rfind("tinexus-splash", 0) == 0) {
                     if (::kill(pid, SIGTERM) == 0) {
-                        log::info("[Splash] Sent SIGTERM handover to early boot splash (pid={})", pid);
+                        log::info("[Splash] Sent SIGTERM handover to early boot splash (pid={}, path={})",
+                                  pid, pid_path);
                     }
                 }
             }
