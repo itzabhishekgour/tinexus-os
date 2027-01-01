@@ -100,7 +100,25 @@ int main(int argc, char** argv) {
 
     // Power & power profiles still work cleanly
     TEST_CHECK(evaluate_rule(engine, "org.freedesktop.login1.power-off", "alice", true, true, {}) == "YES");
+    TEST_CHECK(evaluate_rule(engine, "org.freedesktop.login1.reboot", "alice", true, true, {}) == "YES");
+    TEST_CHECK(evaluate_rule(engine, "org.freedesktop.login1.suspend", "alice", true, true, {}) == "YES");
+    TEST_CHECK(evaluate_rule(engine, "org.freedesktop.login1.hibernate", "alice", true, true, {}) == "YES");
     TEST_CHECK(evaluate_rule(engine, "net.hadess.PowerProfiles.switch-profile", "tinexus", true, true, {"tinexus"}) == "YES");
+
+    // KI-005: *-multiple-sessions and *-ignore-inhibit MUST NOT be granted without Polkit auth
+    const char* restricted_power[] = {
+        "org.freedesktop.login1.power-off-multiple-sessions",
+        "org.freedesktop.login1.power-off-ignore-inhibit",
+        "org.freedesktop.login1.reboot-multiple-sessions",
+        "org.freedesktop.login1.reboot-ignore-inhibit",
+        "org.freedesktop.login1.suspend-multiple-sessions",
+        "org.freedesktop.login1.suspend-ignore-inhibit",
+        "org.freedesktop.login1.hibernate-multiple-sessions",
+        "org.freedesktop.login1.hibernate-ignore-inhibit",
+    };
+    for (const char* act : restricted_power) {
+        TEST_CHECK(evaluate_rule(engine, QString::fromLatin1(act), "alice", true, true, {"sudo"}).isEmpty());
+    }
 
     // Verify narrowed NetworkManager policy rules (50-tinexus-network.rules)
     QFile netRuleFile(QStringLiteral(TINEXUS_SOURCE_DIR "/data/polkit/50-tinexus-network.rules"));
