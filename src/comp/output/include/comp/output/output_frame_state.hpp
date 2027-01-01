@@ -2,9 +2,13 @@
 #ifndef TINEXUS_COMP_OUTPUT_FRAME_STATE_HPP
 #define TINEXUS_COMP_OUTPUT_FRAME_STATE_HPP
 
+#include <cmath>
+#include <cstdint>
+
 extern "C" {
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
 }
 
 namespace tinexus::comp {
@@ -25,6 +29,86 @@ inline void prepare_frame_flip_state(const struct wlr_output* output,
     if (buffer) {
         wlr_output_state_set_buffer(state, buffer);
     }
+}
+
+// Compute the minimal subset of config flags that actually differ from the
+// output's current state so identical mode/scale/transform/VRR updates become
+// true no-ops (avoiding redundant modesets on both atomic and legacy DRM).
+// Bit layout matches DisplayApplyPayload::flags:
+//   bit 0: mode, bit 1: scale, bit 2: VRR, bit 3: night light/gamma, bit 4: transform.
+inline uint8_t output_config_diff_flags(const struct wlr_output* output,
+                                        uint8_t requested_flags,
+                                        int32_t target_w,
+                                        int32_t target_h,
+                                        int32_t target_refresh_mhz,
+                                        float target_scale,
+                                        bool target_vrr,
+                                        uint8_t target_transform,
+                                        bool* out_needs_enable = nullptr) noexcept {
+    if (!output) {
+        if (out_needs_enable) *out_needs_enable = false;
+        return 0;
+    }
+    const bool needs_enable = !output->enabled;
+    if (out_needs_enable) {
+        *out_needs_enable = needs_enable;
+    }
+
+    uint8_t diff = 0;
+
+    if ((requested_flags & (1u << 0)) != 0 && target_w > 0 && target_h > 0) {
+        const int32_t cur_w = output->current_mode ? output->current_mode->width : output->width;
+        const int32_t cur_h = output->current_mode ? output->current_mode->height : output->height;
+        const int32_t cur_mhz = output->current_mode ? output->current_mode->refresh : output->refresh;
+        const int32_t eff_target_mhz = target_refresh_mhz > 0 ? target_refresh_mhz : cur_mhz;
+        if (cur_w != target_w || cur_h != target_h ||
+            (eff_target_mhz > 0 && cur_mhz != eff_target_mhz)) {
+            diff |= (1u << 0);
+        }
+    }
+
+    if ((requested_flags & (1u << 1)) != 0 && target_scale >= 0.5f && target_scale <= 4.0f) {
+        if (std::fabs(output->scale - target_scale) > 1e-4f) {
+            diff |= (1u << 1);
+        }
+    }
+
+    if ((requested_flags & (1u << 2)) != 0 && output->adaptive_sync_supported) {
+        const bool cur_vrr = (output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED);
+        if (cur_vrr != target_vrr) {
+            diff |= (1u << 2);
+        }
+    }
+
+    if ((requested_flags & (1u << 3)) != 0) {
+        diff |= (1u << 3);
+    }
+
+    if ((requested_flags & (1u << 4)) != 0) {
+        const uint8_t cur_tr = static_cast<uint8_t>(output->transform % 8);
+        const uint8_t req_tr = static_cast<uint8_t>(target_transform % 8);
+        if (cur_tr != req_tr) {
+            diff |= (1u << 4);
+        }
+    }
+
+    return diff;
+}
+
+// Returns true only when `output` is not yet attached to `layout` or its
+// layout coordinates differ from `(x, y)`.
+inline bool output_layout_needs_move(struct wlr_output_layout* layout,
+                                     struct wlr_output* output,
+                                     int32_t x,
+                                     int32_t y) noexcept {
+    if (!layout || !output) {
+        return false;
+    }
+    struct wlr_output_layout_output* lo = wlr_output_layout_get(layout, output);
+    if (!lo) {
+        return true;
+    }
+    return lo->x != x || lo->y != y;
 }
 
 } // namespace tinexus::comp

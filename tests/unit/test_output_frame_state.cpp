@@ -161,12 +161,71 @@ void test_per_output_refresh_rates() {
     sched.remove_output_refresh_rate("out-secondary");
 }
 
+void test_config_diff_and_layout_noop() {
+    struct wlr_output out{};
+    out.enabled = true;
+    out.width = 1920;
+    out.height = 1080;
+    out.refresh = 120000;
+    out.scale = 1.0f;
+    out.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    out.adaptive_sync_supported = true;
+    out.adaptive_sync_status = WLR_OUTPUT_ADAPTIVE_SYNC_DISABLED;
+
+    bool needs_enable = true;
+    const uint8_t all_flags = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 4);
+    check(tinexus::comp::output_config_diff_flags(
+              &out, all_flags, 1920, 1080, 120000, 1.0f, false, 0, &needs_enable) == 0 &&
+              !needs_enable,
+          "identical output config must return zero diff flags and needs_enable=false");
+
+    // Changing only scale sets only bit 1 (no mode/enabled/vrr/transform).
+    check(tinexus::comp::output_config_diff_flags(
+              &out, all_flags, 1920, 1080, 120000, 1.5f, false, 0, &needs_enable) == (1u << 1) &&
+              !needs_enable,
+          "scale-only change must set only bit 1");
+
+    // Changing only refresh sets only bit 0.
+    check(tinexus::comp::output_config_diff_flags(
+              &out, all_flags, 1920, 1080, 60000, 1.0f, false, 0, &needs_enable) == (1u << 0),
+          "refresh-only change must set only bit 0");
+
+    // Changing only VRR sets only bit 2.
+    check(tinexus::comp::output_config_diff_flags(
+              &out, all_flags, 1920, 1080, 120000, 1.0f, true, 0, &needs_enable) == (1u << 2),
+          "vrr-only change must set only bit 2");
+
+    // Changing only transform sets only bit 4.
+    check(tinexus::comp::output_config_diff_flags(
+              &out, all_flags, 1920, 1080, 120000, 1.0f, false, 1, &needs_enable) == (1u << 4),
+          "transform-only change must set only bit 4");
+
+    // Layout position no-op check on a real wlr_output_layout.
+    struct wl_display* display = wl_display_create();
+    struct wl_event_loop* loop = wl_display_get_event_loop(display);
+    struct wlr_backend* backend = wlr_headless_backend_create(loop);
+    struct wlr_output* h_out = wlr_headless_add_output(backend, 640, 480);
+    struct wlr_output_layout* layout = wlr_output_layout_create(display);
+    check(tinexus::comp::output_layout_needs_move(layout, h_out, 0, 0),
+          "unattached output must need layout attach");
+    wlr_output_layout_add(layout, h_out, 100, 50);
+    check(!tinexus::comp::output_layout_needs_move(layout, h_out, 100, 50),
+          "output already at (100, 50) must be a layout no-op");
+    check(tinexus::comp::output_layout_needs_move(layout, h_out, 200, 50),
+          "output moved to (200, 50) must need move");
+    wlr_output_layout_destroy(layout);
+    wlr_output_destroy(h_out);
+    wlr_backend_destroy(backend);
+    wl_display_destroy(display);
+}
+
 } // namespace
 
 int main() {
     test_prepare_frame_flip_state_flags();
     test_headless_enable_dpms_and_flips();
     test_per_output_refresh_rates();
+    test_config_diff_and_layout_noop();
     std::printf("PASS: test_output_frame_state\n");
     return 0;
 }

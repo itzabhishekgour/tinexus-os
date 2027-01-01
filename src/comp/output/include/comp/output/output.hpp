@@ -102,7 +102,7 @@ private:
         std::function<void(bool)> on_applied;
     };
 
-    bool apply_config_internal(const PendingDisplayConfig& cfg, bool allow_scene_buffer);
+    bool apply_config_internal(const PendingDisplayConfig& cfg, bool allow_scene_buffer, bool* out_changed = nullptr);
     void release_backdrop_resources();
 
     struct wlr_output* m_output{nullptr};

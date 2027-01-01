@@ -162,6 +162,39 @@ int main() {
     }
 #endif
 
+    // Test 4: identical mode/scale/vrr/transform request must be a true no-op (zero wlr_output commits).
+    {
+        struct CommitCounter {
+            struct wl_listener listener{};
+            int count{0};
+            static void handle(struct wl_listener* l, void*) {
+                CommitCounter* self = wl_container_of(l, self, listener);
+                ++self->count;
+            }
+        } cc{};
+        cc.listener.notify = CommitCounter::handle;
+        wl_signal_add(&wlr_out->events.commit, &cc.listener);
+
+        const int32_t cur_w = wlr_out->current_mode ? wlr_out->current_mode->width : wlr_out->width;
+        const int32_t cur_h = wlr_out->current_mode ? wlr_out->current_mode->height : wlr_out->height;
+        const int32_t cur_mhz = wlr_out->current_mode ? wlr_out->current_mode->refresh : wlr_out->refresh;
+        const bool cur_vrr = (wlr_out->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED);
+        const uint8_t cur_tr = static_cast<uint8_t>(wlr_out->transform % 8);
+        bool cb_ok = false;
+        out.request_display_config(
+            cur_w, cur_h, cur_mhz, wlr_out->scale, cur_vrr, false,
+            (1u << 0) | (1u << 1) | (1u << 2) | (1u << 4),
+            [&](bool ok) { cb_ok = ok; }, 4000, cur_tr);
+        wl_list_remove(&cc.listener.link);
+        if (!cb_ok) {
+            return fail("identical request_display_config callback returned false");
+        }
+        if (cc.count != 0) {
+            return fail("identical request_display_config triggered " + std::to_string(cc.count) +
+                        " redundant wlr_output commit(s)");
+        }
+    }
+
     wlr_scene_node_destroy(&scene->tree.node);
     wlr_allocator_destroy(allocator);
     wlr_renderer_destroy(renderer);

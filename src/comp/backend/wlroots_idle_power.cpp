@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Abhishek Gour
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wlroots_backend_internal.hpp"
+#include "comp/output/output_frame_state.hpp"
 
 namespace tinexus::comp {
 
@@ -46,6 +47,9 @@ bool WlrootsBackend::is_output_enabled_by_projection(const struct wlr_output* o)
 
 void WlrootsBackend::layout_attach_output_at(struct wlr_output* o, int32_t x, int32_t y) {
         if (!o || !m_output_layout) return;
+        if (!output_layout_needs_move(m_output_layout, o, x, y)) {
+            return;
+        }
         const bool already_in = (wlr_output_layout_get(m_output_layout, o) != nullptr);
         struct wlr_output_layout_output* lo = wlr_output_layout_add(m_output_layout, o, x, y);
         if (lo && !already_in) {

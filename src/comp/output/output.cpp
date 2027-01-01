@@ -511,24 +511,11 @@ void TinexusOutput::resume_after_session_reactivation() {
     wlr_output_schedule_frame(m_output);
 }
 
-bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool allow_scene_buffer) {
+bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool allow_scene_buffer, bool* out_changed) {
+    if (out_changed) *out_changed = false;
     if (!m_output) return false;
 
     const bool pure_night_light = (cfg.flags == (1 << 3));
-    if (!pure_night_light) {
-        release_backdrop_resources();
-        BlurManager::instance().release_output_resources(m_output);
-    }
-
-    if ((cfg.flags & (1 << 3)) != 0) {
-        double g_gain = 1.0;
-        double b_gain = 1.0;
-        compute_night_light_gains(cfg.night_light, cfg.night_light_temp, g_gain, b_gain);
-        m_night_light_enabled = cfg.night_light;
-        m_night_light_temp = static_cast<uint16_t>(std::clamp(static_cast<int>(cfg.night_light_temp), 2700, 6500));
-        m_night_light_g = static_cast<float>(g_gain);
-        m_night_light_b = static_cast<float>(b_gain);
-    }
 
     auto find_best_mode = [&]() -> struct wlr_output_mode* {
         struct wlr_output_mode* best = nullptr;
@@ -546,19 +533,58 @@ bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool 
         return best;
     };
 
+    struct wlr_output_mode* selected_mode = nullptr;
+    int32_t target_w = cfg.width;
+    int32_t target_h = cfg.height;
+    int32_t target_mhz = cfg.refresh_mhz;
+    if ((cfg.flags & (1u << 0)) != 0 && cfg.width > 0 && cfg.height > 0) {
+        selected_mode = find_best_mode();
+        if (selected_mode) {
+            target_w = selected_mode->width;
+            target_h = selected_mode->height;
+            target_mhz = selected_mode->refresh;
+        }
+    }
+
+    bool needs_enable = false;
+    const uint8_t diff_flags = output_config_diff_flags(
+        m_output, cfg.flags, target_w, target_h, target_mhz,
+        cfg.scale, cfg.vrr_enabled, cfg.transform, &needs_enable);
+
+    // True no-op: when output is already enabled and every requested field
+    // matches current hardware state, skip commit and preserve caches/blur FBOs.
+    if (!pure_night_light && !needs_enable && diff_flags == 0) {
+        return true;
+    }
+
+    if (!pure_night_light) {
+        release_backdrop_resources();
+        BlurManager::instance().release_output_resources(m_output);
+    }
+
+    if ((cfg.flags & (1 << 3)) != 0) {
+        double g_gain = 1.0;
+        double b_gain = 1.0;
+        compute_night_light_gains(cfg.night_light, cfg.night_light_temp, g_gain, b_gain);
+        m_night_light_enabled = cfg.night_light;
+        m_night_light_temp = static_cast<uint16_t>(std::clamp(static_cast<int>(cfg.night_light_temp), 2700, 6500));
+        m_night_light_g = static_cast<float>(g_gain);
+        m_night_light_b = static_cast<float>(b_gain);
+    }
+
     auto try_commit = [&](bool with_scene, bool override_vrr, bool force_vrr_val) -> bool {
         struct wlr_output_state state{};
         wlr_output_state_init(&state);
-        if (!m_output->enabled || !pure_night_light) {
+        if (needs_enable) {
             wlr_output_state_set_enabled(&state, true);
         }
 
-        if ((cfg.flags & (1 << 0)) != 0 && cfg.width > 0 && cfg.height > 0) {
-            if (struct wlr_output_mode* best_mode = find_best_mode()) {
+        if ((diff_flags & (1u << 0)) != 0 && cfg.width > 0 && cfg.height > 0) {
+            if (selected_mode) {
                 log::info("[DisplayConfig] Selected hardware mode {}x{}@{}mHz (requested {}x{}@{}mHz)",
-                          best_mode->width, best_mode->height, best_mode->refresh,
+                          selected_mode->width, selected_mode->height, selected_mode->refresh,
                           cfg.width, cfg.height, cfg.refresh_mhz);
-                wlr_output_state_set_mode(&state, best_mode);
+                wlr_output_state_set_mode(&state, selected_mode);
             } else {
                 log::info("[DisplayConfig] Requesting custom mode {}x{}@{}mHz on '{}'",
                           cfg.width, cfg.height, cfg.refresh_mhz > 0 ? cfg.refresh_mhz : 60000,
@@ -568,16 +594,16 @@ bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool 
             }
         }
 
-        if ((cfg.flags & (1 << 1)) != 0 && cfg.scale >= 0.5f && cfg.scale <= 4.0f) {
+        if ((diff_flags & (1u << 1)) != 0 && cfg.scale >= 0.5f && cfg.scale <= 4.0f) {
             wlr_output_state_set_scale(&state, cfg.scale);
         }
 
-        if ((cfg.flags & (1 << 4)) != 0) {
+        if ((diff_flags & (1u << 4)) != 0) {
             wlr_output_state_set_transform(&state, static_cast<enum wl_output_transform>(cfg.transform % 8));
         }
 
         if (m_output->adaptive_sync_supported) {
-            if ((cfg.flags & (1 << 2)) != 0) {
+            if ((diff_flags & (1u << 2)) != 0) {
                 wlr_output_state_set_adaptive_sync_enabled(&state, cfg.vrr_enabled);
             } else if (override_vrr) {
                 wlr_output_state_set_adaptive_sync_enabled(&state, force_vrr_val);
@@ -680,6 +706,9 @@ bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool 
             wlr_damage_ring_add_whole(&so->damage_ring);
         }
     }
+    if (ok && out_changed) {
+        *out_changed = true;
+    }
     return ok;
 }
 
@@ -727,13 +756,51 @@ bool TinexusOutput::request_display_config(int32_t width,
         return true;
     }
 
+    // If this request is a pure no-op and no other config commit is pending,
+    // succeed immediately without queuing a deferred commit or touching DRM.
+    if (flags != (1u << 3) && m_output->enabled && !m_pending_config.active) {
+        int32_t target_w = cfg.width;
+        int32_t target_h = cfg.height;
+        int32_t target_mhz = cfg.refresh_mhz;
+        if ((cfg.flags & (1u << 0)) != 0 && cfg.width > 0 && cfg.height > 0) {
+            struct wlr_output_mode* best = nullptr;
+            int32_t best_diff = INT32_MAX;
+            struct wlr_output_mode* m = nullptr;
+            wl_list_for_each(m, &m_output->modes, link) {
+                if (m->width == cfg.width && m->height == cfg.height) {
+                    int32_t diff = (cfg.refresh_mhz > 0) ? std::abs(m->refresh - cfg.refresh_mhz) : 0;
+                    if (!best || diff < best_diff) {
+                        best = m;
+                        best_diff = diff;
+                    }
+                }
+            }
+            if (best) {
+                target_w = best->width;
+                target_h = best->height;
+                target_mhz = best->refresh;
+            }
+        }
+        bool needs_enable = false;
+        const uint8_t diff_flags = output_config_diff_flags(
+            m_output, cfg.flags, target_w, target_h, target_mhz,
+            cfg.scale, cfg.vrr_enabled, cfg.transform, &needs_enable);
+        if (!needs_enable && diff_flags == 0) {
+            if (cfg.on_applied) cfg.on_applied(true);
+            return true;
+        }
+    }
+
     // If a DRM page-flip is already in-flight, defer atomic KMS mode commit to next frame()
     // so DRM never rejects with -EBUSY.
     if (m_output->enabled && !m_output->frame_pending) {
-        if (apply_config_internal(cfg, true)) {
+        bool changed = false;
+        if (apply_config_internal(cfg, true, &changed)) {
             if (cfg.on_applied) cfg.on_applied(true);
-            mark_overlay_dirty(true);
-            wlr_output_schedule_frame(m_output);
+            if (changed) {
+                mark_overlay_dirty(true);
+                wlr_output_schedule_frame(m_output);
+            }
             return true;
         }
     }

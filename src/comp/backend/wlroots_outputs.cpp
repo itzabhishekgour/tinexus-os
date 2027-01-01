@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Abhishek Gour
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wlroots_backend_internal.hpp"
+#include "comp/output/output_frame_state.hpp"
 #include "common/AtomicFile.hpp"
 #include <cstring>
 #include <systemd/sd-bus.h>
@@ -666,6 +667,7 @@ bool WlrootsBackend::apply_profile_immediate(const DisplayLayoutProfile& prof, s
                 }
                 continue;
             }
+            const bool was_enabled = o->enabled;
             if (!o->enabled) {
                 out_ptr->enable();
             }
@@ -674,17 +676,27 @@ bool WlrootsBackend::apply_profile_immediate(const DisplayLayoutProfile& prof, s
             if (e.scale >= 0.5f && e.scale <= 4.0f) flags |= (1u << 1);
             if (o->adaptive_sync_supported) flags |= (1u << 2);
             flags |= (1u << 4); // transform
-            out_ptr->request_display_config(
-                e.width, e.height, e.refresh_mhz, e.scale, e.vrr, false, flags, {}, 4000, e.transform);
-            layout_attach_output_at(o, e.x, e.y);
+            const bool cfg_differs = (output_config_diff_flags(
+                o, flags, e.width, e.height, e.refresh_mhz, e.scale, e.vrr, e.transform) != 0);
+            const bool pos_differs = output_layout_needs_move(m_output_layout, o, e.x, e.y);
+            if (!was_enabled || cfg_differs) {
+                out_ptr->request_display_config(
+                    e.width, e.height, e.refresh_mhz, e.scale, e.vrr, false, flags, {}, 4000, e.transform);
+            }
+            if (pos_differs) {
+                layout_attach_output_at(o, e.x, e.y);
+            }
             TinexusOutput* mirror_src = nullptr;
             if (!e.mirror_of.empty() && e.mirror_of != e.connector) {
                 mirror_src = find_output_wrapper(e.mirror_of);
             } else if (prof.projection_mode == 1 && e.connector != m_primary_connector) {
                 mirror_src = find_output_wrapper(m_primary_connector);
             }
+            const bool mirror_differs = (out_ptr->mirror_source() != mirror_src);
             out_ptr->set_mirror_source(mirror_src);
-            out_ptr->invalidate_backdrop_cache();
+            if (!was_enabled || cfg_differs || pos_differs || mirror_differs) {
+                out_ptr->invalidate_backdrop_cache();
+            }
         }
 
         // Rehome orphaned layers and windows onto primary output.
