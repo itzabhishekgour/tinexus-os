@@ -939,6 +939,29 @@ void TinexusOutput::frame() {
         return;
     }
 
+    // Apply any pending display configuration (mode, scale, transform, VRR) BEFORE
+    // entering the Mirror early-return branch so simultaneous mode+mirror updates apply.
+    if (m_pending_config.active) {
+        PendingDisplayConfig cfg = std::move(m_pending_config);
+        m_pending_config = PendingDisplayConfig{};
+        const bool ok = apply_config_internal(cfg, true);
+        if (!ok && m_output->frame_pending && cfg.retries_left > 0) {
+            --cfg.retries_left;
+            m_pending_config = std::move(cfg);
+            wlr_output_schedule_frame(m_output);
+        } else {
+            if (cfg.on_applied) {
+                cfg.on_applied(ok);
+            }
+            constexpr uint8_t kLayoutConfigFlags = (1u << 0) | (1u << 1) | (1u << 4);
+            if (ok && m_delegate && (cfg.flags & kLayoutConfigFlags) != 0) {
+                m_delegate->on_output_config_applied(m_output, cfg.flags);
+            }
+        }
+        wlr_damage_ring_add_whole(&bd_scene_out->damage_ring);
+        m_overlay_dirty = true;
+    }
+
     // Decision 4: Aspect-ratio preserving letterbox mirror when source output differs in shape.
     // Security invariant (Audit A): check session lock BEFORE touching any source buffer.
     // When locked, never fall back to last_backdrop_buffer() or to the desktop scene commit;
@@ -1006,72 +1029,57 @@ void TinexusOutput::frame() {
             }
             return;
         }
-        struct wlr_buffer* src_buf = m_mirror_source->last_backdrop_buffer();
-        if (src_out && src_out->enabled && src_buf && !m_output->frame_pending) {
-            if (wlr_output_configure_primary_swapchain(m_output, nullptr, &m_output->swapchain) && m_output->swapchain) {
-                if (struct wlr_buffer* dst_buf = wlr_swapchain_acquire(m_output->swapchain)) {
-                    struct wlr_texture* src_tex = wlr_texture_from_buffer(m_renderer, src_buf);
-                    struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_renderer, dst_buf, nullptr);
-                    if (pass) {
-                        struct wlr_render_rect_options bg{};
-                        bg.box = {0, 0, dst_buf->width, dst_buf->height};
-                        bg.color = {0.0f, 0.0f, 0.0f, 1.0f};
-                        bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
-                        wlr_render_pass_add_rect(pass, &bg);
-                        if (src_tex) {
-                            const auto lb = DisplayConfigStore::compute_mirror_letterbox(
-                                src_buf->width, src_buf->height, dst_buf->width, dst_buf->height);
-                            struct wlr_render_texture_options opts{};
-                            opts.texture = src_tex;
-                            opts.dst_box = {lb.x, lb.y, lb.width, lb.height};
-                            opts.filter_mode = WLR_SCALE_FILTER_BILINEAR;
-                            opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
-                            wlr_render_pass_add_texture(pass, &opts);
-                        }
-                        wlr_output_add_software_cursors_to_render_pass(m_output, pass, nullptr);
-                        wlr_render_pass_submit(pass);
+        struct wlr_buffer* src_buf = m_mirror_source->last_composed_buffer();
+        if (m_output->frame_pending || !src_out || !src_out->enabled || !src_buf) {
+            m_overlay_dirty = true;
+            wlr_output_schedule_frame(m_output);
+            return;
+        }
+        if (wlr_output_configure_primary_swapchain(m_output, nullptr, &m_output->swapchain) && m_output->swapchain) {
+            if (struct wlr_buffer* dst_buf = wlr_swapchain_acquire(m_output->swapchain)) {
+                struct wlr_texture* src_tex = wlr_texture_from_buffer(m_renderer, src_buf);
+                struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_renderer, dst_buf, nullptr);
+                if (pass) {
+                    struct wlr_render_rect_options bg{};
+                    bg.box = {0, 0, dst_buf->width, dst_buf->height};
+                    bg.color = {0.0f, 0.0f, 0.0f, 1.0f};
+                    bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                    wlr_render_pass_add_rect(pass, &bg);
+                    if (src_tex) {
+                        const auto lb = DisplayConfigStore::compute_mirror_letterbox(
+                            src_buf->width, src_buf->height, dst_buf->width, dst_buf->height);
+                        struct wlr_render_texture_options opts{};
+                        opts.texture = src_tex;
+                        opts.dst_box = {lb.x, lb.y, lb.width, lb.height};
+                        opts.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+                        opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                        wlr_render_pass_add_texture(pass, &opts);
                     }
-                    if (src_tex) wlr_texture_destroy(src_tex);
-                    if (!m_pending_frame_dump_path.empty()) {
-                        write_buffer_to_ppm_atomic(m_renderer, dst_buf, m_pending_frame_dump_path);
-                        m_pending_frame_dump_path.clear();
-                    }
-                    struct wlr_output_state out_state{};
-                    wlr_output_state_init(&out_state);
-                    prepare_frame_flip_state(m_output, &out_state, dst_buf);
-                    const bool ok = wlr_output_commit_state(m_output, &out_state);
-                    wlr_output_state_finish(&out_state);
-                    wlr_buffer_unlock(dst_buf);
-                    if (ok) {
-                        struct timespec now{};
-                        clock_gettime(CLOCK_MONOTONIC, &now);
-                        wlr_scene_output_send_frame_done(bd_scene_out, &now);
-                        return;
-                    }
+                    wlr_output_add_software_cursors_to_render_pass(m_output, pass, nullptr);
+                    wlr_render_pass_submit(pass);
+                }
+                if (src_tex) wlr_texture_destroy(src_tex);
+                if (!m_pending_frame_dump_path.empty()) {
+                    write_buffer_to_ppm_atomic(m_renderer, dst_buf, m_pending_frame_dump_path);
+                    m_pending_frame_dump_path.clear();
+                }
+                struct wlr_output_state out_state{};
+                wlr_output_state_init(&out_state);
+                prepare_frame_flip_state(m_output, &out_state, dst_buf);
+                const bool ok = wlr_output_commit_state(m_output, &out_state);
+                wlr_output_state_finish(&out_state);
+                wlr_buffer_unlock(dst_buf);
+                if (ok) {
+                    struct timespec now{};
+                    clock_gettime(CLOCK_MONOTONIC, &now);
+                    wlr_scene_output_send_frame_done(bd_scene_out, &now);
+                } else {
+                    m_overlay_dirty = true;
+                    wlr_output_schedule_frame(m_output);
                 }
             }
         }
-    }
-
-    if (m_pending_config.active) {
-        PendingDisplayConfig cfg = std::move(m_pending_config);
-        m_pending_config = PendingDisplayConfig{};
-        const bool ok = apply_config_internal(cfg, true);
-        if (!ok && m_output->frame_pending && cfg.retries_left > 0) {
-            --cfg.retries_left;
-            m_pending_config = std::move(cfg);
-            wlr_output_schedule_frame(m_output);
-        } else {
-            if (cfg.on_applied) {
-                cfg.on_applied(ok);
-            }
-            constexpr uint8_t kLayoutConfigFlags = (1u << 0) | (1u << 1) | (1u << 4);
-            if (ok && m_delegate && (cfg.flags & kLayoutConfigFlags) != 0) {
-                m_delegate->on_output_config_applied(m_output, cfg.flags);
-            }
-        }
-        wlr_damage_ring_add_whole(&bd_scene_out->damage_ring);
-        m_overlay_dirty = true;
+        return;
     }
 
     const bool has_anims = AnimationManager::instance().has_active_animations() ||
@@ -1129,9 +1137,11 @@ void TinexusOutput::frame() {
     }
 
     const bool need_sw_night_light = m_night_light_enabled && !m_night_light_hw_gamma;
-    const bool fullscreen_scanout_bypass = (m_composite_info.fullscreen_active && !m_composite_info.has_visible_overlay && !m_composite_info.has_modal_overlay && !need_sw_night_light);
+    const bool need_mirror_capture = (m_mirror_dependents > 0);
+    const bool fullscreen_scanout_bypass = !need_mirror_capture &&
+        (m_composite_info.fullscreen_active && !m_composite_info.has_visible_overlay && !m_composite_info.has_modal_overlay && !need_sw_night_light);
     const bool need_composite = !fullscreen_scanout_bypass &&
-                                (m_composite_info.has_visible_overlay || !m_composite_info.blur_targets.empty() || need_sw_night_light) &&
+                                (need_mirror_capture || m_composite_info.has_visible_overlay || !m_composite_info.blur_targets.empty() || need_sw_night_light) &&
                                 m_composite_info.overlay_scene != nullptr;
 
     if (!need_composite) {

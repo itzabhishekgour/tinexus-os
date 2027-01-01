@@ -498,6 +498,15 @@ void WlrootsBackend::set_layer_surfaces_enabled(bool enabled) {
                 if (enabled && (!wrapper->layer_surface->surface || !wrapper->layer_surface->surface->mapped)) {
                     continue; // Do not re-enable unmapped overlays (e.g. hidden RestInTray or closed popups)
                 }
+                if (enabled && is_output_mirrored(wrapper->layer_surface->output)) {
+                    const char* ns = wrapper->layer_surface->wl_namespace;
+                    const bool is_lock_ns = (ns && (std::strcmp(ns, "tinexus-lock") == 0 ||
+                                                    std::strcmp(ns, "lock") == 0 ||
+                                                    std::strcmp(ns, "lockscreen") == 0));
+                    if (!is_lock_ns) {
+                        continue; // Keep duplicate layer surfaces suppressed on mirrored outputs.
+                    }
+                }
                 wlr_scene_node_set_enabled(&wrapper->scene_layer->tree->node, enabled);
                 count++;
             }

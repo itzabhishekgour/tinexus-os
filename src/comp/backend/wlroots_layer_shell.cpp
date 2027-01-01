@@ -249,6 +249,9 @@ void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void
                     allow_enable = w->backend->m_lock_sm.is_locked() && expected_pid > 0 && client_pid == expected_pid;
                 }
             }
+            if (w->backend->is_output_mirrored(w->layer_surface->output) && !is_lock_ns) {
+                allow_enable = false;
+            }
             if (w->scene_layer && w->scene_layer->tree) {
                 wlr_scene_node_set_enabled(&w->scene_layer->tree->node, allow_enable);
             }
@@ -345,6 +348,13 @@ void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void
             bool is_lock_ns = (ns && (strcmp(ns, "tinexus-lock") == 0 ||
                                       strcmp(ns, "lock") == 0 ||
                                       strcmp(ns, "lockscreen") == 0));
+
+            if (w->backend->is_output_mirrored(w->layer_surface->output) && !is_lock_ns) {
+                if (w->scene_layer && w->scene_layer->tree) {
+                    wlr_scene_node_set_enabled(&w->scene_layer->tree->node, false);
+                }
+                return;
+            }
 
             if (is_lock_ns && w->layer_surface->surface && w->layer_surface->surface->mapped) {
                 if (!w->backend->m_greeter_mode) {

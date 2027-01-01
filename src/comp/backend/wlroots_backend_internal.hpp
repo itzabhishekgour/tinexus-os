@@ -1422,6 +1422,7 @@ private:
                     }
                 }
             }
+            sync_mirrored_layer_surfaces();
             sync_windows_after_layout_change(old_boxes, primary, mode == 1, nullptr);
 
             update_background_fill();
@@ -1496,6 +1497,8 @@ private:
 
     static bool is_trusted_overlay_exclusive_client(pid_t pid) noexcept;
     void rearrange_layers(struct wlr_output* out);
+    bool is_output_mirrored(const struct wlr_output* out) const noexcept;
+    void sync_mirrored_layer_surfaces();
 
     void recalculate_output_work_area(struct wlr_output* out);
 

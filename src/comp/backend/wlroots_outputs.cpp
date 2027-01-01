@@ -979,6 +979,7 @@ bool WlrootsBackend::apply_profile_immediate(const DisplayLayoutProfile& prof, s
                 }
             }
         }
+        sync_mirrored_layer_surfaces();
         sync_windows_after_layout_change(
             old_boxes, primary,
             m_projection_mode == static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Mirror),
@@ -1350,6 +1351,7 @@ void WlrootsBackend::on_output_destroyed(TinexusOutput* dead_out) {
         if (fallback) {
             rearrange_layers(fallback);
         }
+        sync_mirrored_layer_surfaces();
         sync_windows_after_layout_change(old_boxes, fallback, false, dead_wlr);
 
         update_background_fill();
@@ -1552,6 +1554,35 @@ bool WlrootsBackend::has_exclusive_overlay_surface(struct wlr_surface* exclude) 
             }
         }
         return false;
+    }
+
+bool WlrootsBackend::is_output_mirrored(const struct wlr_output* out) const noexcept {
+        if (!out) return false;
+        for (const auto& op : m_outputs) {
+            if (op && op->get_wlr_output() == out) {
+                return op->mirror_source() != nullptr;
+            }
+        }
+        return false;
+    }
+
+void WlrootsBackend::sync_mirrored_layer_surfaces() {
+        for (auto* w : m_layer_surfaces) {
+            if (!w || !w->layer_surface || !w->scene_layer || !w->scene_layer->tree) continue;
+            const char* ns = w->layer_surface->wl_namespace;
+            const bool is_lock_ns = (ns && (std::strcmp(ns, "tinexus-lock") == 0 ||
+                                            std::strcmp(ns, "lock") == 0 ||
+                                            std::strcmp(ns, "lockscreen") == 0));
+            if (is_lock_ns) continue;
+            if (is_output_mirrored(w->layer_surface->output)) {
+                wlr_scene_node_set_enabled(&w->scene_layer->tree->node, false);
+            } else if (!m_is_locked && w->layer_surface->surface && w->layer_surface->surface->mapped) {
+                if (is_dock_layer_namespace(ns) && m_shell_appgrid_blur_active) {
+                    continue;
+                }
+                wlr_scene_node_set_enabled(&w->scene_layer->tree->node, true);
+            }
+        }
     }
 
 void WlrootsBackend::rearrange_layers(struct wlr_output* out) {
