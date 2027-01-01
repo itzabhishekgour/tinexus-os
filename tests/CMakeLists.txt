@@ -1748,6 +1748,13 @@ if(Python3_FOUND)
         TIMEOUT 60
         SKIP_RETURN_CODE 77
     )
+    add_test(NAME integration_test_ki070_ipcd_auth
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_ki070_ipcd_auth.py
+                     $<TARGET_FILE:tinexus-ipcd>)
+    set_tests_properties(integration_test_ki070_ipcd_auth PROPERTIES
+        TIMEOUT 60
+        SKIP_RETURN_CODE 77
+    )
     set_tests_properties(integration_test_comp_focus_popups PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
         SKIP_RETURN_CODE 77

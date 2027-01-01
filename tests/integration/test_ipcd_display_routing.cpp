@@ -123,11 +123,19 @@ int main(int argc, char** argv) {
     ::usleep(80000);
 
     // Send a uniquely tagged payload for EVERY display message type from producer.
-    // SHELL_CLIENT_DISCONNECTED is broker-only and must be dropped when sent by a client.
+    // SHELL_CLIENT_DISCONNECTED is broker-only; shell/blur/shortcut-inhibit types
+    // require verified first-party peer executables (KI-070).
     const uint16_t shell_disc = static_cast<uint16_t>(DisplayMessageType::SHELL_CLIENT_DISCONNECTED);
+    auto is_identity_gated = [](uint16_t t) {
+        return t == static_cast<uint16_t>(DisplayMessageType::PREVIEW_SLOTS_SHM_INFO) ||
+               t == static_cast<uint16_t>(DisplayMessageType::PREVIEW_CLIENT_ACK) ||
+               t == static_cast<uint16_t>(DisplayMessageType::SHELL_BLUR_STATE) ||
+               t == static_cast<uint16_t>(DisplayMessageType::SHELL_BLUR_REGION) ||
+               t == static_cast<uint16_t>(DisplayMessageType::SHORTCUTS_INHIBIT);
+    };
     std::set<uint16_t> expected;
     for (uint16_t t = first; t <= last; ++t) {
-        if (t != shell_disc) {
+        if (t != shell_disc && !is_identity_gated(t)) {
             expected.insert(t);
         }
         struct {

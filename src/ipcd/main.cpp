@@ -48,6 +48,37 @@ uint32_t g_shell_owner_pid{0};
 int g_shortcuts_inhibit_owner_fd{-1};
 std::unordered_map<std::string, int> g_blur_ns_owners;
 
+bool is_trusted_ipc_binary(const std::optional<tinexus::ipcd::security::PeerIdentity>& peer,
+                           std::initializer_list<const char*> allowed_names) noexcept {
+    if (!peer || peer->uid != ::getuid()) {
+        return false;
+    }
+    const std::string_view exe = peer->executable_path;
+    if (exe.empty() || exe == "unknown" || exe.ends_with(" (deleted)")) {
+        return false;
+    }
+    for (const char* name : allowed_names) {
+        if (exe == std::string("/usr/bin/") + name) {
+            return true;
+        }
+    }
+    // Allow sibling binaries when tinexus-ipcd runs from a non-/usr/bin build/test dir.
+    char self_buf[4096]{};
+    const ssize_t sn = ::readlink("/proc/self/exe", self_buf, sizeof(self_buf) - 1);
+    if (sn > 0) {
+        self_buf[sn] = '\0';
+        const std::filesystem::path self_dir = std::filesystem::path(self_buf).parent_path();
+        if (!self_dir.empty() && self_dir != "/usr/bin") {
+            for (const char* name : allowed_names) {
+                if (exe == (self_dir / name).string()) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool is_shell_owned_msg(uint16_t raw_msg_type) noexcept {
     using DT = tinexus::ipcd::protocol::DisplayMessageType;
     return raw_msg_type == static_cast<uint16_t>(DT::PREVIEW_SLOTS_SHM_INFO) ||
@@ -130,6 +161,11 @@ void dispatch_message(int sender_fd,
         }
         if (is_shell_owned_msg(raw_msg_type)) {
             auto peer = tinexus::ipcd::security::PeerValidator::get_peer_identity(sender_fd);
+            if (!is_trusted_ipc_binary(peer, {"tinexus-shell"})) {
+                tinexus::log::warn("[ipcd] Rejected unauthorized shell state msg_type=0x{:04x} from fd={} exe='{}'",
+                                   raw_msg_type, sender_fd, peer ? peer->executable_path : "unknown");
+                return;
+            }
             const uint32_t peer_pid = peer ? static_cast<uint32_t>(peer->pid) : 0u;
             if (g_shell_owner_fd == -1) {
                 g_shell_owner_fd = sender_fd;
@@ -141,6 +177,12 @@ void dispatch_message(int sender_fd,
                 return;
             }
         } else if (raw_msg_type == static_cast<uint16_t>(DT::SHELL_BLUR_REGION)) {
+            auto peer = tinexus::ipcd::security::PeerValidator::get_peer_identity(sender_fd);
+            if (!is_trusted_ipc_binary(peer, {"tinexus-shell", "tinexus-dock", "tinexus-desktop", "tinexus-files"})) {
+                tinexus::log::warn("[ipcd] Rejected unauthorized SHELL_BLUR_REGION from fd={} exe='{}'",
+                                   sender_fd, peer ? peer->executable_path : "unknown");
+                return;
+            }
             const std::string ns = safe_blur_namespace(payload);
             if (!ns.empty()) {
                 auto it = g_blur_ns_owners.find(ns);
@@ -152,19 +194,26 @@ void dispatch_message(int sender_fd,
                     return;
                 }
             }
-        } else if (raw_msg_type == static_cast<uint16_t>(DT::SHORTCUTS_INHIBIT) &&
-                   payload.size() >= sizeof(protocol::ShortcutInhibitPayload)) {
-            const auto* p = reinterpret_cast<const protocol::ShortcutInhibitPayload*>(payload.data());
-            if (p->inhibited != 0) {
-                if (g_shortcuts_inhibit_owner_fd == -1) {
-                    g_shortcuts_inhibit_owner_fd = sender_fd;
-                } else if (g_shortcuts_inhibit_owner_fd != sender_fd) {
-                    tinexus::log::warn("[ipcd] Rejected SHORTCUTS_INHIBIT from fd={} (owned by fd={})",
-                                       sender_fd, g_shortcuts_inhibit_owner_fd);
-                    return;
+        } else if (raw_msg_type == static_cast<uint16_t>(DT::SHORTCUTS_INHIBIT)) {
+            auto peer = tinexus::ipcd::security::PeerValidator::get_peer_identity(sender_fd);
+            if (!is_trusted_ipc_binary(peer, {"tinexus-settings-ui"})) {
+                tinexus::log::warn("[ipcd] Rejected unauthorized SHORTCUTS_INHIBIT from fd={} exe='{}'",
+                                   sender_fd, peer ? peer->executable_path : "unknown");
+                return;
+            }
+            if (payload.size() >= sizeof(protocol::ShortcutInhibitPayload)) {
+                const auto* p = reinterpret_cast<const protocol::ShortcutInhibitPayload*>(payload.data());
+                if (p->inhibited != 0) {
+                    if (g_shortcuts_inhibit_owner_fd == -1) {
+                        g_shortcuts_inhibit_owner_fd = sender_fd;
+                    } else if (g_shortcuts_inhibit_owner_fd != sender_fd) {
+                        tinexus::log::warn("[ipcd] Rejected SHORTCUTS_INHIBIT from fd={} (owned by fd={})",
+                                           sender_fd, g_shortcuts_inhibit_owner_fd);
+                        return;
+                    }
+                } else if (g_shortcuts_inhibit_owner_fd == sender_fd) {
+                    g_shortcuts_inhibit_owner_fd = -1;
                 }
-            } else if (g_shortcuts_inhibit_owner_fd == sender_fd) {
-                g_shortcuts_inhibit_owner_fd = -1;
             }
         }
         auto subscribers = broker::PubSubBroker::instance().get_subscribers(raw_msg_type);
