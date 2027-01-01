@@ -8,9 +8,29 @@ Item {
     id: presentation
     anchors.fill: parent
 
+    readonly property var tips: [
+        {
+            title: qsTr("Tinexus OS"),
+            body: qsTr("Setting things up — this usually takes just a few minutes.")
+        },
+        {
+            title: qsTr("JellyFluid & Aura"),
+            body: qsTr("Warm Dusk and Daylight surfaces designed to stay calm and readable.")
+        },
+        {
+            title: qsTr("TArk Compositor (Tinexus-comps)"),
+            body: qsTr("Dual-Kawase blur and multi-monitor layouts powered by wlroots-0.19.")
+        },
+        {
+            title: qsTr("Press Alt+Space anytime"),
+            body: qsTr("Search apps, files, and settings — supervised by tinexus-serviced with zero telemetry.")
+        }
+    ]
+
     Rectangle {
         anchors.fill: parent
         color: SlideTheme.bg
+        clip: true
 
         Image {
             anchors.fill: parent
@@ -18,253 +38,99 @@ Item {
             sourceSize: Qt.size(960, 540)
             fillMode: Image.PreserveAspectCrop
             smooth: true
+            scale: 1.04
+            transformOrigin: Item.Center
             Accessible.ignored: true
+
+            SequentialAnimation on scale {
+                running: presentation.visible
+                loops: Animation.Infinite
+                NumberAnimation { from: 1.04; to: 1.09; duration: 16000; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 1.09; to: 1.04; duration: 16000; easing.type: Easing.InOutSine }
+            }
         }
 
-        // Translucent vertical scrim for crisp contrast across the entire liquid-glass backdrop
+        // Calm uniform veil so the centered logo and single rotating message stay effortlessly readable
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(0.04, 0.05, 0.07, 0.34) }
-                GradientStop { position: 0.52; color: Qt.rgba(0.04, 0.05, 0.07, 0.52) }
-                GradientStop { position: 1.0; color: Qt.rgba(0.04, 0.05, 0.07, 0.78) }
+                GradientStop { position: 0.0; color: Qt.rgba(0.03, 0.04, 0.06, 0.42) }
+                GradientStop { position: 0.55; color: Qt.rgba(0.03, 0.04, 0.06, 0.58) }
+                GradientStop { position: 1.0; color: Qt.rgba(0.03, 0.04, 0.06, 0.80) }
             }
         }
 
-        SwipeView {
-            id: view
-            anchors.fill: parent
-            anchors.bottomMargin: 44
-            currentIndex: indicator.currentIndex
+        // Steady centered logo anchored across the entire installation (no jumping deck layouts)
+        Column {
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: -10
+            width: Math.min(parent.width - 72, 660)
+            spacing: 22
 
-            Item {
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 96, 560)
-                    height: slide1Col.implicitHeight + 60
-                    radius: 20
-                    color: Qt.rgba(0.07, 0.07, 0.09, 0.54)
-                    border.width: 1
-                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
+            Image {
+                anchors.horizontalCenter: parent.horizontalCenter
+                source: "tinexus-logo.png"
+                sourceSize: Qt.size(96, 96)
+                width: 92
+                height: 92
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                scale: 1.0
 
-                    Column {
-                        id: slide1Col
-                        anchors.centerIn: parent
-                        spacing: 14
-                        width: parent.width - 56
-
-                        Image {
-                            source: "tinexus-logo.png"
-                            sourceSize: Qt.size(96, 96)
-                            width: 92
-                            height: 92
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                        }
-
-                        Text {
-                            text: qsTr("Welcome to Tinexus OS")
-                            width: parent.width
-                            color: "#F4F2ED"
-                            font.family: "Inter"
-                            font.pixelSize: 28
-                            font.weight: Font.DemiBold
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        Text {
-                            text: qsTr("Tinexus Platform (\"Aura\") — a Wayland-native desktop built for simplicity, responsiveness, and control.")
-                            width: parent.width
-                            wrapMode: Text.WordWrap
-                            color: "#DEDCD5"
-                            font.family: "Inter"
-                            font.pixelSize: 14
-                            lineHeight: 1.4
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                    }
+                SequentialAnimation on scale {
+                    running: presentation.visible
+                    loops: Animation.Infinite
+                    NumberAnimation { from: 1.0; to: 1.035; duration: 4000; easing.type: Easing.InOutSine }
+                    NumberAnimation { from: 1.035; to: 1.0; duration: 4000; easing.type: Easing.InOutSine }
                 }
             }
 
-            Item {
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 96, 560)
-                    height: slide2Col.implicitHeight + 64
-                    radius: 20
-                    color: Qt.rgba(0.07, 0.07, 0.09, 0.54)
-                    border.width: 1
-                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
+            SwipeView {
+                id: view
+                width: parent.width
+                height: 96
+                currentIndex: indicator.currentIndex
 
-                    Column {
-                        id: slide2Col
-                        anchors.centerIn: parent
-                        spacing: 14
-                        width: parent.width - 56
+                Repeater {
+                    model: presentation.tips
 
-                        Rectangle {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            radius: 10
-                            color: Qt.rgba(0.31, 0.53, 0.92, 0.18)
-                            border.width: 1
-                            border.color: Qt.rgba(0.31, 0.53, 0.92, 0.42)
-                            implicitWidth: eyebrow2.implicitWidth + 24
-                            implicitHeight: 26
+                    delegate: Item {
+                        id: tipItem
+                        required property int index
+                        required property var modelData
+                        readonly property bool isActive: view.currentIndex === tipItem.index
+
+                        Column {
+                            anchors.centerIn: parent
+                            width: parent.width
+                            spacing: 10
+                            opacity: tipItem.isActive ? 1.0 : 0.0
+                            transform: Translate {
+                                y: tipItem.isActive ? 0 : 10
+                                Behavior on y { NumberAnimation { duration: 360; easing.type: Easing.OutCubic } }
+                            }
+                            Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
 
                             Text {
-                                id: eyebrow2
-                                anchors.centerIn: parent
-                                text: qsTr("DESIGN SYSTEM")
-                                color: "#8AB4F8"
+                                width: parent.width
+                                text: tipItem.modelData.title
+                                color: "#F4F2ED"
                                 font.family: "Inter"
-                                font.pixelSize: 11
+                                font.pixelSize: 26
                                 font.weight: Font.DemiBold
-                                font.letterSpacing: 1.1
+                                horizontalAlignment: Text.AlignHCenter
                             }
-                        }
-
-                        Text {
-                            text: qsTr("JellyFluid & Aura Interface")
-                            width: parent.width
-                            color: "#F4F2ED"
-                            font.family: "Inter"
-                            font.pixelSize: 28
-                            font.weight: Font.DemiBold
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        Text {
-                            text: qsTr("Layered Dusk and Daylight palettes, refined typography, and fluid Qt Quick controls.")
-                            width: parent.width
-                            wrapMode: Text.WordWrap
-                            color: "#DEDCD5"
-                            font.family: "Inter"
-                            font.pixelSize: 14
-                            lineHeight: 1.4
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                    }
-                }
-            }
-
-            Item {
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 96, 560)
-                    height: slide3Col.implicitHeight + 64
-                    radius: 20
-                    color: Qt.rgba(0.07, 0.07, 0.09, 0.54)
-                    border.width: 1
-                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
-
-                    Column {
-                        id: slide3Col
-                        anchors.centerIn: parent
-                        spacing: 14
-                        width: parent.width - 56
-
-                        Rectangle {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            radius: 10
-                            color: Qt.rgba(0.29, 0.87, 0.50, 0.16)
-                            border.width: 1
-                            border.color: Qt.rgba(0.29, 0.87, 0.50, 0.40)
-                            implicitWidth: eyebrow3.implicitWidth + 24
-                            implicitHeight: 26
 
                             Text {
-                                id: eyebrow3
-                                anchors.centerIn: parent
-                                text: qsTr("WAYLAND COMPOSITOR")
-                                color: "#6EE7B7"
+                                width: parent.width
+                                text: tipItem.modelData.body
+                                wrapMode: Text.WordWrap
+                                color: "#D8D6D0"
                                 font.family: "Inter"
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                                font.letterSpacing: 1.1
+                                font.pixelSize: 14
+                                lineHeight: 1.45
+                                horizontalAlignment: Text.AlignHCenter
                             }
-                        }
-
-                        Text {
-                            text: qsTr("TArk Compositor")
-                            width: parent.width
-                            color: "#F4F2ED"
-                            font.family: "Inter"
-                            font.pixelSize: 28
-                            font.weight: Font.DemiBold
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        Text {
-                            text: qsTr("Tinexus OS · TArk — wlroots-0.19 compositor with Dual-Kawase blur and multi-monitor support.")
-                            width: parent.width
-                            wrapMode: Text.WordWrap
-                            color: "#DEDCD5"
-                            font.family: "Inter"
-                            font.pixelSize: 14
-                            lineHeight: 1.4
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                    }
-                }
-            }
-
-            Item {
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 96, 560)
-                    height: slide4Col.implicitHeight + 64
-                    radius: 20
-                    color: Qt.rgba(0.07, 0.07, 0.09, 0.54)
-                    border.width: 1
-                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
-
-                    Column {
-                        id: slide4Col
-                        anchors.centerIn: parent
-                        spacing: 14
-                        width: parent.width - 56
-
-                        Rectangle {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            radius: 10
-                            color: Qt.rgba(0.98, 0.75, 0.14, 0.16)
-                            border.width: 1
-                            border.color: Qt.rgba(0.98, 0.75, 0.14, 0.40)
-                            implicitWidth: eyebrow4.implicitWidth + 24
-                            implicitHeight: 26
-
-                            Text {
-                                id: eyebrow4
-                                anchors.centerIn: parent
-                                text: qsTr("FAST & PRIVATE")
-                                color: "#FCD34D"
-                                font.family: "Inter"
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                                font.letterSpacing: 1.1
-                            }
-                        }
-
-                        Text {
-                            text: qsTr("Alt+Space & Pure C++20 Core")
-                            width: parent.width
-                            color: "#F4F2ED"
-                            font.family: "Inter"
-                            font.pixelSize: 28
-                            font.weight: Font.DemiBold
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        Text {
-                            text: qsTr("Press Alt+Space for the liquid-drop search capsule.\nSupervised by tinexus-serviced with zero telemetry.")
-                            width: parent.width
-                            wrapMode: Text.WordWrap
-                            color: "#DEDCD5"
-                            font.family: "Inter"
-                            font.pixelSize: 14
-                            lineHeight: 1.4
-                            horizontalAlignment: Text.AlignHCenter
                         }
                     }
                 }
@@ -276,26 +142,26 @@ Item {
             count: view.count
             currentIndex: view.currentIndex
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 18
+            anchors.bottomMargin: 20
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 8
 
             delegate: Rectangle {
                 required property int index
                 readonly property bool isCurrent: index === indicator.currentIndex
-                implicitWidth: isCurrent ? 22 : 6
-                implicitHeight: 6
-                radius: 3
-                color: isCurrent ? SlideTheme.accent : Qt.rgba(1.0, 1.0, 1.0, 0.30)
+                implicitWidth: isCurrent ? 20 : 5
+                implicitHeight: 4
+                radius: 2
+                color: isCurrent ? SlideTheme.accent : Qt.rgba(1.0, 1.0, 1.0, 0.28)
 
                 Behavior on color {
-                    ColorAnimation { duration: 150 }
+                    ColorAnimation { duration: 220; easing.type: Easing.OutCubic }
                 }
             }
         }
 
         Timer {
-            interval: 5000
+            interval: 5500
             running: presentation.visible
             repeat: true
             onTriggered: {
