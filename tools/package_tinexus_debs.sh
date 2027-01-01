@@ -949,6 +949,62 @@ OnlyShowIn=Tinexus;
 EOF_DOCK_DESKTOP
 cp -f "$DESK_DIR/usr/share/applications/tinexus-dock.desktop" "$DESK_DIR/etc/xdg/autostart/tinexus-dock.desktop"
 
+# NoDisplay desktop entries matching Qt/xdg-desktop-portal app IDs (KI-097)
+cat << 'EOF_PORTAL_DESKTOPS' > "$DESK_DIR/usr/share/applications/io.tinexus.shell.Dock.desktop"
+[Desktop Entry]
+Name=Tinexus Dock
+Exec=/usr/bin/tinexus-dock
+Icon=user-desktop
+Terminal=false
+Type=Application
+NoDisplay=true
+OnlyShowIn=Tinexus;
+EOF_PORTAL_DESKTOPS
+
+cat << 'EOF_PORTAL_DESKTOPS' > "$DESK_DIR/usr/share/applications/io.tinexus.shell.TopBar.desktop"
+[Desktop Entry]
+Name=Tinexus Shell
+Exec=/usr/bin/tinexus-shell
+Icon=user-desktop
+Terminal=false
+Type=Application
+NoDisplay=true
+OnlyShowIn=Tinexus;
+EOF_PORTAL_DESKTOPS
+
+cat << 'EOF_PORTAL_DESKTOPS' > "$DESK_DIR/usr/share/applications/tinexus-launcher.desktop"
+[Desktop Entry]
+Name=Tinexus Launcher
+Exec=/usr/bin/tinexus-launcher
+Icon=system-search
+Terminal=false
+Type=Application
+NoDisplay=true
+OnlyShowIn=Tinexus;
+EOF_PORTAL_DESKTOPS
+
+cat << 'EOF_PORTAL_DESKTOPS' > "$DESK_DIR/usr/share/applications/tinexus-desktop.desktop"
+[Desktop Entry]
+Name=Tinexus Desktop
+Exec=/usr/bin/tinexus-desktop
+Icon=user-desktop
+Terminal=false
+Type=Application
+NoDisplay=true
+OnlyShowIn=Tinexus;
+EOF_PORTAL_DESKTOPS
+
+cat << 'EOF_PORTAL_DESKTOPS' > "$DESK_DIR/usr/share/applications/tinexus-polkit-agent.desktop"
+[Desktop Entry]
+Name=Tinexus Polkit Agent
+Exec=/usr/bin/tinexus-polkit-agent
+Icon=dialog-password
+Terminal=false
+Type=Application
+NoDisplay=true
+OnlyShowIn=Tinexus;
+EOF_PORTAL_DESKTOPS
+
 # Generate DEBIAN/conffiles for every /etc file shipped in tinexus-desktop
 (cd "$DESK_DIR" && find etc -type f | sort | sed 's|^|/|') > "$DESK_DIR/DEBIAN/conffiles"
 
@@ -1142,6 +1198,18 @@ Icon=tinexus-settings
 Terminal=false
 Type=Application
 Categories=System;Settings;
+EOF
+
+# NoDisplay desktop entry matching Qt/xdg-desktop-portal app ID (KI-097)
+cat > "$APPS_DIR/usr/share/applications/io.tinexus.shell.Settings.desktop" << 'EOF'
+[Desktop Entry]
+Name=Settings
+Comment=Tinexus System Settings
+Exec=/usr/bin/tinexus-settings-ui
+Icon=tinexus-settings
+Terminal=false
+Type=Application
+NoDisplay=true
 EOF
 
 cat > "$APPS_DIR/usr/share/applications/tinexus-terminal.desktop" << 'EOF'
