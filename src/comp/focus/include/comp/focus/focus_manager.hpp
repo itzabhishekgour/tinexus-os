@@ -84,6 +84,24 @@ public:
     }
 
     // ------------------------------------------------------------------
+    // Centralized session-lock gate
+    // ------------------------------------------------------------------
+
+    /// Enable/disable strict session-lock focus & hit-test enforcement.
+    /// When locked, only surfaces approved by the lock validator may receive
+    /// keyboard focus, pointer focus, grabs, or hit-test results.
+    void set_session_locked(bool locked) noexcept;
+    [[nodiscard]] bool is_session_locked() const noexcept { return m_session_locked; }
+
+    /// Register predicate returning true only for authorized lock surfaces.
+    /// Clear with an empty std::function on backend shutdown.
+    void set_lock_surface_validator(std::function<bool(const struct wlr_surface*)> fn) noexcept {
+        m_lock_surface_validator = std::move(fn);
+    }
+
+    [[nodiscard]] bool is_surface_allowed_while_locked(const struct wlr_surface* surface) const noexcept;
+
+    // ------------------------------------------------------------------
     // Pointer focus
     // ------------------------------------------------------------------
 
@@ -154,6 +172,10 @@ private:
 
     // Keyboard focus tracking (keyboard focus)
     struct wlr_surface* m_keyboard_surface{nullptr}; ///< currently keyboard-focused surface
+
+    // Centralized session-lock enforcement
+    bool m_session_locked{false};
+    std::function<bool(const struct wlr_surface*)> m_lock_surface_validator;
 };
 
 } // namespace tinexus::comp

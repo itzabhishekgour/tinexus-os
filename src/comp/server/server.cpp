@@ -111,6 +111,11 @@ static int handle_cmd_fifo(int fd, uint32_t mask, void* data) {
                     std::string conn = cmd.substr(15);
                     while (!conn.empty() && conn.back() == ' ') conn.pop_back();
                     backend->headless_remove_output_for_test(conn);
+                } else if (cmd.starts_with("inject_key ")) {
+                    uint32_t kc = 0, st = 0;
+                    if (sscanf(cmd.c_str() + 11, "%u %u", &kc, &st) == 2) {
+                        backend->inject_key_for_test(kc, st);
+                    }
                 }
             }
         }

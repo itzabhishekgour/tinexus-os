@@ -153,6 +153,28 @@ void WlrootsBackend::simulate_click(uint32_t button, uint32_t state) {
         }
     }
 
+bool WlrootsBackend::inject_key_for_test(uint32_t keycode, uint32_t state) {
+        if (!find_headless_backend(m_wlr_backend)) {
+            return false;
+        }
+        struct wlr_keyboard* kb = (!m_keyboards.empty() && m_keyboards.back() && m_keyboards.back()->keyboard)
+            ? m_keyboards.back()->keyboard
+            : m_baseline_keyboard;
+        if (!kb) {
+            return false;
+        }
+        KeyboardWrapper tmp{};
+        tmp.keyboard = kb;
+        tmp.backend = this;
+        struct wlr_keyboard_key_event ev{};
+        ev.time_msec = 0;
+        ev.keycode = keycode;
+        ev.update_state = true;
+        ev.state = static_cast<enum wl_keyboard_key_state>(state);
+        handle_keyboard_key(&tmp.key, &ev);
+        return true;
+    }
+
 bool WlrootsBackend::dump_screenshot(const std::string& path) {
         if (m_outputs.empty()) {
             log::error("[Backend] No outputs available for screenshot");

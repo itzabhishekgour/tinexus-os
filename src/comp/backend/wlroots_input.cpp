@@ -412,14 +412,15 @@ void WlrootsBackend::handle_keyboard_key(struct wl_listener* listener, void* dat
             }
         } else {
             wrapper->backend->m_super_tap_candidate = false;
-            // Lock mode safety: ensure focus is strictly on lock surface, or cleared if none
-            if (wrapper->backend->m_lock_surface == nullptr) {
-                if (FocusManager::instance().keyboard_focus() != nullptr) {
-                    FocusManager::instance().set_keyboard_focus(nullptr);
+            // Lock mode safety: ensure focus is strictly on an authorized lock surface, or cleared if none
+            struct wlr_surface* cur_kb = FocusManager::instance().keyboard_focus();
+            if (!wrapper->backend->is_authorized_lock_surface(cur_kb)) {
+                if (wrapper->backend->m_lock_surface == nullptr) {
+                    if (cur_kb != nullptr) {
+                        FocusManager::instance().set_keyboard_focus(nullptr);
+                    }
+                    return;
                 }
-                return;
-            }
-            if (FocusManager::instance().keyboard_focus() != wrapper->backend->m_lock_surface) {
                 log::warn("[Keyboard] Session locked but keyboard focus lost! Re-asserting lock surface focus.");
                 FocusManager::instance().set_keyboard_focus(wrapper->backend->m_lock_surface);
             }
@@ -763,15 +764,10 @@ void WlrootsBackend::process_cursor_motion(uint32_t time) {
         // [3D.3] Scene-graph hit-test → FocusManager handles pointer enter/motion/leave
         PickResult pick{nullptr, 0.0, 0.0};
         if (m_is_locked) {
-            if (m_lock_surface != nullptr) {
-                const PickResult raw_pick = FocusManager::instance().pick_surface(
-                    m_cursor->x, m_cursor->y);
-                if (raw_pick.surface == m_lock_surface ||
-                    (raw_pick.surface && raw_pick.surface->resource && m_lock_surface->resource &&
-                     wl_resource_get_client(raw_pick.surface->resource) ==
-                         wl_resource_get_client(m_lock_surface->resource))) {
-                    pick = raw_pick;
-                }
+            const PickResult raw_pick = FocusManager::instance().pick_surface(
+                m_cursor->x, m_cursor->y);
+            if (is_authorized_lock_surface(raw_pick.surface)) {
+                pick = raw_pick;
             }
             FocusManager::instance().update_pointer_focus(pick, time);
         } else {
@@ -1061,11 +1057,7 @@ void WlrootsBackend::handle_cursor_button(struct wl_listener* listener, void* da
 
         auto filter_locked_pick = [self](const PickResult& raw) -> PickResult {
             if (!self->m_is_locked) return raw;
-            if (self->m_lock_surface != nullptr && raw.surface != nullptr &&
-                (raw.surface == self->m_lock_surface ||
-                 (raw.surface->resource && self->m_lock_surface->resource &&
-                  wl_resource_get_client(raw.surface->resource) ==
-                      wl_resource_get_client(self->m_lock_surface->resource)))) {
+            if (self->is_authorized_lock_surface(raw.surface)) {
                 return raw;
             }
             return PickResult{nullptr, 0.0, 0.0};
@@ -1082,7 +1074,7 @@ void WlrootsBackend::handle_cursor_button(struct wl_listener* listener, void* da
             FocusManager::instance().handle_pointer_button(self->m_cursor->x, self->m_cursor->y, true);
         }
 
-        if (self->m_is_locked && self->m_lock_surface == nullptr) {
+        if (self->m_is_locked && !self->is_authorized_lock_surface(FocusManager::instance().pointer_surface())) {
             return;
         }
 
@@ -1105,7 +1097,7 @@ void WlrootsBackend::handle_cursor_axis(struct wl_listener* listener, void* data
         auto* event = static_cast<struct wlr_pointer_axis_event*>(data);
         self->note_user_activity();
         self->process_cursor_motion(event->time_msec);
-        if (self->m_is_locked && self->m_lock_surface == nullptr) {
+        if (self->m_is_locked && !self->is_authorized_lock_surface(FocusManager::instance().pointer_surface())) {
             return;
         }
         SeatManager::instance().notify_axis(

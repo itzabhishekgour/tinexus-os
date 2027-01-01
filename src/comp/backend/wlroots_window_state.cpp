@@ -1260,6 +1260,9 @@ void WlrootsBackend::sync_focus_for_workspace(uint32_t ws_id) noexcept {
                    WorkspaceManager::instance().find_fullscreen_space_for_window(reinterpret_cast<uint64_t>(w)) == ws_id;
         };
 
+        if (m_is_locked) {
+            return;
+        }
         if (m_active_toplevel && !on_ws_top(m_active_toplevel)) {
             m_active_toplevel = nullptr;
         }

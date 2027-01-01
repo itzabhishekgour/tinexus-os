@@ -4,8 +4,29 @@
 
 namespace tinexus::comp {
 
+bool WlrootsBackend::is_authorized_lock_surface(const struct wlr_surface* surface) const noexcept {
+        if (!surface) {
+            return false;
+        }
+        struct wlr_surface* root = wlr_surface_get_root_surface(const_cast<struct wlr_surface*>(surface));
+        if (!root) {
+            root = const_cast<struct wlr_surface*>(surface);
+        }
+        if (m_lock_surface && (surface == m_lock_surface || root == m_lock_surface)) {
+            return true;
+        }
+        for (const auto& ls : m_lock_surfaces) {
+            if (ls && ls->lock_surface && ls->lock_surface->surface &&
+                (surface == ls->lock_surface->surface || root == ls->lock_surface->surface)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
 void WlrootsBackend::sync_locked_flag() noexcept {
         m_is_locked = m_ext_session_locked || m_lock_sm.is_locked() || (m_greeter_mode && m_greeter_locked);
+        FocusManager::instance().set_session_locked(m_is_locked);
     }
 
 void WlrootsBackend::set_locked(bool locked) noexcept {
@@ -587,6 +608,7 @@ bool WlrootsBackend::request_lock() noexcept {
             return true;
         }
         log_lock_ctl(log::Level::Info, "[LockCtl] Session entering fail-closed LOCKED state");
+        dismiss_launcher();
         set_lock_surface(nullptr);
         set_layer_surfaces_enabled(false);
         invalidate_unlocked_composed_buffers();
@@ -636,6 +658,10 @@ void WlrootsBackend::set_lock_surface(struct wlr_surface* surface) noexcept {
                     b->m_lock_surface_destroy_listener.link.next = nullptr;
                 }
                 b->m_lock_surface = nullptr;
+                if (b->m_is_locked) {
+                    FocusManager::instance().set_keyboard_focus(nullptr);
+                    FocusManager::instance().update_pointer_focus(PickResult{nullptr, 0.0, 0.0}, 0);
+                }
             };
             wl_signal_add(&m_lock_surface->events.destroy, &m_lock_surface_destroy_listener);
         }
@@ -654,9 +680,12 @@ void WlrootsBackend::handle_new_session_lock(struct wl_listener* listener, void*
         self->m_current_lock = lock;
         self->m_ext_session_locked = true;
         self->sync_locked_flag();
+        self->dismiss_launcher();
         self->set_layer_surfaces_enabled(false);
         self->invalidate_unlocked_composed_buffers();
         self->update_lock_cover_geometry();
+        FocusManager::instance().set_keyboard_focus(nullptr);
+        FocusManager::instance().update_pointer_focus(PickResult{nullptr, 0.0, 0.0}, 0);
         self->mark_all_outputs_overlay_dirty(true);
 
         self->m_session_lock_new_surface_listener.notify = handle_session_lock_new_surface;
@@ -799,6 +828,11 @@ void WlrootsBackend::handle_session_lock_destroy(struct wl_listener* listener, v
         self->m_current_lock = nullptr;
         // Decision 2: if lock was destroyed without unlock (e.g. client crash), keep safety cover active.
         self->sync_locked_flag();
+        if (self->m_is_locked) {
+            self->set_lock_surface(nullptr);
+            FocusManager::instance().set_keyboard_focus(nullptr);
+            FocusManager::instance().update_pointer_focus(PickResult{nullptr, 0.0, 0.0}, 0);
+        }
         self->invalidate_unlocked_composed_buffers();
         self->update_lock_cover_geometry();
         if (self->m_ext_session_locked && !self->m_shutting_down && !self->m_greeter_mode &&

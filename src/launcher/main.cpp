@@ -118,7 +118,13 @@ int main(int argc, char* argv[]) {
             while (auto* client = server.nextPendingConnection()) {
                 auto processMessage = [client, &window, &pendingToggle]() {
                     QByteArray data = client->readAll();
-                    if (data.contains("toggle")) {
+                    if (data.contains("dismiss")) {
+                        if (!window) {
+                            pendingToggle = false;
+                        } else if (window->isVisible() || window->property("isOpen").toBool()) {
+                            QMetaObject::invokeMethod(window, "dismissLauncher", Qt::QueuedConnection);
+                        }
+                    } else if (data.contains("toggle")) {
                         if (!window) {
                             pendingToggle = !pendingToggle;
                             tinexus::log::info("[Launcher] Queued early toggle while QML initializes (pending={})", pendingToggle);

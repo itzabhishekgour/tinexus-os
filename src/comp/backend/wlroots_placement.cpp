@@ -278,6 +278,10 @@ void WlrootsBackend::unconstrain_popup(struct wlr_xdg_popup* popup) const {
     }
 
 void WlrootsBackend::restore_top_window_focus() {
+        if (m_is_locked) {
+            FocusManager::instance().set_keyboard_focus(m_lock_surface);
+            return;
+        }
         const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
         if (m_active_toplevel != nullptr && !m_active_toplevel->is_closing &&
             m_active_toplevel->workspace_id == active_ws &&

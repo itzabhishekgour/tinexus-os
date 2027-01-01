@@ -323,6 +323,9 @@ void WlrootsBackend::handle_toplevel_map(struct wl_listener* listener, void* /*d
                 wlr_scene_node_reparent(&wrapper->scene_tree->node, wrapper->backend->m_scene_tree_top);
                 WorkspaceManager::instance().remove_window_from_workspace(
                     reinterpret_cast<uint64_t>(wrapper));
+                if (wrapper->backend->m_is_locked) {
+                    wlr_scene_node_set_enabled(&wrapper->scene_tree->node, false);
+                }
             }
             if (wrapper->backend) {
                 wrapper->backend->position_launcher_toplevel(wrapper, init_w);

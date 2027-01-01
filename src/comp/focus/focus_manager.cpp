@@ -41,6 +41,51 @@ void FocusManager::bind(struct wlr_seat* seat, struct wlr_scene* scene,
 }
 
 // ---------------------------------------------------------------------------
+// Centralized session-lock gate
+// ---------------------------------------------------------------------------
+
+bool FocusManager::is_surface_allowed_while_locked(const struct wlr_surface* surface) const noexcept {
+    if (!m_session_locked || surface == nullptr) {
+        return true;
+    }
+    if (!m_lock_surface_validator) {
+        return false;
+    }
+    return m_lock_surface_validator(surface);
+}
+
+void FocusManager::set_session_locked(bool locked) noexcept {
+    m_session_locked = locked;
+    if (!locked) {
+        return;
+    }
+    // Fail closed immediately on lock: drop implicit pointer grabs and revoke
+    // focus from any surface that is not an authorized lock surface.
+    if (m_pointer_grab_surface != nullptr && !is_surface_allowed_while_locked(m_pointer_grab_surface)) {
+        m_pointer_grab_surface = nullptr;
+        m_pressed_buttons = 0;
+        if (m_grab_destroy_listener.link.next) {
+            wl_list_remove(&m_grab_destroy_listener.link);
+            m_grab_destroy_listener.link.next = nullptr;
+        }
+    }
+    if (m_keyboard_surface != nullptr && !is_surface_allowed_while_locked(m_keyboard_surface)) {
+        m_keyboard_surface = nullptr;
+        if (m_seat) {
+            wlr_seat_keyboard_notify_clear_focus(m_seat);
+        }
+        log::info("[Focus] Session locked — cleared non-lock keyboard focus");
+    }
+    if (m_pointer_surface != nullptr && !is_surface_allowed_while_locked(m_pointer_surface)) {
+        m_pointer_surface = nullptr;
+        if (m_seat) {
+            wlr_seat_pointer_clear_focus(m_seat);
+        }
+        log::info("[Focus] Session locked — cleared non-lock pointer focus");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Pointer focus — scene-graph hit test
 // ---------------------------------------------------------------------------
 
@@ -58,7 +103,8 @@ PickResult FocusManager::pick_surface(double x, double y) const noexcept {
             if (node) break;
         }
     }
-    if (!node && m_scene) {
+    // While locked, never hit-test underlying desktop scenes.
+    if (!node && !m_session_locked && m_scene) {
         node = wlr_scene_node_at(&m_scene->tree.node, x, y, &sx, &sy);
     }
 
@@ -72,6 +118,10 @@ PickResult FocusManager::pick_surface(double x, double y) const noexcept {
         wlr_scene_surface_try_from_buffer(scene_buf);
 
     if (!scene_surf || !scene_surf->surface) {
+        return {};
+    }
+
+    if (m_session_locked && !is_surface_allowed_while_locked(scene_surf->surface)) {
         return {};
     }
 
@@ -93,23 +143,29 @@ void FocusManager::update_pointer_focus(const PickResult& pick,
         return;
     }
 
+    PickResult effective = pick;
+    if (m_session_locked && effective.surface != nullptr &&
+        !is_surface_allowed_while_locked(effective.surface)) {
+        effective = PickResult{nullptr, 0.0, 0.0};
+    }
+
     struct wlr_seat_client* prev_client = m_seat->pointer_state.focused_client;
 
-    if (pick.surface) {
-        m_last_sx = pick.sx;
-        m_last_sy = pick.sy;
+    if (effective.surface) {
+        m_last_sx = effective.sx;
+        m_last_sy = effective.sy;
         // Entering a new surface or staying on the same one
-        if (m_pointer_surface != pick.surface) {
+        if (m_pointer_surface != effective.surface) {
             // Log surface transition for debugging
             log::debug("[Focus] Pointer Enter surface={} sx={:.1f} sy={:.1f}",
-                      static_cast<void*>(pick.surface), pick.sx, pick.sy);
-            m_pointer_surface = pick.surface;
+                      static_cast<void*>(effective.surface), effective.sx, effective.sy);
+            m_pointer_surface = effective.surface;
         }
 
-        wlr_seat_pointer_notify_enter(m_seat, pick.surface, pick.sx, pick.sy);
-        wlr_seat_pointer_notify_motion(m_seat, time_msec, pick.sx, pick.sy);
+        wlr_seat_pointer_notify_enter(m_seat, effective.surface, effective.sx, effective.sy);
+        wlr_seat_pointer_notify_motion(m_seat, time_msec, effective.sx, effective.sy);
     } else {
-        // Cursor over empty desktop — clear focus
+        // Cursor over empty desktop or blocked while locked — clear focus
         if (m_pointer_surface) {
             log::debug("[Focus] Pointer Leave surface={}",
                       static_cast<void*>(m_pointer_surface));
@@ -120,12 +176,16 @@ void FocusManager::update_pointer_focus(const PickResult& pick,
 
     struct wlr_seat_client* new_client = m_seat->pointer_state.focused_client;
     if (prev_client != new_client && m_pointer_client_changed_cb) {
-        m_pointer_client_changed_cb(pick.surface);
+        m_pointer_client_changed_cb(effective.surface);
     }
 }
 
 void FocusManager::handle_pointer_button(double cursor_x, double cursor_y, bool pressed) noexcept {
     if (pressed) {
+        if (m_session_locked && m_pointer_surface != nullptr &&
+            !is_surface_allowed_while_locked(m_pointer_surface)) {
+            return;
+        }
         if (m_pressed_buttons == 0 && m_pointer_surface != nullptr) {
             m_pointer_grab_surface = m_pointer_surface;
             m_grab_origin_x = cursor_x - m_last_sx;
@@ -166,6 +226,16 @@ bool FocusManager::update_grabbed_pointer_motion(double cursor_x, double cursor_
     if (!m_seat || !has_pointer_grab() || m_seat->drag != nullptr) {
         return false;
     }
+    if (m_session_locked && !is_surface_allowed_while_locked(m_pointer_grab_surface)) {
+        m_pointer_grab_surface = nullptr;
+        m_pressed_buttons = 0;
+        if (m_grab_destroy_listener.link.next) {
+            wl_list_remove(&m_grab_destroy_listener.link);
+            m_grab_destroy_listener.link.next = nullptr;
+        }
+        wlr_seat_pointer_clear_focus(m_seat);
+        return false;
+    }
     double sx = cursor_x - m_grab_origin_x;
     double sy = cursor_y - m_grab_origin_y;
     if (pick.surface == m_pointer_grab_surface) {
@@ -186,6 +256,16 @@ bool FocusManager::update_grabbed_pointer_motion(double cursor_x, double cursor_
 
 void FocusManager::set_keyboard_focus(struct wlr_surface* surface) noexcept {
     if (!m_seat) {
+        return;
+    }
+
+    if (m_session_locked && surface != nullptr && !is_surface_allowed_while_locked(surface)) {
+        log::warn("[Focus] Blocked keyboard focus to non-lock surface={} while session locked",
+                  static_cast<void*>(surface));
+        if (m_keyboard_surface != nullptr && !is_surface_allowed_while_locked(m_keyboard_surface)) {
+            m_keyboard_surface = nullptr;
+            wlr_seat_keyboard_notify_clear_focus(m_seat);
+        }
         return;
     }
 
@@ -215,6 +295,12 @@ void FocusManager::set_keyboard_focus(struct wlr_surface* surface) noexcept {
 
 void FocusManager::reassert_keyboard_focus() noexcept {
     if (!m_seat || !m_keyboard_surface) {
+        return;
+    }
+    if (m_session_locked && !is_surface_allowed_while_locked(m_keyboard_surface)) {
+        m_keyboard_surface = nullptr;
+        wlr_seat_keyboard_notify_clear_focus(m_seat);
+        log::info("[Focus] Session locked — refused reassert of non-lock keyboard focus");
         return;
     }
     struct wlr_keyboard* kb = wlr_seat_get_keyboard(m_seat);

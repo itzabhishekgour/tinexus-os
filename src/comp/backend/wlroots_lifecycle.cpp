@@ -1241,6 +1241,11 @@ bool WlrootsBackend::initialize() {
         // Bind FocusManager — m_seat, m_scene, and m_overlay_scene are now ready.
         FocusManager::instance().bind(m_seat, m_scene, m_overlay_scene);
         FocusManager::instance().set_drag_icons_tree(m_drag_icons_tree);
+        FocusManager::instance().set_lock_surface_validator(
+            [this](const struct wlr_surface* surf) {
+                return is_authorized_lock_surface(surf);
+            });
+        FocusManager::instance().set_session_locked(m_is_locked);
         FocusManager::instance().set_pointer_client_changed_callback(
             [this](struct wlr_surface* new_surface) {
                 invalidate_client_cursor();
@@ -1549,6 +1554,8 @@ void WlrootsBackend::shutdown() {
         WorkspaceManager::instance().set_frame_scheduler({});
         WorkspaceManager::instance().set_scene_tree_destroy_callback({});
         FocusManager::instance().set_pointer_client_changed_callback({});
+        FocusManager::instance().set_lock_surface_validator({});
+        FocusManager::instance().set_session_locked(false);
         AnimationManager::instance().set_frame_scheduler({});
         cancel_all_diffusion_animations();
         m_diffusion_gl_warp.shutdown();

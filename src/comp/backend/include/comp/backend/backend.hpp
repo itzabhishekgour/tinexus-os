@@ -105,6 +105,7 @@ public:
     virtual bool headless_remove_output_for_test(const std::string& /*connector*/) { return false; }
     virtual void warp_cursor(double x, double y) {}
     virtual void simulate_click(uint32_t button, uint32_t state) {}
+    virtual bool inject_key_for_test(uint32_t /*keycode*/, uint32_t /*state*/) { return false; }
 };
 
 

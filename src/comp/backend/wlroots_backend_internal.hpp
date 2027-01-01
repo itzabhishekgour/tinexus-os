@@ -624,6 +624,8 @@ private:
     struct wl_listener m_lock_surface_destroy_listener{};
 
     void set_lock_surface(struct wlr_surface* surface) noexcept;
+    [[nodiscard]] bool is_authorized_lock_surface(const struct wlr_surface* surface) const noexcept;
+    void dismiss_launcher() noexcept;
 
     struct KeyboardWrapper {
         struct wl_listener modifiers{};
@@ -1177,6 +1179,8 @@ private:
     void warp_cursor(double x, double y) override;
 
     void simulate_click(uint32_t button, uint32_t state) override;
+
+    bool inject_key_for_test(uint32_t keycode, uint32_t state) override;
 
     bool dump_screenshot(const std::string& path) override;
     bool dump_output_frame(const std::string& connector, const std::string& path) override;

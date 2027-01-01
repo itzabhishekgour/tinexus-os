@@ -274,7 +274,7 @@ void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void
                     w->backend->m_has_dock_blur_rect = false;
                 }
                 if (w->backend && FocusManager::instance().keyboard_focus() == w->layer_surface->surface) {
-                    if (w->backend->m_lock_surface) {
+                    if (w->backend->m_is_locked) {
                         FocusManager::instance().set_keyboard_focus(w->backend->m_lock_surface);
                     } else {
                         w->backend->restore_top_window_focus();
@@ -430,6 +430,12 @@ void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void
             }
 
             if (is_launcher) {
+                if (w->backend->m_is_locked) {
+                    if (w->scene_layer && w->scene_layer->tree) {
+                        wlr_scene_node_set_enabled(&w->scene_layer->tree->node, false);
+                    }
+                    return;
+                }
                 if (w->scene_layer && w->scene_layer->tree) {
                     wlr_scene_node_raise_to_top(&w->scene_layer->tree->node);
                 }
@@ -488,7 +494,7 @@ void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void
                 const bool has_interactive_flyout = kb_allowed && ext && (ext->y2 > 100);
                 const bool overlay_modal_active = w->backend->has_exclusive_overlay_surface(w->layer_surface->surface);
                 if (has_interactive_flyout && !overlay_modal_active) {
-                    if (w->backend->m_lock_surface == nullptr && FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
+                    if (!w->backend->m_is_locked && FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
                         log::info("[LayerShell] Active flyout input_region y2={} > 100. Granting keyboard focus to Shell.", ext->y2);
                         FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
                     }
@@ -497,7 +503,7 @@ void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void
                         FocusManager::instance().set_keyboard_focus(nullptr);
                         
                         // Restore focus to top MRU window on the active workspace
-                        if (w->backend->m_lock_surface == nullptr) {
+                        if (!w->backend->m_is_locked) {
                             w->backend->restore_top_window_focus();
                         } else {
                             FocusManager::instance().set_keyboard_focus(w->backend->m_lock_surface);

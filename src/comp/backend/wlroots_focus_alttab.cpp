@@ -1393,7 +1393,53 @@ void WlrootsBackend::fullscreen_active_window() noexcept {
         }
     }
 
+void WlrootsBackend::dismiss_launcher() noexcept {
+        // 1. Hide any launcher layer-surface nodes immediately so it cannot stay raised above the lock.
+        for (auto* w : m_layer_surfaces) {
+            if (!w || !w->layer_surface) continue;
+            const char* ns = w->layer_surface->wl_namespace;
+            if (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0)) {
+                if (w->scene_layer && w->scene_layer->tree) {
+                    wlr_scene_node_set_enabled(&w->scene_layer->tree->node, false);
+                }
+            }
+        }
+        // 2. Hide and close any launcher XDG toplevels.
+        for (const auto& w : m_toplevels) {
+            if (!w || !w->toplevel || !w->toplevel->app_id) continue;
+            std::string aid(w->toplevel->app_id);
+            if (aid == "tinexus-launcher" || aid == "launcher" ||
+                aid == tinexus::common::dbus::service::Launcher) {
+                if (w->scene_tree) {
+                    wlr_scene_node_set_enabled(&w->scene_tree->node, false);
+                }
+                wlr_xdg_toplevel_send_close(w->toplevel);
+            }
+        }
+        // 3. Ask the running launcher process to dismiss cleanly so it does not reappear on unlock.
+        const std::string sock_path =
+            tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-launcher-single";
+        int s = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (s >= 0) {
+            struct sockaddr_un addr{};
+            addr.sun_family = AF_UNIX;
+            std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
+            if (::connect(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+                static constexpr const char kMsg[] = "dismiss\n";
+                ssize_t wres = ::send(s, kMsg, sizeof(kMsg) - 1, MSG_NOSIGNAL);
+                (void)wres;
+                log::info("[Backend] Sent dismiss to running launcher via socket at {}", sock_path);
+            }
+            ::close(s);
+        }
+    }
+
 bool WlrootsBackend::toggle_launcher() noexcept {
+        if (m_is_locked) {
+            log::warn("[Backend] Blocking toggle_launcher() while session is locked");
+            dismiss_launcher();
+            return false;
+        }
         bool signaled = false;
 
         // 1. First attempt to signal running launcher instance via local socket
