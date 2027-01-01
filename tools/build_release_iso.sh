@@ -1997,12 +1997,12 @@ set color_normal=light-gray/black
 set color_highlight=white/black
 
 menuentry "Tinexus OS Live (Wayland Desktop)" {
-    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false systemd.log_level=err systemd.log_target=journal vt.global_cursor_default=0 logo.nologo fbcon=nodefer
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs quiet splash plymouth.enable=0 loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false systemd.log_level=err systemd.log_target=journal vt.global_cursor_default=0 logo.nologo fbcon=nodefer
     initrd  /boot/initramfs.img
 }
 
 menuentry "Tinexus OS Live (Safe Graphics / nomodeset)" {
-    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs nomodeset quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false systemd.log_level=err systemd.log_target=journal vt.global_cursor_default=0 logo.nologo fbcon=nodefer
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs nomodeset quiet splash plymouth.enable=0 loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false systemd.log_level=err systemd.log_target=journal vt.global_cursor_default=0 logo.nologo fbcon=nodefer
     initrd  /boot/initramfs.img
 }
 
