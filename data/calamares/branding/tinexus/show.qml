@@ -22,13 +22,13 @@ Item {
                 Column {
                     anchors.centerIn: parent
                     spacing: 14
-                    width: Math.min(parent.width - 96, 540)
+                    width: Math.min(parent.width - 96, 560)
 
                     Image {
                         source: "tinexus-logo.png"
                         sourceSize: Qt.size(96, 96)
-                        width: 88
-                        height: 88
+                        width: 92
+                        height: 92
                         anchors.horizontalCenter: parent.horizontalCenter
                         fillMode: Image.PreserveAspectFit
                         smooth: true
@@ -61,26 +61,24 @@ Item {
                 Column {
                     anchors.centerIn: parent
                     spacing: 12
-                    width: Math.min(parent.width - 96, 540)
+                    width: Math.min(parent.width - 80, 620)
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
+                        width: 440
+                        height: 232
                         radius: 10
                         color: SlideTheme.cardBg
                         border.width: 1
                         border.color: SlideTheme.border
-                        implicitWidth: eyebrow2.implicitWidth + 24
-                        implicitHeight: 26
 
-                        Text {
-                            id: eyebrow2
-                            anchors.centerIn: parent
-                            text: qsTr("DESIGN SYSTEM")
-                            color: SlideTheme.accent
-                            font.family: "Inter"
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: 1.1
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 4
+                            source: "slide-jellyfluid.png"
+                            sourceSize: Qt.size(720, 380)
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
                         }
                     }
 
@@ -89,19 +87,18 @@ Item {
                         width: parent.width
                         color: SlideTheme.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 26
+                        font.pixelSize: 22
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                     }
 
                     Text {
-                        text: qsTr("Layered Dusk and Daylight palettes, refined typography, and fluid Qt Quick controls crafted for everyday focus.")
+                        text: qsTr("Layered Dusk and Daylight palettes, refined typography, and fluid Qt Quick controls.")
                         width: parent.width
                         wrapMode: Text.WordWrap
                         color: SlideTheme.textSecondary
                         font.family: "Inter"
-                        font.pixelSize: 14
-                        lineHeight: 1.4
+                        font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter
                     }
                 }
@@ -111,47 +108,44 @@ Item {
                 Column {
                     anchors.centerIn: parent
                     spacing: 12
-                    width: Math.min(parent.width - 96, 540)
+                    width: Math.min(parent.width - 80, 620)
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
+                        width: 440
+                        height: 232
                         radius: 10
                         color: SlideTheme.cardBg
                         border.width: 1
                         border.color: SlideTheme.border
-                        implicitWidth: eyebrow3.implicitWidth + 24
-                        implicitHeight: 26
 
-                        Text {
-                            id: eyebrow3
-                            anchors.centerIn: parent
-                            text: qsTr("WAYLAND COMPOSITOR")
-                            color: SlideTheme.accentAlt
-                            font.family: "Inter"
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: 1.1
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 4
+                            source: "slide-compositor.png"
+                            sourceSize: Qt.size(720, 380)
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
                         }
                     }
 
                     Text {
-                        text: qsTr("Powered by tinexus-comp")
+                        text: qsTr("tinexus-comp (Tinexus Compositor)")
                         width: parent.width
                         color: SlideTheme.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 26
+                        font.pixelSize: 22
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                     }
 
                     Text {
-                        text: qsTr("Native wlroots-0.19 compositor with Dual-Kawase blur, hardware auto-detection, smooth animations, and multi-monitor support.")
+                        text: qsTr("Native wlroots-0.19 compositor with Dual-Kawase blur and multi-monitor support.")
                         width: parent.width
                         wrapMode: Text.WordWrap
                         color: SlideTheme.textSecondary
                         font.family: "Inter"
-                        font.pixelSize: 14
-                        lineHeight: 1.4
+                        font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter
                     }
                 }
@@ -161,47 +155,44 @@ Item {
                 Column {
                     anchors.centerIn: parent
                     spacing: 12
-                    width: Math.min(parent.width - 96, 540)
+                    width: Math.min(parent.width - 80, 620)
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
+                        width: 440
+                        height: 232
                         radius: 10
                         color: SlideTheme.cardBg
                         border.width: 1
                         border.color: SlideTheme.border
-                        implicitWidth: eyebrow4.implicitWidth + 24
-                        implicitHeight: 26
 
-                        Text {
-                            id: eyebrow4
-                            anchors.centerIn: parent
-                            text: qsTr("FAST & PRIVATE")
-                            color: SlideTheme.accentWarm
-                            font.family: "Inter"
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: 1.1
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 4
+                            source: "slide-launcher.png"
+                            sourceSize: Qt.size(720, 380)
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
                         }
                     }
 
                     Text {
-                        text: qsTr("Pure C++20 Core & Alt+Space")
+                        text: qsTr("Alt+Space Launcher & Pure C++20 Core")
                         width: parent.width
                         color: SlideTheme.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 26
+                        font.pixelSize: 22
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                     }
 
                     Text {
-                        text: qsTr("Press Alt+Space to search and launch anything.\nSupervised by tinexus-serviced with atomic TOML config and zero telemetry.")
+                        text: qsTr("Liquid-drop search capsule, supervised by tinexus-serviced with zero telemetry.")
                         width: parent.width
                         wrapMode: Text.WordWrap
                         color: SlideTheme.textSecondary
                         font.family: "Inter"
-                        font.pixelSize: 14
-                        lineHeight: 1.4
+                        font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter
                     }
                 }
@@ -213,7 +204,7 @@ Item {
             count: view.count
             currentIndex: view.currentIndex
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 20
+            anchors.bottomMargin: 18
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 8
 
