@@ -673,6 +673,30 @@ qt-system-tray=0
 qt-privacy-ask=0
 EOF_VLCRC
     chmod 0644 "$ROOTFS_DIR/etc/skel/.config/qt5ct/qt5ct.conf" "$ROOTFS_DIR/etc/skel/.config/qt5ct/colors/"*.conf "$ROOTFS_DIR/etc/skel/.config/vlc/vlcrc"
+    # Seed /etc/skel GTK3/GTK4 CSD window controls + settings and Chromium managed policies
+    if [ -d "$PROJECT_DIR/data/gtk" ]; then
+        for gtk_ver in gtk-3.0 gtk-4.0; do
+            if [ -d "$PROJECT_DIR/data/gtk/$gtk_ver" ]; then
+                mkdir -p "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/assets"
+                cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/settings.ini" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/settings.ini"
+                cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk.css"
+                cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/assets/"
+                chmod 0644 "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/settings.ini" \
+                           "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk.css" \
+                           "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/assets/"*.svg
+            fi
+        done
+    fi
+    if [ -f "$PROJECT_DIR/data/browser-policies/tinexus.json" ]; then
+        for pol_dir in \
+            "$ROOTFS_DIR/etc/opt/chrome/policies/managed" \
+            "$ROOTFS_DIR/etc/chromium/policies/managed" \
+            "$ROOTFS_DIR/etc/brave/policies/managed"; do
+            mkdir -p "$pol_dir"
+            cp -f "$PROJECT_DIR/data/browser-policies/tinexus.json" "$pol_dir/tinexus.json"
+            chmod 0644 "$pol_dir/tinexus.json"
+        done
+    fi
     cat << 'EOF_HWCFG' > "$ROOTFS_DIR/etc/tinexus/hardware.toml"
 [audio]
 volume = 75

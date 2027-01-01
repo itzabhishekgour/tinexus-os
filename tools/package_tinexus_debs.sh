@@ -824,6 +824,33 @@ if [ -f "$PROJECT_DIR/data/portals/chromium-portal.json" ]; then
     chmod 0644 "$DESK_DIR/etc/chromium/policies/recommended/tinexus-portal.json"
 fi
 
+# Stage lightweight GTK3/GTK4 CSD window controls + settings into /etc/skel/.config/
+if [ -d "$PROJECT_DIR/data/gtk" ]; then
+    for gtk_ver in gtk-3.0 gtk-4.0; do
+        if [ -d "$PROJECT_DIR/data/gtk/$gtk_ver" ]; then
+            mkdir -p "$DESK_DIR/etc/skel/.config/$gtk_ver/assets"
+            cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/settings.ini" "$DESK_DIR/etc/skel/.config/$gtk_ver/settings.ini"
+            cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk.css"
+            cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$DESK_DIR/etc/skel/.config/$gtk_ver/assets/"
+            chmod 0644 "$DESK_DIR/etc/skel/.config/$gtk_ver/settings.ini" \
+                       "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk.css" \
+                       "$DESK_DIR/etc/skel/.config/$gtk_ver/assets/"*.svg
+        fi
+    done
+fi
+
+# Stage managed Chromium-family CSD titlebar policies (SystemTitleBarEnabled: false)
+if [ -f "$PROJECT_DIR/data/browser-policies/tinexus.json" ]; then
+    for pol_dir in \
+        "$DESK_DIR/etc/opt/chrome/policies/managed" \
+        "$DESK_DIR/etc/chromium/policies/managed" \
+        "$DESK_DIR/etc/brave/policies/managed"; do
+        mkdir -p "$pol_dir"
+        cp -f "$PROJECT_DIR/data/browser-policies/tinexus.json" "$pol_dir/tinexus.json"
+        chmod 0644 "$pol_dir/tinexus.json"
+    done
+fi
+
 # Copy desktop shell QML components
 for comp in common dock shell launcher lock polkit-agent screencast-chooser portal-chooser; do
     if [ -d "$PROJECT_DIR/src/$comp/qml" ]; then

@@ -1,0 +1,90 @@
+/* Tinexus OS — GTK3 CSD Window Controls
+ * Matches src/comp/window/decoration_assets.cpp & src/common/qml/WindowControls.qml
+ * Order (left -> right): Maximize (#FACC15), Minimize (#4ADE80), Close (#F87171)
+ * Dimensions: 24x20 logical box, 4px gap (margin: 0 2px), backdrop opacity: 0.48
+ */
+
+headerbar button.titlebutton,
+.titlebar button.titlebutton {
+    min-width: 24px;
+    min-height: 20px;
+    padding: 0;
+    margin: 0 2px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 24px 20px;
+    color: transparent;
+    transition: opacity 160ms ease-out;
+}
+
+headerbar button.titlebutton:hover,
+.titlebar button.titlebutton:hover,
+headerbar button.titlebutton:active,
+.titlebar button.titlebutton:active,
+headerbar button.titlebutton:focus,
+.titlebar button.titlebutton:focus,
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop {
+    border: none;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+}
+
+headerbar button.titlebutton image,
+.titlebar button.titlebutton image {
+    opacity: 0;
+    -gtk-icon-shadow: none;
+}
+
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop {
+    opacity: 0.48;
+}
+
+/* Maximize / Restore — Warm Yellow rect -> hollow square on hover */
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize {
+    background-image: url("assets/maximize.svg");
+}
+headerbar button.titlebutton.maximize:hover,
+.titlebar button.titlebutton.maximize:hover {
+    background-image: url("assets/maximize-hover.svg");
+}
+headerbar button.titlebutton.maximize:active,
+.titlebar button.titlebutton.maximize:active {
+    background-image: url("assets/maximize-active.svg");
+}
+
+/* Minimize — Warm Green downward triangle -> minus bar on hover */
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize {
+    background-image: url("assets/minimize.svg");
+}
+headerbar button.titlebutton.minimize:hover,
+.titlebar button.titlebutton.minimize:hover {
+    background-image: url("assets/minimize-hover.svg");
+}
+headerbar button.titlebutton.minimize:active,
+.titlebar button.titlebutton.minimize:active {
+    background-image: url("assets/minimize-active.svg");
+}
+
+/* Close — Warm Red solid circle -> crisp X on hover */
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close {
+    background-image: url("assets/close.svg");
+}
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover {
+    background-image: url("assets/close-hover.svg");
+}
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active {
+    background-image: url("assets/close-active.svg");
+}

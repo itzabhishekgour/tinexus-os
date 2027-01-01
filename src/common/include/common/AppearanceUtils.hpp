@@ -451,7 +451,9 @@ inline AppearanceState load_appearance_settings() {
 // without invoking a shell, so Firefox and third-party GTK/Qt applications flip Dark <-> Light live.
 inline void sync_system_portal_theme(bool dark_mode) {
     const char* color_scheme = dark_mode ? "prefer-dark" : "prefer-light";
-    const char* gtk_theme = dark_mode ? "Yaru-dark" : "Yaru";
+    const char* gtk_theme = dark_mode ? "Adwaita-dark" : "Adwaita";
+    const char* icon_theme_name = dark_mode ? "Papirus-Dark" : "Papirus";
+    const char* decoration_layout = ":maximize,minimize,close";
 
     auto spawn_detached = [](const char* path, const char* arg1, const char* arg2, const char* arg3, const char* arg4) {
         std::error_code ec;
@@ -481,6 +483,8 @@ inline void sync_system_portal_theme(bool dark_mode) {
 
     spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "color-scheme", color_scheme);
     spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme);
+    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme_name);
+    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.wm.preferences", "button-layout", decoration_layout);
 
     const char* xdg = std::getenv("XDG_CONFIG_HOME");
     const char* home = std::getenv("HOME");
@@ -498,7 +502,9 @@ inline void sync_system_portal_theme(bool dark_mode) {
         if (out.is_open()) {
             out << "[Settings]\n"
                 << "gtk-theme-name=" << gtk_theme << "\n"
-                << "gtk-application-prefer-dark-theme=" << (dark_mode ? "1" : "0") << "\n";
+                << "gtk-icon-theme-name=" << icon_theme_name << "\n"
+                << "gtk-application-prefer-dark-theme=" << (dark_mode ? "1" : "0") << "\n"
+                << "gtk-decoration-layout=" << decoration_layout << "\n";
             out.flush();
             out.close();
             std::filesystem::rename(tmp, ini, ec);
