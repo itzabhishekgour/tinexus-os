@@ -2082,6 +2082,11 @@ build_grub_efi_x64() {
         cp -L "$shim_src" "$ISO_TREE/EFI/BOOT/BOOTX64.EFI"
         cp -L "$grub_src" "$ISO_TREE/EFI/BOOT/grubx64.efi"
         [ -n "$mm_src" ] && cp -L "$mm_src" "$ISO_TREE/EFI/BOOT/mmx64.efi" || true
+        # Ubuntu's signed grubx64.efi embeds prefix /EFI/ubuntu (no custom -c config),
+        # so stage the TINEXUS_LIVE search stub in both EFI/ubuntu and EFI/BOOT.
+        mkdir -p "$ISO_TREE/EFI/ubuntu"
+        cp -f "$EMBEDDED_CFG" "$ISO_TREE/EFI/ubuntu/grub.cfg"
+        cp -f "$EMBEDDED_CFG" "$ISO_TREE/EFI/BOOT/grub.cfg"
         staged_signed=1
     fi
 
@@ -2174,6 +2179,13 @@ build_esp() {
     mcopy -i "$ESP_IMG" "$ISO_TREE/EFI/BOOT/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
     [ -f "$ISO_TREE/EFI/BOOT/grubx64.efi" ] && mcopy -i "$ESP_IMG" "$ISO_TREE/EFI/BOOT/grubx64.efi" ::/EFI/BOOT/grubx64.efi || true
     [ -f "$ISO_TREE/EFI/BOOT/mmx64.efi" ] && mcopy -i "$ESP_IMG" "$ISO_TREE/EFI/BOOT/mmx64.efi" ::/EFI/BOOT/mmx64.efi || true
+    if [ -f "$ISO_TREE/EFI/BOOT/grub.cfg" ]; then
+        mcopy -i "$ESP_IMG" "$ISO_TREE/EFI/BOOT/grub.cfg" ::/EFI/BOOT/grub.cfg
+    fi
+    if [ -f "$ISO_TREE/EFI/ubuntu/grub.cfg" ]; then
+        mmd -i "$ESP_IMG" ::/EFI/ubuntu
+        mcopy -i "$ESP_IMG" "$ISO_TREE/EFI/ubuntu/grub.cfg" ::/EFI/ubuntu/grub.cfg
+    fi
     success "EFI System Partition created."
 }
 
@@ -2229,6 +2241,16 @@ validate_iso() {
 
     [ -s "$ISO_TREE/boot/grub/i386-pc/eltorito.img" ] || fatal "eltorito.img is empty."
     [ -f "$ISO_TREE/EFI/BOOT/BOOTX64.EFI" ] || fatal "BOOTX64.EFI missing."
+    if [ -f "$ISO_TREE/EFI/BOOT/grubx64.efi" ]; then
+        [ -s "$ISO_TREE/EFI/ubuntu/grub.cfg" ] || fatal "Signed grubx64.efi staged but EFI/ubuntu/grub.cfg is missing (would drop to grub> prompt)!"
+        [ -s "$ISO_TREE/EFI/BOOT/grub.cfg" ] || fatal "Signed grubx64.efi staged but EFI/BOOT/grub.cfg is missing!"
+        if [ -f "${ESP_IMG:-}" ]; then
+            mtype -i "$ESP_IMG" ::/EFI/ubuntu/grub.cfg 2>/dev/null | grep -q "TINEXUS_LIVE" \
+                || fatal "esp.img is missing ::/EFI/ubuntu/grub.cfg pointing to TINEXUS_LIVE!"
+            mtype -i "$ESP_IMG" ::/EFI/BOOT/grub.cfg 2>/dev/null | grep -q "TINEXUS_LIVE" \
+                || fatal "esp.img is missing ::/EFI/BOOT/grub.cfg pointing to TINEXUS_LIVE!"
+        fi
+    fi
     [ -f "$ISO_TREE/live/rootfs.squashfs" ] || fatal "rootfs.squashfs missing."
     [ -f "$ISO_TREE/boot/initramfs.img" ] || fatal "initramfs missing."
     [ -f "$ISO_TREE/boot/vmlinuz" ] || fatal "vmlinuz missing."
