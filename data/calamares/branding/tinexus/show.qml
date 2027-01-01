@@ -21,8 +21,8 @@ Item {
             Item {
                 Column {
                     anchors.centerIn: parent
-                    spacing: 16
-                    width: Math.min(parent.width - 96, 520)
+                    spacing: 14
+                    width: Math.min(parent.width - 96, 540)
 
                     Image {
                         source: "tinexus-logo.png"
@@ -45,7 +45,7 @@ Item {
                     }
 
                     Text {
-                        text: qsTr("A Wayland-native desktop built for clarity, responsiveness, and control.")
+                        text: qsTr("Tinexus Platform (\"Aura\") — a Wayland-native desktop built for simplicity, responsiveness, and control.")
                         width: parent.width
                         wrapMode: Text.WordWrap
                         color: SlideTheme.textSecondary
@@ -60,21 +60,42 @@ Item {
             Item {
                 Column {
                     anchors.centerIn: parent
-                    spacing: 14
-                    width: Math.min(parent.width - 96, 520)
+                    spacing: 12
+                    width: Math.min(parent.width - 96, 540)
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        radius: 10
+                        color: SlideTheme.cardBg
+                        border.width: 1
+                        border.color: SlideTheme.border
+                        implicitWidth: eyebrow2.implicitWidth + 24
+                        implicitHeight: 26
+
+                        Text {
+                            id: eyebrow2
+                            anchors.centerIn: parent
+                            text: qsTr("DESIGN SYSTEM")
+                            color: SlideTheme.accent
+                            font.family: "Inter"
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 1.1
+                        }
+                    }
 
                     Text {
-                        text: qsTr("Calm, Focused Surfaces")
+                        text: qsTr("JellyFluid & Aura Interface")
                         width: parent.width
-                        color: SlideTheme.accent
+                        color: SlideTheme.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 24
+                        font.pixelSize: 26
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                     }
 
                     Text {
-                        text: qsTr("Layered Dusk and Daylight palettes with smooth Wayland blur and balanced contrast.")
+                        text: qsTr("Layered Dusk and Daylight palettes, refined typography, and fluid Qt Quick controls crafted for everyday focus.")
                         width: parent.width
                         wrapMode: Text.WordWrap
                         color: SlideTheme.textSecondary
@@ -89,21 +110,42 @@ Item {
             Item {
                 Column {
                     anchors.centerIn: parent
-                    spacing: 14
-                    width: Math.min(parent.width - 96, 520)
+                    spacing: 12
+                    width: Math.min(parent.width - 96, 540)
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        radius: 10
+                        color: SlideTheme.cardBg
+                        border.width: 1
+                        border.color: SlideTheme.border
+                        implicitWidth: eyebrow3.implicitWidth + 24
+                        implicitHeight: 26
+
+                        Text {
+                            id: eyebrow3
+                            anchors.centerIn: parent
+                            text: qsTr("WAYLAND COMPOSITOR")
+                            color: SlideTheme.accentAlt
+                            font.family: "Inter"
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 1.1
+                        }
+                    }
 
                     Text {
-                        text: qsTr("Command Palette Launcher")
+                        text: qsTr("Powered by tinexus-comp")
                         width: parent.width
-                        color: SlideTheme.accentAlt
+                        color: SlideTheme.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 24
+                        font.pixelSize: 26
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                     }
 
                     Text {
-                        text: qsTr("Press Alt+Space anywhere to open apps, find files, run calculations, and toggle settings.")
+                        text: qsTr("Native wlroots-0.19 compositor with Dual-Kawase blur, hardware auto-detection, smooth animations, and multi-monitor support.")
                         width: parent.width
                         wrapMode: Text.WordWrap
                         color: SlideTheme.textSecondary
@@ -118,21 +160,42 @@ Item {
             Item {
                 Column {
                     anchors.centerIn: parent
-                    spacing: 14
-                    width: Math.min(parent.width - 96, 520)
+                    spacing: 12
+                    width: Math.min(parent.width - 96, 540)
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        radius: 10
+                        color: SlideTheme.cardBg
+                        border.width: 1
+                        border.color: SlideTheme.border
+                        implicitWidth: eyebrow4.implicitWidth + 24
+                        implicitHeight: 26
+
+                        Text {
+                            id: eyebrow4
+                            anchors.centerIn: parent
+                            text: qsTr("FAST & PRIVATE")
+                            color: SlideTheme.accentWarm
+                            font.family: "Inter"
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 1.1
+                        }
+                    }
 
                     Text {
-                        text: qsTr("Native C++20 Core")
+                        text: qsTr("Pure C++20 Core & Alt+Space")
                         width: parent.width
-                        color: SlideTheme.accentWarm
+                        color: SlideTheme.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 24
+                        font.pixelSize: 26
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                     }
 
                     Text {
-                        text: qsTr("Lightweight platform daemons, atomic configuration, and privacy by default.")
+                        text: qsTr("Press Alt+Space to search and launch anything.\nSupervised by tinexus-serviced with atomic TOML config and zero telemetry.")
                         width: parent.width
                         wrapMode: Text.WordWrap
                         color: SlideTheme.textSecondary
