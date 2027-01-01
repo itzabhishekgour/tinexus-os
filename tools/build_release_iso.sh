@@ -497,26 +497,16 @@ user_pref("datareporting.healthreport.uploadEnabled", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
 EOF_USERJS
 
-    # userChrome.css — hide internal CSD buttons so Tinexus SSD is the single outer frame
-    cat > "$FF_PROFILE/chrome/userChrome.css" << 'EOF_CHROME'
-/* Tinexus Firefox userChrome.css — single frame configuration */
-@namespace url("http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul");
-
-/* When running under Tinexus Compositor SSD (Server-Side Decorations),
-   hide Firefox's internal CSD window control buttons so exactly ONE outer frame remains. */
-.titlebar-buttonbox-container,
-.titlebar-buttonbox,
-.titlebar-button {
-    display: none !important;
-}
-
-#TabsToolbar {
-    margin-left: 0 !important;
-    padding-left: 0 !important;
-}
-#TabsToolbar .tabbrowser-tab { min-height: 28px !important; }
-#navigator-toolbox { padding-top: 0 !important; }
-EOF_CHROME
+    # userChrome.css — Tinexus CSD window controls (Maximize, Minimize, Close) with SVG assets
+    mkdir -p "$FF_PROFILE/chrome/assets"
+    if [ -f "$PROJECT_DIR/data/firefox/userChrome.css" ]; then
+        cp -f "$PROJECT_DIR/data/firefox/userChrome.css" "$FF_PROFILE/chrome/userChrome.css"
+        chmod 0644 "$FF_PROFILE/chrome/userChrome.css"
+    fi
+    if [ -d "$PROJECT_DIR/data/gtk/assets" ]; then
+        cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$FF_PROFILE/chrome/assets/"
+        chmod 0644 "$FF_PROFILE/chrome/assets/"*.svg
+    fi
 
     # profiles.ini — tell Firefox to use this profile by default
     cat > "$ROOTFS_DIR/etc/skel/.mozilla/firefox/profiles.ini" << 'EOF_PROFILES'
