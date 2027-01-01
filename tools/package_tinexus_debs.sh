@@ -831,9 +831,13 @@ if [ -d "$PROJECT_DIR/data/gtk" ]; then
             mkdir -p "$DESK_DIR/etc/skel/.config/$gtk_ver/assets"
             cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/settings.ini" "$DESK_DIR/etc/skel/.config/$gtk_ver/settings.ini"
             cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk.css"
+            cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk-dark.css"
+            cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk-light.css" "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk-light.css"
             cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$DESK_DIR/etc/skel/.config/$gtk_ver/assets/"
             chmod 0644 "$DESK_DIR/etc/skel/.config/$gtk_ver/settings.ini" \
                        "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk.css" \
+                       "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk-dark.css" \
+                       "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk-light.css" \
                        "$DESK_DIR/etc/skel/.config/$gtk_ver/assets/"*.svg
         fi
     done

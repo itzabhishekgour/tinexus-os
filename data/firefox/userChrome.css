@@ -124,6 +124,42 @@
     background-image: url("assets/close-active.svg") !important;
 }
 
+/* Daylight (Light mode) — richer saturated colors matching WindowControls.qml / About Tinexus */
+@media (prefers-color-scheme: light) {
+    .titlebar-button.titlebar-max,
+    .titlebar-button.titlebar-restore {
+        background-image: url("assets/maximize-light.svg") !important;
+    }
+    .titlebar-button.titlebar-max:hover,
+    .titlebar-button.titlebar-restore:hover {
+        background-image: url("assets/maximize-hover-light.svg") !important;
+    }
+    .titlebar-button.titlebar-max:active,
+    .titlebar-button.titlebar-restore:active {
+        background-image: url("assets/maximize-active-light.svg") !important;
+    }
+
+    .titlebar-button.titlebar-min {
+        background-image: url("assets/minimize-light.svg") !important;
+    }
+    .titlebar-button.titlebar-min:hover {
+        background-image: url("assets/minimize-hover-light.svg") !important;
+    }
+    .titlebar-button.titlebar-min:active {
+        background-image: url("assets/minimize-active-light.svg") !important;
+    }
+
+    .titlebar-button.titlebar-close {
+        background-image: url("assets/close-light.svg") !important;
+    }
+    .titlebar-button.titlebar-close:hover {
+        background-image: url("assets/close-hover-light.svg") !important;
+    }
+    .titlebar-button.titlebar-close:active {
+        background-image: url("assets/close-active-light.svg") !important;
+    }
+}
+
 /* Compact single merged tab bar (both normal and maximized) */
 #TabsToolbar {
     margin-left: 0 !important;

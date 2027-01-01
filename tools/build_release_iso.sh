@@ -670,9 +670,13 @@ EOF_VLCRC
                 mkdir -p "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/assets"
                 cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/settings.ini" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/settings.ini"
                 cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk.css"
+                cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk-dark.css"
+                cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk-light.css" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk-light.css"
                 cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/assets/"
                 chmod 0644 "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/settings.ini" \
                            "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk.css" \
+                           "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk-dark.css" \
+                           "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk-light.css" \
                            "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/assets/"*.svg
             fi
         done

@@ -509,6 +509,16 @@ inline void sync_system_portal_theme(bool dark_mode) {
             out.close();
             std::filesystem::rename(tmp, ini, ec);
         }
+        // Switch GTK CSD window-control CSS between Dusk and Daylight SVG palettes atomically.
+        const std::filesystem::path variant = dir / (dark_mode ? "gtk-dark.css" : "gtk-light.css");
+        if (std::filesystem::is_regular_file(variant, ec)) {
+            const std::filesystem::path css = dir / "gtk.css";
+            const std::filesystem::path css_tmp = dir / "gtk.css.tmp";
+            std::filesystem::copy_file(variant, css_tmp, std::filesystem::copy_options::overwrite_existing, ec);
+            if (!ec) {
+                std::filesystem::rename(css_tmp, css, ec);
+            }
+        }
     }
 
     // Synchronize qt5ct color scheme & config atomically so Qt5 apps (e.g. VLC) follow Dark <-> Light mode

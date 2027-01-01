@@ -1,0 +1,122 @@
+/* Tinexus OS — GTK4 CSD Window Controls (Daylight / Light Mode)
+ * Matches src/comp/window/decoration_manager.cpp & src/common/qml/WindowControls.qml
+ * Order (left -> right): Maximize (#D97706), Minimize (#15803D), Close (#DC2626)
+ * Dimensions: 24x20 logical box, 4px gap (margin: 0 2px), backdrop opacity: 0.48
+ */
+
+headerbar button.titlebutton,
+.titlebar button.titlebutton,
+headerbar windowcontrols > button,
+.titlebar windowcontrols > button {
+    min-width: 24px;
+    min-height: 20px;
+    padding: 0;
+    margin: 0 2px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 24px 20px;
+    color: transparent;
+    transition: opacity 160ms ease-out;
+}
+
+headerbar button.titlebutton:hover,
+.titlebar button.titlebutton:hover,
+headerbar windowcontrols > button:hover,
+.titlebar windowcontrols > button:hover,
+headerbar button.titlebutton:active,
+.titlebar button.titlebutton:active,
+headerbar windowcontrols > button:active,
+.titlebar windowcontrols > button:active,
+headerbar button.titlebutton:focus,
+.titlebar button.titlebutton:focus,
+headerbar windowcontrols > button:focus,
+.titlebar windowcontrols > button:focus,
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop,
+headerbar windowcontrols > button:backdrop,
+.titlebar windowcontrols > button:backdrop {
+    border: none;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+}
+
+headerbar button.titlebutton > image,
+.titlebar button.titlebutton > image,
+headerbar windowcontrols > button > image,
+.titlebar windowcontrols > button > image {
+    opacity: 0;
+    -gtk-icon-shadow: none;
+}
+
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop,
+headerbar windowcontrols > button:backdrop,
+.titlebar windowcontrols > button:backdrop {
+    opacity: 0.48;
+}
+
+/* Maximize / Restore — Daylight Amber rect -> hollow square on hover */
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize,
+headerbar windowcontrols > button.maximize,
+.titlebar windowcontrols > button.maximize {
+    background-image: url("assets/maximize-light.svg");
+}
+headerbar button.titlebutton.maximize:hover,
+.titlebar button.titlebutton.maximize:hover,
+headerbar windowcontrols > button.maximize:hover,
+.titlebar windowcontrols > button.maximize:hover {
+    background-image: url("assets/maximize-hover-light.svg");
+}
+headerbar button.titlebutton.maximize:active,
+.titlebar button.titlebutton.maximize:active,
+headerbar windowcontrols > button.maximize:active,
+.titlebar windowcontrols > button.maximize:active {
+    background-image: url("assets/maximize-active-light.svg");
+}
+
+/* Minimize — Daylight Green downward triangle -> minus bar on hover */
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize,
+headerbar windowcontrols > button.minimize,
+.titlebar windowcontrols > button.minimize {
+    background-image: url("assets/minimize-light.svg");
+}
+headerbar button.titlebutton.minimize:hover,
+.titlebar button.titlebutton.minimize:hover,
+headerbar windowcontrols > button.minimize:hover,
+.titlebar windowcontrols > button.minimize:hover {
+    background-image: url("assets/minimize-hover-light.svg");
+}
+headerbar button.titlebutton.minimize:active,
+.titlebar button.titlebutton.minimize:active,
+headerbar windowcontrols > button.minimize:active,
+.titlebar windowcontrols > button.minimize:active {
+    background-image: url("assets/minimize-active-light.svg");
+}
+
+/* Close — Daylight Red solid circle -> crisp X on hover */
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close,
+headerbar windowcontrols > button.close,
+.titlebar windowcontrols > button.close {
+    background-image: url("assets/close-light.svg");
+}
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover,
+headerbar windowcontrols > button.close:hover,
+.titlebar windowcontrols > button.close:hover {
+    background-image: url("assets/close-hover-light.svg");
+}
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active,
+headerbar windowcontrols > button.close:active,
+.titlebar windowcontrols > button.close:active {
+    background-image: url("assets/close-active-light.svg");
+}
