@@ -997,8 +997,9 @@ void TinexusOutput::frame() {
         const bool locked = (m_delegate && m_delegate->is_session_locked());
         if (locked) {
             if (m_output->frame_pending) {
+                // Pending flip will trigger the next frame callback automatically;
+                // avoid re-scheduling inside frame() (prevents event-loop busy-spin).
                 m_overlay_dirty = true;
-                wlr_output_schedule_frame(m_output);
                 return;
             }
             if (wlr_output_configure_primary_swapchain(m_output, nullptr, &m_output->swapchain) && m_output->swapchain) {
@@ -1058,9 +1059,18 @@ void TinexusOutput::frame() {
             return;
         }
         struct wlr_buffer* src_buf = m_mirror_source->last_composed_buffer();
-        if (m_output->frame_pending || !src_out || !src_out->enabled || !src_buf) {
+        if (m_output->frame_pending) {
             m_overlay_dirty = true;
-            wlr_output_schedule_frame(m_output);
+            return;
+        }
+        if (!src_out || !src_out->enabled || !src_buf) {
+            // Do not busy-spin scheduling this output inside frame(). Wake the
+            // mirror source once if enabled; on_mirror_source_committed() will
+            // schedule this output as soon as a composed buffer is ready.
+            m_overlay_dirty = true;
+            if (src_out && src_out->enabled && !src_buf) {
+                m_mirror_source->mark_overlay_dirty(true);
+            }
             return;
         }
         if (wlr_output_configure_primary_swapchain(m_output, nullptr, &m_output->swapchain) && m_output->swapchain) {
@@ -1408,6 +1418,7 @@ void TinexusOutput::frame() {
             }
             ov_ctx.drawn_textures.clear();
 
+            int commit_errno = 0;
             if (m_output->frame_pending) {
                 // Skip competing atomic commit while a page-flip is already in-flight (-EBUSY).
                 m_overlay_dirty = true;
@@ -1420,13 +1431,16 @@ void TinexusOutput::frame() {
                 struct wlr_output_state out_state{};
                 wlr_output_state_init(&out_state);
                 prepare_frame_flip_state(m_output, &out_state, out_buffer);
+                errno = 0;
                 if (wlr_output_commit_state(m_output, &out_state)) {
                     committed = true;
                 } else {
-                    log::warn("OutputManager: Composite frame commit failed on '{}' (pending={}, buf={}x{}, errno={}) — falling back to scene commit",
+                    commit_errno = errno;
+                    log::warn("OutputManager: Composite frame commit failed on '{}' (pending={}, buf={}x{}, errno={}) — {}",
                               m_output->name ? m_output->name : "unknown",
                               m_output->frame_pending,
-                              out_buffer->width, out_buffer->height, errno);
+                              out_buffer->width, out_buffer->height, commit_errno,
+                              commit_errno == EBUSY ? "deferring retry to next frame" : "falling back to scene commit");
                 }
                 wlr_output_state_finish(&out_state);
             }
@@ -1448,6 +1462,11 @@ void TinexusOutput::frame() {
                 if (ov_scene_out) {
                     wlr_scene_output_send_frame_done(ov_scene_out, &now);
                 }
+            } else if (commit_errno == EBUSY) {
+                // Retry on the next frame instead of immediately issuing a second
+                // DRM atomic commit (which triggers a duplicate EBUSY and drops overlays).
+                m_overlay_dirty = true;
+                wlr_output_schedule_frame(m_output);
             } else if (!m_output->frame_pending) {
                 wlr_scene_output_commit(bd_scene_out, nullptr);
                 wlr_scene_output_send_frame_done(bd_scene_out, &now);
