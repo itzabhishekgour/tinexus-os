@@ -6,8 +6,11 @@ componentName:  tinexus
 welcomeStyleCalamares: false
 welcomeExpandingLogo:  true
 windowExpanding:       normal
-windowSize:            850px,580px
+windowSize:            880px,600px
 windowPlacement:       center
+
+sidebar:    none
+navigation: qml
 
 strings:
     productName:         "Tinexus OS"
@@ -28,10 +31,10 @@ images:
     productWelcome:      "tinexus-logo.png"
 
 style:
-    SidebarBackground:        "#141420"
-    SidebarText:              "#F0F0F8"
-    SidebarTextCurrent:       "#6B8CEF"
-    SidebarBackgroundCurrent: "#1A1A24"
+    SidebarBackground:        "#131210"
+    SidebarText:              "#F4F2ED"
+    SidebarTextCurrent:       "#4E88EB"
+    SidebarBackgroundCurrent: "#242320"
 
 slideshow:               "show.qml"
 slideshowAPI:            2

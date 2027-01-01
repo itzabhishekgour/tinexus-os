@@ -6,8 +6,11 @@ componentName:  tinexus
 welcomeStyleCalamares: false
 welcomeExpandingLogo:  true
 windowExpanding:       normal
-windowSize:            850px,580px
+windowSize:            880px,600px
 windowPlacement:       center
+
+sidebar:    none
+navigation: qml
 
 strings:
     productName:         "Tinexus OS"

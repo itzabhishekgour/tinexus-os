@@ -81,9 +81,19 @@ if [ -d "$BRAND_DIR" ]; then
         cat > "$BRAND_DIR/showTheme.js.tmp" << 'EOF_JS'
 var isDark = false;
 var bg = "#F4F3EF";
+var sidebarBg = "#EAE8E2";
+var cardBg = "#FFFFFF";
+var border = "#DEDCD5";
+var hoverFill = "#EFEDE7";
+var pressedFill = "#E6E3DC";
 var textPrimary = "#1A1917";
 var textSecondary = "#5E5C56";
+var textDisabled = "#9A978F";
 var accent = "#1860DC";
+var accentHover = "#1656C5";
+var accentPressed = "#134CAE";
+var accentText = "#FFFFFF";
+var dotInactive = "#CFCBC1";
 var accentAlt = "#15803D";
 var accentWarm = "#B45309";
 EOF_JS
@@ -93,12 +103,22 @@ EOF_JS
         [ -f "$BRAND_DIR/stylesheet-dark.qss" ] && cp -f "$BRAND_DIR/stylesheet-dark.qss" "$BRAND_DIR/stylesheet.qss.tmp" && mv -f "$BRAND_DIR/stylesheet.qss.tmp" "$BRAND_DIR/stylesheet.qss"
         cat > "$BRAND_DIR/showTheme.js.tmp" << 'EOF_JS'
 var isDark = true;
-var bg = "#13131A";
-var textPrimary = "#F0F0F8";
-var textSecondary = "#9090A8";
-var accent = "#6B8CEF";
-var accentAlt = "#6BEFAC";
-var accentWarm = "#EFC86B";
+var bg = "#191816";
+var sidebarBg = "#131210";
+var cardBg = "#242320";
+var border = "#33312D";
+var hoverFill = "#2D2B27";
+var pressedFill = "#37342F";
+var textPrimary = "#F4F2ED";
+var textSecondary = "#9E9B93";
+var textDisabled = "#5E5C56";
+var accent = "#4E88EB";
+var accentHover = "#6A9AEE";
+var accentPressed = "#417FEA";
+var accentText = "#191816";
+var dotInactive = "#3E3C37";
+var accentAlt = "#4ADE80";
+var accentWarm = "#FBBF24";
 EOF_JS
         mv -f "$BRAND_DIR/showTheme.js.tmp" "$BRAND_DIR/showTheme.js"
     fi

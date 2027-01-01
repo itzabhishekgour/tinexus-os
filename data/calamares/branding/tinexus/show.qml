@@ -1,5 +1,7 @@
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+// SPDX-License-Identifier: GPL-2.0-or-later
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic
 import "showTheme.js" as SlideTheme
 
 Item {
@@ -13,95 +15,131 @@ Item {
         SwipeView {
             id: view
             anchors.fill: parent
+            anchors.bottomMargin: 44
             currentIndex: indicator.currentIndex
 
             Item {
-                id: slide1
                 Column {
                     anchors.centerIn: parent
                     spacing: 16
+                    width: Math.min(parent.width - 96, 520)
+
                     Image {
                         source: "tinexus-logo.png"
-                        width: 96
-                        height: 96
+                        sourceSize: Qt.size(96, 96)
+                        width: 88
+                        height: 88
                         anchors.horizontalCenter: parent.horizontalCenter
                         fillMode: Image.PreserveAspectFit
+                        smooth: true
                     }
+
                     Text {
-                        text: "Welcome to Tinexus OS"
+                        text: qsTr("Welcome to Tinexus OS")
+                        width: parent.width
                         color: SlideTheme.textPrimary
-                        font.pixelSize: 22
-                        font.bold: true
-                        anchors.horizontalCenter: parent.horizontalCenter
+                        font.family: "Inter"
+                        font.pixelSize: 26
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter
                     }
+
                     Text {
-                        text: "A Wayland-native desktop built for elegance, responsiveness, and control."
+                        text: qsTr("A Wayland-native desktop built for clarity, responsiveness, and control.")
+                        width: parent.width
+                        wrapMode: Text.WordWrap
                         color: SlideTheme.textSecondary
-                        font.pixelSize: 13
-                        anchors.horizontalCenter: parent.horizontalCenter
+                        font.family: "Inter"
+                        font.pixelSize: 14
+                        lineHeight: 1.4
+                        horizontalAlignment: Text.AlignHCenter
                     }
                 }
             }
 
             Item {
-                id: slide2
                 Column {
                     anchors.centerIn: parent
-                    spacing: 16
+                    spacing: 14
+                    width: Math.min(parent.width - 96, 520)
+
                     Text {
-                        text: "JellyFluid & Aura Status Capsule"
+                        text: qsTr("Calm, Focused Surfaces")
+                        width: parent.width
                         color: SlideTheme.accent
-                        font.pixelSize: 20
-                        font.bold: true
-                        anchors.horizontalCenter: parent.horizontalCenter
+                        font.family: "Inter"
+                        font.pixelSize: 24
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter
                     }
+
                     Text {
-                        text: "Specular materials with 40px backdrop blur, fluid physics, and seamless system status."
-                        color: SlideTheme.textPrimary
-                        font.pixelSize: 13
-                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("Layered Dusk and Daylight palettes with smooth Wayland blur and balanced contrast.")
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        color: SlideTheme.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 14
+                        lineHeight: 1.4
+                        horizontalAlignment: Text.AlignHCenter
                     }
                 }
             }
 
             Item {
-                id: slide3
                 Column {
                     anchors.centerIn: parent
-                    spacing: 16
+                    spacing: 14
+                    width: Math.min(parent.width - 96, 520)
+
                     Text {
-                        text: "Command Palette Launcher"
+                        text: qsTr("Command Palette Launcher")
+                        width: parent.width
                         color: SlideTheme.accentAlt
-                        font.pixelSize: 20
-                        font.bold: true
-                        anchors.horizontalCenter: parent.horizontalCenter
+                        font.family: "Inter"
+                        font.pixelSize: 24
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter
                     }
+
                     Text {
-                        text: "Press Alt+Space anywhere to launch apps, search files, perform calculations, and control settings."
-                        color: SlideTheme.textPrimary
-                        font.pixelSize: 13
-                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("Press Alt+Space anywhere to open apps, find files, run calculations, and toggle settings.")
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        color: SlideTheme.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 14
+                        lineHeight: 1.4
+                        horizontalAlignment: Text.AlignHCenter
                     }
                 }
             }
 
             Item {
-                id: slide4
                 Column {
                     anchors.centerIn: parent
-                    spacing: 16
+                    spacing: 14
+                    width: Math.min(parent.width - 96, 520)
+
                     Text {
-                        text: "Pure C++20 Core & Modern Supervisor"
+                        text: qsTr("Native C++20 Core")
+                        width: parent.width
                         color: SlideTheme.accentWarm
-                        font.pixelSize: 20
-                        font.bold: true
-                        anchors.horizontalCenter: parent.horizontalCenter
+                        font.family: "Inter"
+                        font.pixelSize: 24
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter
                     }
+
                     Text {
-                        text: "Engineered from scratch for sub-millisecond IPC, zero bloat, and total privacy."
-                        color: SlideTheme.textPrimary
-                        font.pixelSize: 13
-                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("Lightweight platform daemons, atomic configuration, and privacy by default.")
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        color: SlideTheme.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 14
+                        lineHeight: 1.4
+                        horizontalAlignment: Text.AlignHCenter
                     }
                 }
             }
@@ -112,16 +150,30 @@ Item {
             count: view.count
             currentIndex: view.currentIndex
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 16
+            anchors.bottomMargin: 20
             anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 8
+
+            delegate: Rectangle {
+                required property int index
+                readonly property bool isCurrent: index === indicator.currentIndex
+                implicitWidth: isCurrent ? 22 : 6
+                implicitHeight: 6
+                radius: 3
+                color: isCurrent ? SlideTheme.accent : SlideTheme.dotInactive
+
+                Behavior on color {
+                    ColorAnimation { duration: 150 }
+                }
+            }
         }
 
         Timer {
             interval: 5000
-            running: true
+            running: presentation.visible
             repeat: true
             onTriggered: {
-                view.currentIndex = (view.currentIndex + 1) % view.count;
+                view.currentIndex = (view.currentIndex + 1) % view.count
             }
         }
     }
