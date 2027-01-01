@@ -648,6 +648,7 @@ private:
     bool m_greeter_mode{false};
     bool m_greeter_locked{false};
     bool m_ext_session_locked{false};
+    size_t m_ext_lock_respawn_attempts{0};
     LockStateMachine m_lock_sm{};
     struct wlr_scene_rect* m_lock_cover_rect{nullptr};
     std::string m_lock_bin_path{};

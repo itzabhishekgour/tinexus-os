@@ -484,6 +484,7 @@ int WlrootsBackend::handle_lock_reap_poll(void* data) {
 int WlrootsBackend::handle_lock_respawn_timer(void* data) {
         auto* self = static_cast<WlrootsBackend*>(data);
         if (!self || self->m_shutting_down || self->m_greeter_mode) return 0;
+        if (self->m_current_lock != nullptr) return 0;
         if (self->m_lock_sm.state() == LockState::LOCKED && self->m_lock_sm.tracked_pid() <= 0) {
             self->spawn_tracked_lock_client();
         }
@@ -754,6 +755,13 @@ void WlrootsBackend::handle_session_lock_unlock(struct wl_listener* listener, vo
         WlrootsBackend* self = wl_container_of(listener, self, m_session_lock_unlock_listener);
         log::info("[SessionLock] Session UNLOCKED by authorized protocol client");
         self->m_ext_session_locked = false;
+        self->m_ext_lock_respawn_attempts = 0;
+        if (self->m_lock_sm.tracked_pid() <= 0 && self->m_lock_sm.state() == LockState::LOCKED) {
+            self->m_lock_sm.reset();
+            if (self->m_lock_respawn_timer) {
+                wl_event_source_timer_update(self->m_lock_respawn_timer, 0);
+            }
+        }
         self->sync_locked_flag();
         self->set_lock_surface(nullptr);
         self->set_layer_surfaces_enabled(true);
@@ -787,7 +795,25 @@ void WlrootsBackend::handle_session_lock_destroy(struct wl_listener* listener, v
         }
         self->m_current_lock = nullptr;
         // Decision 2: if lock was destroyed without unlock (e.g. client crash), keep safety cover active.
+        self->sync_locked_flag();
         self->update_lock_cover_geometry();
+        if (self->m_ext_session_locked && !self->m_shutting_down && !self->m_greeter_mode &&
+            self->m_lock_sm.tracked_pid() <= 0) {
+            static constexpr size_t kMaxExtLockRespawnAttempts = 5;
+            if (self->m_ext_lock_respawn_attempts < kMaxExtLockRespawnAttempts) {
+                const auto& backoffs = LockStateMachine::kRespawnBackoffsMs;
+                const int delay_ms = backoffs[std::min(self->m_ext_lock_respawn_attempts, backoffs.size() - 1)];
+                ++self->m_ext_lock_respawn_attempts;
+                (void)self->m_lock_sm.request_lock();
+                self->sync_locked_flag();
+                log::warn("[SessionLock] ext-session-lock-v1 client died while locked; respawning tinexus-lock in {}ms (attempt {}/{})",
+                          delay_ms, self->m_ext_lock_respawn_attempts, kMaxExtLockRespawnAttempts);
+                self->schedule_lock_respawn(delay_ms);
+            } else {
+                log::error("[SessionLock] ext-session-lock-v1 client died and max respawn attempts ({}) exhausted; keeping black lock cover active",
+                           kMaxExtLockRespawnAttempts);
+            }
+        }
     }
 
 } // namespace tinexus::comp

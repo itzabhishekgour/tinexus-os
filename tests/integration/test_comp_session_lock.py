@@ -565,7 +565,7 @@ def main() -> int:
             os.kill(lock_proc.pid, signal.SIGKILL)
             lock_proc.wait(timeout=3)
             lock_proc = None
-            time.sleep(0.25)
+            time.sleep(0.05)
             normal.stdin.write("TRY_ACTIVATE\n")
             normal.stdin.flush()
             f = normal.stdout.readline().strip()
