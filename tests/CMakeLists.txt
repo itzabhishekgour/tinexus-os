@@ -1716,6 +1716,13 @@ if(Python3_FOUND)
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
         SKIP_RETURN_CODE 77
     )
+    add_test(NAME integration_test_comp_saved_disabled_output
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_saved_disabled_output.py)
+    set_tests_properties(integration_test_comp_saved_disabled_output PROPERTIES
+        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+        TIMEOUT 30
+        SKIP_RETURN_CODE 77
+    )
     add_test(NAME integration_test_comp_window_state
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_window_state.py)
     set_tests_properties(integration_test_comp_window_state PROPERTIES

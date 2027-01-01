@@ -58,7 +58,7 @@ public:
     TinexusOutput(struct wlr_output* output, struct wlr_allocator* allocator, struct wlr_renderer* renderer, struct wlr_scene* scene);
     ~TinexusOutput();
 
-    bool initialize();
+    bool initialize(bool start_enabled = true);
     void enable();
     void disable();
     void resume_after_session_reactivation();

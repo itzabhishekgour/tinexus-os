@@ -2,8 +2,59 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wlroots_backend_internal.hpp"
 #include "common/AtomicFile.hpp"
+#include <cstring>
+#include <systemd/sd-bus.h>
+#include <thread>
 
 namespace tinexus::comp {
+
+namespace {
+
+void send_plain_desktop_notification_async(std::string summary, std::string body) {
+    // Run on a detached worker thread with value copies so the compositor render
+    // thread is never blocked and shutdown cannot race with `this`.
+    std::thread([summary = std::move(summary), body = std::move(body)]() {
+        sd_bus* bus = nullptr;
+        if (sd_bus_open_user(&bus) < 0 || !bus) {
+            return;
+        }
+        sd_bus_message* msg = nullptr;
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        int r = sd_bus_message_new_method_call(
+            bus, &msg,
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify");
+        if (r >= 0 && msg) {
+            r = sd_bus_message_append(
+                msg, "susss",
+                "Tinexus",
+                static_cast<uint32_t>(0),
+                "video-display-symbolic",
+                summary.c_str(),
+                body.c_str());
+        }
+        // Empty actions array (no action buttons) and empty hints dict.
+        if (r >= 0 && msg) r = sd_bus_message_open_container(msg, 'a', "s");
+        if (r >= 0 && msg) r = sd_bus_message_close_container(msg);
+        if (r >= 0 && msg) r = sd_bus_message_open_container(msg, 'a', "{sv}");
+        if (r >= 0 && msg) r = sd_bus_message_close_container(msg);
+        if (r >= 0 && msg) r = sd_bus_message_append(msg, "i", static_cast<int32_t>(-1));
+        if (r >= 0 && msg) {
+            r = sd_bus_call(bus, msg, 2000000ULL, &err, nullptr);
+            if (r < 0) {
+                log::debug("[DisplayConfig] Plain notification not delivered: {}",
+                           err.message ? err.message : std::strerror(-r));
+            }
+        }
+        sd_bus_error_free(&err);
+        if (msg) sd_bus_message_unref(msg);
+        sd_bus_unref(bus);
+    }).detach();
+}
+
+} // namespace
 
 struct wlr_output* WlrootsBackend::get_primary_output() const {
         if (!m_primary_connector.empty()) {
@@ -1403,27 +1454,57 @@ void WlrootsBackend::handle_new_output(struct wl_listener* listener, void* data)
         if (!self || !wlr_out) return;
         const char* out_name = wlr_out->name ? wlr_out->name : "unknown";
 
-        auto output = std::make_unique<TinexusOutput>(wlr_out, self->m_wlr_allocator, self->m_wlr_renderer, self->m_scene);
-        if (output->initialize()) {
-            struct wlr_output_layout_output* lo = wlr_output_layout_add_auto(self->m_output_layout, wlr_out);
-
-            // CRITICAL: Register this output with the scene graph and link layout positioning.
-            struct wlr_scene_output* scene_out = wlr_scene_output_create(self->m_scene, wlr_out);
-            if (!scene_out) {
-                log::error("[Backend] Failed to create scene output for '{}'", out_name);
-            } else {
-                if (self->m_scene_output_layout && lo) {
-                    wlr_scene_output_layout_add_output(self->m_scene_output_layout, lo, scene_out);
-                }
-                log::info("[Backend] Scene output registered and layout-linked for '{}'", out_name);
+        // Check whether a matching saved profile explicitly disables this newly
+        // attached output BEFORE committing its first enable modeset.
+        bool start_disabled_by_profile = false;
+        {
+            std::vector<OutputProfileEntry> existing;
+            existing.reserve(self->m_outputs.size());
+            for (const auto& o_ptr : self->m_outputs) {
+                if (!o_ptr || !o_ptr->get_wlr_output()) continue;
+                struct wlr_output* o = o_ptr->get_wlr_output();
+                OutputProfileEntry e{};
+                e.connector = o->name ? o->name : "";
+                e.id = DisplayConfigStore::make_stable_id(
+                    o->make ? o->make : "",
+                    o->model ? o->model : "",
+                    o->serial ? o->serial : "",
+                    e.connector);
+                e.enabled = o->enabled;
+                existing.push_back(std::move(e));
             }
+            const std::string new_id = DisplayConfigStore::make_stable_id(
+                wlr_out->make ? wlr_out->make : "",
+                wlr_out->model ? wlr_out->model : "",
+                wlr_out->serial ? wlr_out->serial : "",
+                out_name);
+            start_disabled_by_profile =
+                self->m_display_store.should_start_output_disabled(new_id, out_name, existing);
+        }
 
-            // Register overlay scene output for composite delegate rendering
-            if (self->m_overlay_scene) {
-                struct wlr_scene_output* ov_scene_out = wlr_scene_output_create(self->m_overlay_scene, wlr_out);
-                if (ov_scene_out && self->m_overlay_scene_layout && lo) {
-                    wlr_scene_output_layout_add_output(self->m_overlay_scene_layout, lo, ov_scene_out);
-                    log::info("[Backend] Overlay scene output registered for '{}'", out_name);
+        auto output = std::make_unique<TinexusOutput>(wlr_out, self->m_wlr_allocator, self->m_wlr_renderer, self->m_scene);
+        if (output->initialize(!start_disabled_by_profile)) {
+            if (!start_disabled_by_profile) {
+                struct wlr_output_layout_output* lo = wlr_output_layout_add_auto(self->m_output_layout, wlr_out);
+
+                // CRITICAL: Register this output with the scene graph and link layout positioning.
+                struct wlr_scene_output* scene_out = wlr_scene_output_create(self->m_scene, wlr_out);
+                if (!scene_out) {
+                    log::error("[Backend] Failed to create scene output for '{}'", out_name);
+                } else {
+                    if (self->m_scene_output_layout && lo) {
+                        wlr_scene_output_layout_add_output(self->m_scene_output_layout, lo, scene_out);
+                    }
+                    log::info("[Backend] Scene output registered and layout-linked for '{}'", out_name);
+                }
+
+                // Register overlay scene output for composite delegate rendering
+                if (self->m_overlay_scene) {
+                    struct wlr_scene_output* ov_scene_out = wlr_scene_output_create(self->m_overlay_scene, wlr_out);
+                    if (ov_scene_out && self->m_overlay_scene_layout && lo) {
+                        wlr_scene_output_layout_add_output(self->m_overlay_scene_layout, lo, ov_scene_out);
+                        log::info("[Backend] Overlay scene output registered for '{}'", out_name);
+                    }
                 }
             }
 
@@ -1472,6 +1553,11 @@ void WlrootsBackend::handle_new_output(struct wl_listener* listener, void* data)
                     self->apply_profile_immediate(*saved);
                     self->update_lock_cover_geometry();
                     self->ensure_splash_curtains();
+                    if (start_disabled_by_profile) {
+                        send_plain_desktop_notification_async(
+                            "Display",
+                            "External display connected but turned off by your saved layout. Open Settings > Display.");
+                    }
                     return;
                 }
                 if (self->m_display_store.empty() && self->m_legacy_display_settings.present &&

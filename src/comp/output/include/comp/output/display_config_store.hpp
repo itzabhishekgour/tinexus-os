@@ -84,6 +84,12 @@ public:
     bool save_atomic(const std::string& path = {}, std::string* error_out = nullptr) const;
 
     [[nodiscard]] const DisplayLayoutProfile* find_profile(const std::string& profile_key) const noexcept;
+    // Returns true when a newly attached output matches a saved profile with
+    // enabled=false AND at least one other connected output is already enabled.
+    [[nodiscard]] bool should_start_output_disabled(
+        const std::string& new_id,
+        const std::string& new_connector,
+        const std::vector<OutputProfileEntry>& existing_outputs) const noexcept;
     [[nodiscard]] std::optional<float> find_output_scale(
         const std::string& id,
         const std::string& connector,

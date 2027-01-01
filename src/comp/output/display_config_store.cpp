@@ -652,6 +652,42 @@ const DisplayLayoutProfile* DisplayConfigStore::find_profile(const std::string& 
     return nullptr;
 }
 
+bool DisplayConfigStore::should_start_output_disabled(
+    const std::string& new_id,
+    const std::string& new_connector,
+    const std::vector<OutputProfileEntry>& existing_outputs) const noexcept {
+    bool any_other_enabled = false;
+    std::vector<std::string> ids;
+    ids.reserve(existing_outputs.size() + 1);
+    for (const auto& e : existing_outputs) {
+        if (e.enabled) any_other_enabled = true;
+        ids.push_back(e.id);
+    }
+    if (!any_other_enabled) {
+        // Safety invariant: never leave the first/only display disabled.
+        return false;
+    }
+    ids.push_back(new_id);
+    const std::string key = make_profile_key(std::move(ids));
+    const DisplayLayoutProfile* saved = find_profile(key);
+    if (!saved) {
+        return false;
+    }
+    DisplayLayoutProfile norm = *saved;
+    normalize_profile_projection(norm);
+    for (const auto& e : norm.entries) {
+        if (!new_id.empty() && e.id == new_id) {
+            return !e.enabled;
+        }
+    }
+    for (const auto& e : norm.entries) {
+        if (!new_connector.empty() && e.connector == new_connector) {
+            return !e.enabled;
+        }
+    }
+    return false;
+}
+
 void DisplayConfigStore::upsert_profile(DisplayLayoutProfile profile) {
     normalize_profile_projection(profile);
     for (auto& existing : m_profiles) {

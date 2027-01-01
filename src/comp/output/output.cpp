@@ -240,10 +240,33 @@ void TinexusOutput::publish_primary_display_state(const struct wlr_output* outpu
     } catch (...) {}
 }
 
-bool TinexusOutput::initialize() {
+bool TinexusOutput::initialize(bool start_enabled) {
     if (!wlr_output_init_render(m_output, m_allocator, m_renderer)) {
         log::error("OutputManager: Failed to initialize output renderer for '{}'", m_output->name);
         return false;
+    }
+
+    if (!start_enabled) {
+        if (m_output->enabled) {
+            disable();
+        }
+        struct wlr_output_mode* pref = wlr_output_preferred_mode(m_output);
+        int32_t mode_w = pref ? pref->width : m_output->width;
+        int32_t mode_h = pref ? pref->height : m_output->height;
+        int32_t refresh_mhz = (pref && pref->refresh > 0) ? pref->refresh
+                            : (m_output->refresh > 0 ? m_output->refresh : 60000);
+        const std::string out_name = m_output->name ? m_output->name : "Unknown";
+        OutputConfig cfg;
+        cfg.name = out_name;
+        cfg.width = mode_w;
+        cfg.height = mode_h;
+        cfg.refresh_rate_mhz = refresh_mhz;
+        cfg.scale = m_output->scale > 0.0f ? m_output->scale : 1.0f;
+        cfg.enabled = false;
+        OutputManager::instance().add_output(cfg);
+        log::info("OutputManager: Keeping output '{}' disabled per saved display profile (skipping initial enable)",
+                  out_name);
+        return true;
     }
 
     struct wlr_output_state state;

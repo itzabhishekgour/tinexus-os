@@ -259,6 +259,39 @@ int main() {
         }
     }
 
+    // 9. should_start_output_disabled(): generic saved profile check + safety invariant.
+    {
+        DisplayConfigStore start_store;
+        DisplayLayoutProfile prof{};
+        OutputProfileEntry a{};
+        a.id = "id:alpha";
+        a.connector = "out-a";
+        a.enabled = true;
+        a.primary = true;
+        OutputProfileEntry b{};
+        b.id = "id:beta";
+        b.connector = "out-b";
+        b.enabled = false;
+        b.primary = false;
+        prof.projection_mode = 2;
+        prof.profile_key = DisplayConfigStore::make_profile_key({a.id, b.id});
+        prof.entries = {a, b};
+        start_store.upsert_profile(prof);
+
+        // Existing enabled output + saved disabled second output -> start disabled.
+        CHECK(start_store.should_start_output_disabled(b.id, b.connector, {a}));
+        // Existing output NOT enabled -> safety invariant refuses to disable the new output.
+        OutputProfileEntry a_off = a;
+        a_off.enabled = false;
+        CHECK(!start_store.should_start_output_disabled(b.id, b.connector, {a_off}));
+        // First output alone -> never disabled.
+        CHECK(!start_store.should_start_output_disabled(a.id, a.connector, {}));
+        // Unknown display combination -> never disabled.
+        CHECK(!start_store.should_start_output_disabled("id:gamma", "out-c", {a}));
+        // Saved enabled output -> never disabled.
+        CHECK(!start_store.should_start_output_disabled(a.id, a.connector, {b}));
+    }
+
     std::filesystem::remove_all(dir, ec);
     std::printf("PASS: test_display_config_store\n");
     return 0;
