@@ -83,13 +83,14 @@ bool send_frame(int fd,
                 uint32_t sequence_id,
                 const uint8_t* payload,
                 uint32_t payload_len,
-                const std::vector<int>& fds = {}) {
+                const std::vector<int>& fds = {},
+                uint16_t flags = 0) {
     using namespace tinexus::ipcd::protocol;
     Header out_hdr{};
     out_hdr.magic       = TINEXUS_IPC_MAGIC;
     out_hdr.version     = TINEXUS_IPC_VERSION_1;
     out_hdr.msg_type    = static_cast<uint16_t>(type);
-    out_hdr.flags       = 0;
+    out_hdr.flags       = flags;
     out_hdr.sequence_id = sequence_id;
     out_hdr.payload_len = payload_len;
     out_hdr.checksum    = 0; // CRC32 reserved for v1.1
@@ -384,7 +385,7 @@ void dispatch_message(int sender_fd,
             fwd_hdr.flags = static_cast<uint16_t>(sender_fd & 0xFFFF);
             send_frame(svc->provider_fd, MT::WALLPAPER_STATUS_QUERY, fwd_hdr.sequence_id,
                        payload.empty() ? nullptr : payload.data(),
-                       static_cast<uint32_t>(payload.size()));
+                       static_cast<uint32_t>(payload.size()), {}, fwd_hdr.flags);
             tinexus::log::debug("[ipcd] WALLPAPER_STATUS_QUERY forwarded to wallpaper fd={}", svc->provider_fd);
         } else {
             tinexus::log::warn("[ipcd] WALLPAPER_STATUS_QUERY: 'wallpaper' service not registered");
@@ -447,13 +448,26 @@ void dispatch_message(int sender_fd,
             // Forward verbatim
             tinexus::ipcd::protocol::Header fwd_hdr = hdr;
             fwd_hdr.flags = static_cast<uint16_t>(sender_fd & 0xFFFF);
-            if (!send_frame(svc->provider_fd, static_cast<MT>(fwd_hdr.msg_type), fwd_hdr.sequence_id, payload.data(), static_cast<uint32_t>(payload.size()), fds)) {
+            if (!send_frame(svc->provider_fd, static_cast<MT>(fwd_hdr.msg_type), fwd_hdr.sequence_id,
+                            payload.data(), static_cast<uint32_t>(payload.size()), fds, fwd_hdr.flags)) {
                 tinexus::log::warn("[ipcd] Failed to forward MSG_TYPE {}", raw_msg_type);
                 send_frame(sender_fd, MT::SYS_UNINSTALL_FAILED, hdr.sequence_id, nullptr, 0);
             }
         } else {
             tinexus::log::warn("[ipcd] MSG_TYPE {} received but 'supervisor' not registered", raw_msg_type);
             send_frame(sender_fd, MT::SYS_UNINSTALL_FAILED, hdr.sequence_id, nullptr, 0);
+        }
+        break;
+    }
+
+    case MT::SYS_UNINSTALL_OK:
+    case MT::SYS_UNINSTALL_FAILED: {
+        int requester_fd = static_cast<int>(hdr.flags);
+        if (requester_fd > 0) {
+            send_frame(requester_fd, msg_type, hdr.sequence_id,
+                       payload.empty() ? nullptr : payload.data(),
+                       static_cast<uint32_t>(payload.size()));
+            tinexus::log::debug("[ipcd] MSG_TYPE {} routed back to fd={}", raw_msg_type, requester_fd);
         }
         break;
     }

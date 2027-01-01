@@ -133,12 +133,13 @@ private:
         return send_all(m_fd, buf.data(), buf.size());
     }
 
-    void send_reply(uint32_t seq_id, tinexus::ipcd::protocol::MessageType type) {
+    void send_reply(uint32_t seq_id, tinexus::ipcd::protocol::MessageType type, uint16_t flags = 0) {
         using namespace tinexus::ipcd::protocol;
         Header hdr{};
         hdr.magic = TINEXUS_IPC_MAGIC;
         hdr.version = TINEXUS_IPC_VERSION_1;
         hdr.msg_type = static_cast<uint16_t>(type);
+        hdr.flags = flags;
         hdr.sequence_id = seq_id;
         hdr.payload_len = 0;
 
@@ -257,14 +258,14 @@ private:
                             if (payload_fd != -1) {
                                 bool success = InstallHandler::instance().handle_install_request(app_name, payload_fd, signature);
                                 if (success) {
-                                    send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_INSTALL_OK);
+                                    send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_INSTALL_OK, hdr.flags);
                                 } else {
-                                    send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_INSTALL_FAILED);
+                                    send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_INSTALL_FAILED, hdr.flags);
                                 }
                                 // InstallHandler takes ownership and closes payload_fd
                             } else {
                                 log::error("[serviced-ipc] No FD received with INSTALL_REQUEST");
-                                send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_INSTALL_FAILED);
+                                send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_INSTALL_FAILED, hdr.flags);
                             }
                         }
                     } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_UNINSTALL_REQUEST)) {
@@ -277,9 +278,9 @@ private:
 
                             bool success = InstallHandler::instance().handle_uninstall_request(app_name);
                             if (success) {
-                                send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_UNINSTALL_OK);
+                                send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_UNINSTALL_OK, hdr.flags);
                             } else {
-                                send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_UNINSTALL_FAILED);
+                                send_reply(hdr.sequence_id, tinexus::ipcd::protocol::MessageType::SYS_UNINSTALL_FAILED, hdr.flags);
                             }
                         }
                     }

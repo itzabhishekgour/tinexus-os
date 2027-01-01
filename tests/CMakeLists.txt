@@ -243,6 +243,23 @@ add_dependencies(integration_test_ipcd_display_routing tinexus-ipcd)
 add_test(NAME integration_test_ipcd_display_routing
          COMMAND integration_test_ipcd_display_routing $<TARGET_FILE:tinexus-ipcd>)
 
+add_executable(integration_test_ipcd_reply_routing
+    integration/test_ipcd_reply_routing.cpp
+)
+
+target_include_directories(integration_test_ipcd_reply_routing PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
+)
+
+target_link_libraries(integration_test_ipcd_reply_routing PRIVATE
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_dependencies(integration_test_ipcd_reply_routing tinexus-ipcd)
+add_test(NAME integration_test_ipcd_reply_routing
+         COMMAND integration_test_ipcd_reply_routing $<TARGET_FILE:tinexus-ipcd>)
+
 add_executable(unit_test_attempt_limiter
     unit/test_attempt_limiter.cpp
 )
