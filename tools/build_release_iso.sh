@@ -1351,6 +1351,55 @@ EOF_SOF
     rem_debs="$(find "$ROOTFS_DIR/var/cache/apt/archives" -maxdepth 1 -name '*.deb' 2>/dev/null | wc -l)"
     info "Cleaned rootfs apt archive cache (remaining .debs: $rem_debs)."
 
+    # Precompile AppArmor binary policy cache strictly using the TARGET ISO kernel's
+    # feature ABI (never a mismatched host/WSL kernel). AppArmor remains enabled.
+    local aa_target_kver aa_features_src="" aa_features_tmp="" aa_cache_dir=""
+    aa_target_kver="$(basename "$(find "$ROOTFS_DIR/lib/modules" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)" 2>/dev/null || true)"
+    if [ -n "${APPARMOR_FEATURES_FILE:-}" ]; then
+        [ -f "$APPARMOR_FEATURES_FILE" ] || fatal "APPARMOR_FEATURES_FILE not found: $APPARMOR_FEATURES_FILE"
+        aa_features_src="$APPARMOR_FEATURES_FILE"
+        info "Using explicit AppArmor features file: $aa_features_src"
+    elif [ -n "$aa_target_kver" ] && [ -f "$PROJECT_DIR/data/apparmor/features-${aa_target_kver}" ]; then
+        aa_features_src="$PROJECT_DIR/data/apparmor/features-${aa_target_kver}"
+        info "Using repo AppArmor features file for $aa_target_kver: $aa_features_src"
+    elif [ -n "$aa_target_kver" ] && [ "$(uname -r)" = "$aa_target_kver" ] \
+         && [ -d /sys/kernel/security/apparmor/features ] \
+         && ! grep -qiE 'microsoft|wsl' /proc/sys/kernel/osrelease 2>/dev/null \
+         && command -v aa-features-abi >/dev/null 2>&1; then
+        aa_features_tmp="$WORK_DIR/apparmor-features-${aa_target_kver}"
+        aa-features-abi -x --write="$aa_features_tmp"
+        aa_features_src="$aa_features_tmp"
+        info "Extracted AppArmor features from matching target kernel ($aa_target_kver)."
+    else
+        warn "Skipping AppArmor cache precompile: host kernel ($(uname -r)) does not match target ISO kernel (${aa_target_kver:-unknown}) and no APPARMOR_FEATURES_FILE was supplied. AppArmor remains enabled and will compile on first boot."
+    fi
+
+    if [ -n "$aa_features_src" ] && [ -x "$ROOTFS_DIR/sbin/apparmor_parser" ]; then
+        cp -f "$aa_features_src" "$ROOTFS_DIR/tmp/tinexus-aa-features"
+        rm -rf "$ROOTFS_DIR/var/cache/apparmor"/*
+        mkdir -m 0700 -p "$ROOTFS_DIR/var/cache/apparmor"
+        info "Precompiling AppArmor cache for target kernel ${aa_target_kver:-unknown}..."
+        chroot "$ROOTFS_DIR" env -i \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            /sbin/apparmor_parser \
+                --features-file=/tmp/tinexus-aa-features \
+                --cache-loc=/var/cache/apparmor \
+                --base=/etc/apparmor.d \
+                -Q -W -T -r -- /etc/apparmor.d
+        aa_cache_dir="$(chroot "$ROOTFS_DIR" env -i \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            /sbin/apparmor_parser \
+                --features-file=/tmp/tinexus-aa-features \
+                --cache-loc=/var/cache/apparmor \
+                --print-cache-dir)"
+        rm -f "$ROOTFS_DIR/tmp/tinexus-aa-features"
+        [ -n "$aa_cache_dir" ] && [ -f "$ROOTFS_DIR$aa_cache_dir/.features" ] || fatal "AppArmor cache precompile produced no .features file in $aa_cache_dir!"
+        local aa_count
+        aa_count="$(find "$ROOTFS_DIR$aa_cache_dir" -maxdepth 1 -type f ! -name '.*' | wc -l)"
+        [ "$aa_count" -gt 0 ] || fatal "AppArmor cache precompile produced 0 compiled profiles in $aa_cache_dir!"
+        info "Precompiled $aa_count AppArmor profiles into $aa_cache_dir."
+    fi
+
     # Run all ConditionNeedsUpdate tasks at build time so Live ISO boot skips them cleanly.
     info "Running build-time ldconfig, hwdb, journal catalog, and sysusers updates..."
     chroot "$ROOTFS_DIR" env -i \
