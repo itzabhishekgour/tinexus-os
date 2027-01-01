@@ -1,8 +1,8 @@
 # Tinexus 0.1.0 Stable Release Checklist
 
-Triage of all 67 non-fixed entries in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) on branch `fix/pre-stable-bugs`.
+Triage of all 62 non-fixed entries in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) on branch `fix/pre-stable-bugs`.
 
-> **Already fixed on this branch (excluded from triage):** `KI-068` (`90-tinexus-power.rules` syntax, `5f5590c`), `KI-090` (`m_lock_surfaces` UAF), `KI-091` (`wlroots-0.19.2` `shm_buffer_destroy` missing `wlr_buffer_finish`, `533a42c` + `26e3f2d`), plus all earlier `Fixed` entries.
+> **Already fixed on this branch (excluded from triage):** `KI-002` (`OVERLAY` exclusive keyboard restriction, `9eadc4c`), `KI-005` (tightened polkit power rules, `e2322c8`), `KI-006` (`ext-session-lock-v1` crash respawn, `44a258d`), `KI-063` (`os-release` diversion verified live, `98ca988`), `KI-068` (`90-tinexus-power.rules` syntax, `5f5590c`), `KI-070` (`ipcd` peer executable auth, `1d38881`), `KI-086` (proxy config rollback, `1bf4967`), `KI-090` (`m_lock_surfaces` UAF), `KI-091` (`wlroots-0.19.2` `shm_buffer_destroy` missing `wlr_buffer_finish`, `533a42c` + `26e3f2d`), plus all earlier `Fixed` entries.
 
 ## Triage Categories
 
@@ -15,22 +15,40 @@ Triage of all 67 non-fixed entries in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) on bran
 
 | Bucket | Count | IDs |
 |---|---|---|
-| **APT stable blocker** | 6 | `KI-002`, `KI-005`, `KI-006`, `KI-063`, `KI-070`, `KI-086` |
-| **ISO blocker** | 9 | `KI-003`, `KI-042`, `KI-048`, `KI-052`, `KI-054`, `KI-058`, `KI-060`, `KI-065`, `KI-067` |
-| **Later** | 49 | `KI-004`, `KI-007`, `KI-008`, `KI-009`, `KI-010`, `KI-011`, `KI-013`, `KI-014`, `KI-015`, `KI-016`, `KI-017`, `KI-018`, `KI-019`, `KI-021`, `KI-022`, `KI-023`, `KI-024`, `KI-025`, `KI-026`, `KI-027`, `KI-035`, `KI-037`, `KI-045`, `KI-049`, `KI-051`, `KI-056`, `KI-057`, `KI-059`, `KI-062`, `KI-064`, `KI-069`, `KI-071`, `KI-072`, `KI-073`, `KI-074`, `KI-075`, `KI-076`, `KI-077`, `KI-078`, `KI-079`, `KI-080`, `KI-081`, `KI-082`, `KI-083`, `KI-084`, `KI-085`, `KI-087`, `KI-088`, `KI-089` |
+| **APT stable blocker** | 1 | `KI-067` |
+| **ISO blocker** | 8 | `KI-003`, `KI-042`, `KI-048`, `KI-052`, `KI-054`, `KI-058`, `KI-060`, `KI-065` |
+| **Later** | 50 | `KI-004`, `KI-007`, `KI-008`, `KI-009`, `KI-010`, `KI-011`, `KI-013`, `KI-014`, `KI-015`, `KI-016`, `KI-017`, `KI-018`, `KI-019`, `KI-021`, `KI-022`, `KI-023`, `KI-024`, `KI-025`, `KI-026`, `KI-027`, `KI-035`, `KI-037`, `KI-045`, `KI-049`, `KI-051`, `KI-056`, `KI-057`, `KI-059`, `KI-062`, `KI-064`, `KI-069`, `KI-071`, `KI-072`, `KI-073`, `KI-074`, `KI-075`, `KI-076`, `KI-077`, `KI-078`, `KI-079`, `KI-080`, `KI-081`, `KI-082`, `KI-083`, `KI-084`, `KI-085`, `KI-087`, `KI-088`, `KI-089`, `KI-092` |
 | **Close** | 3 | `KI-001`, `KI-031`, `KI-066` |
-| **Total** | **67** | Verified exact 1:1 match against `docs/KNOWN_ISSUES.md` |
+| **Total** | **62** | Verified exact 1:1 match against `docs/KNOWN_ISSUES.md` |
+
+## KI-067 Manual Test Steps (APT Stable Blocker)
+
+Run on bare-metal hardware with an external HDMI/DP monitor attached:
+
+1. **Lock client crash while locked with external monitor:**
+   - Attach an external monitor, open a visible window on both displays, and lock the session.
+   - From a TTY (`Ctrl+Alt+F3`), run `pkill -9 tinexus-lock`.
+   - Switch back to the graphical VT: verify **both** monitors remain covered by the opaque black cover with zero desktop leakage, and `tinexus-lock` respawns automatically.
+   - Enter your password and verify unlock succeeds and restores both displays.
+2. **Hotplug / unplug while locked:**
+   - Lock the session with only the internal panel connected.
+   - Plug in the external monitor while locked: verify the external monitor stays covered by the lock screen or black cover (never exposes the desktop).
+   - Unplug the external monitor while locked, then unlock: verify the internal panel remains usable with zero crashes or missing windows.
+3. **Suspend / resume with external monitor:**
+   - Close the lid (or suspend from Settings) with the external monitor connected, wait 10 seconds, then resume.
+   - Verify the lock screen appears on resume, unlocking restores both monitors, and `coredumpctl list --since boot` shows zero Tinexus coredumps.
+   - Repeat once with the external monitor disconnected.
+4. **DPMS off/on and 15 s display-layout auto-revert:**
+   - Let the screen blank or toggle DPMS off/on and confirm both outputs wake cleanly.
+   - In Settings -> Display, change resolution or scale without clicking Keep and wait 15 seconds; verify the layout reverts cleanly on real DRM hardware (including secondary GPU outputs).
 
 ## Complete Triage Table
 
 | ID | Current Status | Bucket | Rationale / Evidence |
 |---|---|---|---|
 | KI-001 | Planned | **Close** | **Stale:** `src/lock/main.cpp:83,126-128` actively probes `ext_session_lock_manager_v1` and runs `ExtSessionLockClient` (layer-shell is only the fallback when `!probe_ext_session_lock_available()`). Live `ext-session-lock-v1` path is confirmed in `KI-065` (its `QRhi` fallback is tracked separately under `KI-065`). |
-| KI-002 | Planned | **APT stable blocker** | Any Wayland client can still claim an `OVERLAY` surface with exclusive keyboard focus (`tinexus-comp`). Restrict to authorized first-party shell/lock clients before calling desktop stable. |
 | KI-003 | Planned | **ISO blocker** | Fresh Calamares install, live ISO, and AppImage behavior with `tinexus-no-snap`, `apparmor`, `99-tinexus-userns.conf` (`= 0`), and `bwrap` undivert are not yet VM-verified. |
 | KI-004 | Open | **Later** | In-process `AttemptLimiter` counter resets on lock client restart; low-severity hardening against physical retry loops (compositor stays locked). |
-| KI-005 | Needs review | **APT stable blocker** | `data/polkit/50-tinexus-power.rules` allows `*-multiple-sessions` and `*-ignore-inhibit` without authentication; requires explicit security sign-off or narrowing before stable. |
-| KI-006 | Open | **APT stable blocker** | `handle_session_lock_destroy()` (`src/comp/backend/wlroots_session_lock.cpp:773-793`) keeps the black safety cover active if an `ext-session-lock-v1` client dies without unlocking, but does not respawn the lock client in that path. |
 | KI-007 | Needs testing | **Later** | Wired Ethernet system-wide profile prompt behavior is untested; user can still authenticate via Polkit when prompted. |
 | KI-008 | Open | **Later** | `udf: Unknown symbol crc_itu_t` early-boot message does not affect normal boot. |
 | KI-009 | Needs testing | **Later** | Hardware-matrix testing on real AMD GPUs; Safe Graphics (`nomodeset`) fallback exists. |
@@ -66,13 +84,11 @@ Triage of all 67 non-fixed entries in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) on bran
 | KI-059 | Needs testing | **Later** | Bounded `1 MiB` non-blocking IPC write queue is merged; saturation stress test deferred. |
 | KI-060 | Needs testing | **ISO blocker** | Data-safety guard `tools/tinexus-ntfsresize-guard` (`7c3224f`) is merged but needs rebuild and VM verification against dirty/BitLocker NTFS resize attempts. |
 | KI-062 | Open | **Later** | Minor UX focus transfer when an inactive fullscreen Space exits fullscreen. |
-| KI-063 | Open | **APT stable blocker** | `os-release` diversion and `postrm` downgrade safety are merged on branch but still need fresh-ISO and `base-files`-upgrade verification before declaring stable. |
 | KI-064 | Open | **Later** | Agreed Option (b) per-display workspace architecture is a major multi-display feature deferred past 0.1.0. |
 | KI-065 | Open | **ISO blocker** | `ExtSessionLockClient` falls back to `QPainter` because `QRhi` initialization fails; verify or fix before public ISO release so the shipped lock UI renders as designed. |
 | KI-066 | Open | **Close** | **Fixed / stale:** `src/ipcd/include/ipcd/protocol/display_protocol.hpp:431-439` defines `kLegacyProjectionBuiltInOnly = 3` and `normalize_projection_mode_value()`, and both `src/comp/backend/wlroots_outputs.cpp:578` and `src/settings-ui/qt/controllers/DisplayController.cpp:429,593,692` now normalize against `DisplayProjectionMode::Single`. |
-| KI-067 | Needs testing | **ISO blocker** | Real bare-metal multi-monitor lock crash, hotplug-while-locked, and suspend/resume remain unverified. |
+| KI-067 | Needs testing | **APT stable blocker** | Real bare-metal multi-monitor lock crash, hotplug-while-locked, suspend/resume, and 15 s display auto-revert must pass before APT stable (see **KI-067 Manual Test Steps** above). |
 | KI-069 | Open | **Later** | Performance optimization: skip redundant modesets on position-only layout changes. |
-| KI-070 | Open | **APT stable blocker** | `tinexus-ipcd` grants exclusive shell blur/preview/shortcut-inhibit ownership to the first same-UID client without peer executable or token verification; harden before declaring stable. |
 | KI-071 | Open | **Later** | Deferred Desktop feature (Quick Look preview in `tinexus-desktop`). |
 | KI-072 | Open | **Later** | Deferred Desktop feature (Stacks grouping). |
 | KI-073 | Open | **Later** | Deferred Desktop feature (color Tags in Desktop menu). |
@@ -88,10 +104,10 @@ Triage of all 67 non-fixed entries in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) on bran
 | KI-083 | Open | **Later** | Pre-existing `ci` test harness and Qt LSan leaks (does not affect non-ASan runtime packages; clean up for CI gating). |
 | KI-084 | Open | **Later** | VirtualBox `VMSVGA` + 3D accel driver incompatibility (workaround: disable 3D acceleration; splash pacing fix already present in `wlroots_splash.cpp:159-174`). |
 | KI-085 | Planned | **Later** | Deferred touch drag-scrolling `DragHandler` in `tinexus-files` views. |
-| KI-086 | Open | **APT stable blocker** | `tinexus-proxy-admin` lacks rollback on partial mid-apply write failure, leaving `/etc/` proxy files out of sync with UI state. |
 | KI-087 | Planned | **Later** | Deferred authenticated proxy and CIDR/suffix bypass support pending credential-storage design. |
 | KI-088 | Open | **Later** | `xdg_activation_v1` protocol implementation; first-party apps use `comp-ctl.sock`. |
 | KI-089 | Planned | **Later** | Deferred idle GPU/wallpaper RAM optimization and default `zram` evaluation. |
+| KI-092 | Open | **Later** | Accepted Option A trade-off: if `tinexus-comp` itself is frozen/unresponsive, `systemd-logind` suspends after `InhibitDelayMaxSec=5` (default). |
 
 ## Additional Non-KI Release Blockers
 
