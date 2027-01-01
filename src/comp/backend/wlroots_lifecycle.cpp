@@ -1852,6 +1852,7 @@ void WlrootsBackend::shutdown() {
             for (auto& out : m_outputs) {
                 if (out) {
                     out->set_destroy_callback({});
+                    out->set_mirror_source(nullptr);
                 }
             }
             m_outputs.clear();

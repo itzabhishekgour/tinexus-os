@@ -165,10 +165,11 @@ def main() -> int:
         if comp is not None and comp.poll() is None:
             comp.terminate()
             try:
-                comp.wait(timeout=5)
+                comp_rc = comp.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 comp.kill()
-                comp.wait(timeout=2)
+                comp_rc = comp.wait(timeout=2)
+            assert comp_rc == 0, f"tinexus-comp exited with {comp_rc}"
         shutil.rmtree(tmp, ignore_errors=True)
 
 

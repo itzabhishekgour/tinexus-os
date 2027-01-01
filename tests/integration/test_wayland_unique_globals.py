@@ -140,11 +140,12 @@ def main():
     finally:
         comp.terminate()
         try:
-            comp.wait(timeout=3)
+            comp_rc = comp.wait(timeout=3)
         except subprocess.TimeoutExpired:
             comp.kill()
-            comp.wait(timeout=2)
+            comp_rc = comp.wait(timeout=2)
         shutil.rmtree(tmp, ignore_errors=True)
+        assert comp_rc == 0, f"tinexus-comp exited with {comp_rc}"
 
 
 if __name__ == "__main__":

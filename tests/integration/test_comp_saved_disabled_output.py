@@ -261,10 +261,11 @@ def main() -> int:
 
                 comp_proc.send_signal(signal.SIGTERM)
                 try:
-                    comp_proc.wait(timeout=5)
+                    comp_rc = comp_proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     comp_proc.kill()
-                    comp_proc.wait()
+                    comp_rc = comp_proc.wait()
+                assert comp_rc == 0, f"tinexus-comp exited with {comp_rc}"
 
             comp_text = comp_log_path.read_text(errors="replace")
             if not outputs_file.exists():

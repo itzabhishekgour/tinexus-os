@@ -425,14 +425,20 @@ def main() -> int:
                 print("PASS: integration_test_comp_mirror_composition")
                 return 0
             finally:
+                comp_rc = None
                 for p in reversed(procs):
                     if p.poll() is None:
                         p.terminate()
                 for p in reversed(procs):
                     try:
-                        p.wait(timeout=2.0)
+                        rc = p.wait(timeout=3.0)
                     except subprocess.TimeoutExpired:
                         p.kill()
+                        rc = p.wait(timeout=2.0)
+                    if p is procs[1]:
+                        comp_rc = rc
+                if comp_rc is not None and comp_rc != 0:
+                    raise AssertionError(f"tinexus-comp exited with {comp_rc}")
 
 
 if __name__ == "__main__":

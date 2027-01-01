@@ -763,10 +763,11 @@ def main():
             finally:
                 comp.terminate()
                 try:
-                    comp.wait(timeout=3)
+                    comp_rc = comp.wait(timeout=3)
                 except subprocess.TimeoutExpired:
                     comp.kill()
-                    comp.wait()
+                    comp_rc = comp.wait()
+                assert comp_rc == 0, f"tinexus-comp exited with {comp_rc}:\n{comp_log.read_text(encoding='utf-8', errors='replace')[-2000:]}"
     return 0
 
 

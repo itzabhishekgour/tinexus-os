@@ -538,14 +538,18 @@ def main() -> int:
         finally:
             if ipc_sock:
                 ipc_sock.close()
+            comp_rc = None
             for p in reversed(procs):
                 if p.poll() is None:
                     p.terminate()
                     try:
-                        p.wait(timeout=3)
+                        rc = p.wait(timeout=3)
                     except subprocess.TimeoutExpired:
                         p.kill()
-                        p.wait()
+                        rc = p.wait()
+                    if p is procs[1]:
+                        comp_rc = rc
+            assert comp_rc in (None, 0), f"tinexus-comp exited with {comp_rc}"
 
 
 if __name__ == "__main__":

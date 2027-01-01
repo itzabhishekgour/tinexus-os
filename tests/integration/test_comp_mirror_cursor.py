@@ -464,17 +464,28 @@ def main() -> int:
                 if oe[prim]["sw_locks"] != 0 or oe[sec]["sw_locks"] != 0:
                     raise AssertionError(f"Software cursor lock leaked after toggles! {oe}")
 
+                # 5. Re-enter Mirror and leave it active through compositor shutdown
+                #    to catch any source/mirror teardown use-after-free.
+                send_projection(ipc_sock, 1)
+                time.sleep(0.25)
+
                 print("PASS: integration_test_comp_mirror_cursor")
                 return 0
             finally:
+                comp_rc = None
                 for p in reversed(procs):
                     if p.poll() is None:
                         p.terminate()
                 for p in reversed(procs):
                     try:
-                        p.wait(timeout=2.0)
+                        rc = p.wait(timeout=3.0)
                     except subprocess.TimeoutExpired:
                         p.kill()
+                        rc = p.wait(timeout=2.0)
+                    if p is procs[1]:
+                        comp_rc = rc
+                if comp_rc is not None and comp_rc != 0:
+                    raise AssertionError(f"tinexus-comp exited with {comp_rc} while mirroring:\n{(tdir / 'comp.log').read_text(errors='replace')[-2500:]}")
 
 
 if __name__ == "__main__":
