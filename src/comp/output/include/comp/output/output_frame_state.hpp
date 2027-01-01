@@ -95,8 +95,9 @@ inline uint8_t output_config_diff_flags(const struct wlr_output* output,
     return diff;
 }
 
-// Returns true only when `output` is not yet attached to `layout` or its
-// layout coordinates differ from `(x, y)`.
+// Returns true when `output` is not yet attached to `layout`, is still
+// auto-configured (so wlroots would reflow it when another output is placed
+// manually), or its layout coordinates differ from `(x, y)`.
 inline bool output_layout_needs_move(struct wlr_output_layout* layout,
                                      struct wlr_output* output,
                                      int32_t x,
@@ -105,7 +106,7 @@ inline bool output_layout_needs_move(struct wlr_output_layout* layout,
         return false;
     }
     struct wlr_output_layout_output* lo = wlr_output_layout_get(layout, output);
-    if (!lo) {
+    if (!lo || lo->auto_configured) {
         return true;
     }
     return lo->x != x || lo->y != y;

@@ -204,16 +204,57 @@ void test_config_diff_and_layout_noop() {
     struct wl_display* display = wl_display_create();
     struct wl_event_loop* loop = wl_display_get_event_loop(display);
     struct wlr_backend* backend = wlr_headless_backend_create(loop);
-    struct wlr_output* h_out = wlr_headless_add_output(backend, 640, 480);
+    struct wlr_output* h_out = wlr_headless_add_output(backend, 1920, 1080);
+    struct wlr_output* h_ext = wlr_headless_add_output(backend, 1366, 768);
+    {
+        struct wlr_output_state st{};
+        wlr_output_state_init(&st);
+        wlr_output_state_set_enabled(&st, true);
+        wlr_output_state_set_custom_mode(&st, 1920, 1080, 60000);
+        check(wlr_output_commit_state(h_out, &st), "enable h_out failed");
+        wlr_output_state_finish(&st);
+
+        wlr_output_state_init(&st);
+        wlr_output_state_set_enabled(&st, true);
+        wlr_output_state_set_custom_mode(&st, 1366, 768, 60000);
+        check(wlr_output_commit_state(h_ext, &st), "enable h_ext failed");
+        wlr_output_state_finish(&st);
+    }
     struct wlr_output_layout* layout = wlr_output_layout_create(display);
     check(tinexus::comp::output_layout_needs_move(layout, h_out, 0, 0),
           "unattached output must need layout attach");
+
+    // add_auto places h_out at (0, 0) with auto_configured=true.
+    // output_layout_needs_move() MUST still return true so pinning it at (0, 0)
+    // converts it to manual placement; otherwise manually adding h_ext at (1920, 0)
+    // causes wlroots to reflow h_out to (3286, 0).
+    struct wlr_output_layout_output* lo_primary = wlr_output_layout_add_auto(layout, h_out);
+    check(lo_primary != nullptr && lo_primary->auto_configured,
+          "add_auto should mark output auto_configured=true");
+    check(tinexus::comp::output_layout_needs_move(layout, h_out, 0, 0),
+          "auto_configured output at (0, 0) must still require manual pin");
+    if (tinexus::comp::output_layout_needs_move(layout, h_out, 0, 0)) {
+        wlr_output_layout_add(layout, h_out, 0, 0);
+    }
+    check(!tinexus::comp::output_layout_needs_move(layout, h_out, 0, 0),
+          "manually pinned output at (0, 0) must be a layout no-op");
+    wlr_output_layout_add(layout, h_ext, 1920, 0);
+    struct wlr_box box_a{};
+    struct wlr_box box_b{};
+    wlr_output_layout_get_box(layout, h_out, &box_a);
+    wlr_output_layout_get_box(layout, h_ext, &box_b);
+    check(box_a.x == 0 && box_a.y == 0,
+          "primary output must remain at (0, 0) after manual placement of secondary");
+    check(box_b.x == 1920 && box_b.y == 0,
+          "secondary output must sit at (1920, 0)");
+
     wlr_output_layout_add(layout, h_out, 100, 50);
     check(!tinexus::comp::output_layout_needs_move(layout, h_out, 100, 50),
-          "output already at (100, 50) must be a layout no-op");
+          "output already manually placed at (100, 50) must be a layout no-op");
     check(tinexus::comp::output_layout_needs_move(layout, h_out, 200, 50),
           "output moved to (200, 50) must need move");
     wlr_output_layout_destroy(layout);
+    wlr_output_destroy(h_ext);
     wlr_output_destroy(h_out);
     wlr_backend_destroy(backend);
     wl_display_destroy(display);
