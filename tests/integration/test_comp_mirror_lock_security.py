@@ -337,7 +337,6 @@ def main() -> int:
             "XDG_DATA_HOME": str(home / ".local/share"),
             "XDG_STATE_HOME": str(home / ".local/state"),
             "XDG_RUNTIME_DIR": str(rt),
-            "LD_LIBRARY_PATH": str(comp.parent.parent / "lib"),
             "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tdir}/no-dbus",
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tdir}/no-session-dbus",
             "WLR_BACKENDS": "headless",
@@ -345,11 +344,13 @@ def main() -> int:
             "WLR_RENDERER": "pixman",
             "TINEXUS_NO_XWAYLAND": "1",
         })
+        ipcd_env = dict(env, LD_LIBRARY_PATH=str(ipcd.parent.parent / "lib"))
+        comp_env = dict(env, LD_LIBRARY_PATH=str(comp.parent.parent / "lib"))
 
         log_path = tdir / "comp.log"
         procs = []
         with open(log_path, "wb") as logf:
-            ipcd_proc = subprocess.Popen([str(ipcd)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ipcd_proc = subprocess.Popen([str(ipcd)], env=ipcd_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             procs.append(ipcd_proc)
             ipc_sock = tx_rt / "ipc.sock"
             if not wait_file(ipc_sock, timeout=4.0):
@@ -359,7 +360,7 @@ def main() -> int:
             if not ipc_sock.exists():
                 raise RuntimeError("tinexus-ipcd did not create ipc.sock")
 
-            comp_proc = subprocess.Popen([str(iso_comp)], env=env, stdout=logf, stderr=subprocess.STDOUT)
+            comp_proc = subprocess.Popen([str(iso_comp)], env=comp_env, stdout=logf, stderr=subprocess.STDOUT)
             procs.append(comp_proc)
             try:
                 sock_name = None

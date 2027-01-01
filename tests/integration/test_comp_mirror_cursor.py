@@ -364,7 +364,6 @@ def main() -> int:
             "XDG_DATA_HOME": str(home / ".local/share"),
             "XDG_STATE_HOME": str(home / ".local/state"),
             "XDG_RUNTIME_DIR": str(rt),
-            "LD_LIBRARY_PATH": str(comp.parent.parent / "lib"),
             "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={tdir}/no-dbus",
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={tdir}/no-session-dbus",
             "WLR_BACKENDS": "headless",
@@ -372,15 +371,17 @@ def main() -> int:
             "WLR_RENDERER": "pixman",
             "TINEXUS_NO_XWAYLAND": "1",
         })
+        ipcd_env = dict(env, LD_LIBRARY_PATH=str(ipcd.parent.parent / "lib"))
+        comp_env = dict(env, LD_LIBRARY_PATH=str(comp.parent.parent / "lib"))
 
         procs = []
         with open(tdir / "comp.log", "wb") as logf:
-            procs.append(subprocess.Popen([str(ipcd)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            procs.append(subprocess.Popen([str(ipcd)], env=ipcd_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             ipc_sock = tx_rt / "ipc.sock"
             deadline = time.monotonic() + 4.0
             while time.monotonic() < deadline and not ipc_sock.exists():
                 time.sleep(0.05)
-            procs.append(subprocess.Popen([str(iso_comp)], env=env, stdout=logf, stderr=subprocess.STDOUT))
+            procs.append(subprocess.Popen([str(iso_comp)], env=comp_env, stdout=logf, stderr=subprocess.STDOUT))
             try:
                 fifo = tx_rt / "comp-cmd.fifo"
                 deadline = time.monotonic() + 8.0
