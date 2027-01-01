@@ -96,7 +96,7 @@ std::string DisplayUtils::get_renderer_backend_string() {
 
 std::string DisplayUtils::get_compositor_version_string() {
     const std::string renderer = resolve_active_renderer();
-    return "tinexus-comp (" + wlroots_label() + " • " + renderer + ")";
+    return "TArk Compositor (" + wlroots_label() + " • " + renderer + ")";
 }
 
 namespace {

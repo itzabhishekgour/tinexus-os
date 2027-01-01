@@ -162,7 +162,7 @@ void test_display_utils_mock() {
 
     std::string comp_ver = DisplayUtils::get_compositor_version_string();
     assert(!comp_ver.empty());
-    assert(comp_ver.find("tinexus-comp (wlroots") != std::string::npos);
+    assert(comp_ver.find("TArk Compositor (wlroots") != std::string::npos);
     std::cout << "  -> Compositor version string: " << comp_ver << std::endl;
 
     std::filesystem::remove_all(mock_drm);
@@ -220,7 +220,7 @@ void test_display_utils_mock() {
     assert(ren_str.find("Direct Scanout") == std::string::npos);
     const std::string comp_str = DisplayUtils::get_compositor_version_string();
     assert(comp_str.find("Direct Scanout") == std::string::npos);
-    assert(comp_str.find("tinexus-comp (wlroots") == 0);
+    assert(comp_str.find("TArk Compositor (wlroots") == 0);
 
     // Test shared /proc/meminfo parser (MemTotal - MemAvailable)
     std::string mock_mem = "/tmp/test_tinexus_meminfo";

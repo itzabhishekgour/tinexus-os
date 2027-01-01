@@ -130,7 +130,7 @@ Item {
                     }
 
                     Text {
-                        text: qsTr("tinexus-comp (Tinexus Compositor)")
+                        text: qsTr("TArk Compositor")
                         width: parent.width
                         color: SlideTheme.textPrimary
                         font.family: "Inter"
@@ -140,7 +140,7 @@ Item {
                     }
 
                     Text {
-                        text: qsTr("Native wlroots-0.19 compositor with Dual-Kawase blur and multi-monitor support.")
+                        text: qsTr("Tinexus OS · TArk — wlroots-0.19 compositor with Dual-Kawase blur and multi-monitor support.")
                         width: parent.width
                         wrapMode: Text.WordWrap
                         color: SlideTheme.textSecondary

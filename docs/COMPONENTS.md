@@ -6,7 +6,7 @@ All targets below reflect the actual CMake definitions and source directories in
 
 | Component | Source Dir | Target / Binary | D-Bus Name (`DBusNames.hpp`) | Status |
 |---|---|---|---|---|
-| Compositor | `src/comp/` | `tinexus-comp` | `io.tinexus.shell.Compositor` | Active (`wlroots-0.19`) |
+| Compositor (`TArk Compositor`) | `src/comp/` | `tinexus-comp` | `io.tinexus.shell.Compositor` | Active (`wlroots-0.19`; public display: `Tinexus OS · TArk Compositor`) |
 | Supervisor | `src/serviced/` | `tinexus-serviced` | `io.tinexus.shell.Supervisor` | Active |
 | Session Manager | `src/session/` | `tinexus-session` | `io.tinexus.shell.Session` | Active |
 | Search Engine | `src/searchd/` | `tinexus-searchd` | `io.tinexus.shell.Search` | Active |

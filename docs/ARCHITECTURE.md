@@ -23,7 +23,7 @@ Tinexus OS separates display compositing, background system services, desktop ch
 
 ## Core Boundaries
 
-1. **Compositor (`tinexus-comp`, `src/comp/`):** Built directly on `wlroots-0.19`, `wlr_scene`, OpenGL ES2 Dual-Kawase backdrop blur (`org-kde-kwin-blur`), server-side window decorations (`SSD`), workspaces, shortcut routing, and rootless XWayland. Renders hardware-accelerated outputs without Qt or widget toolkits inside the compositor process.
+1. **TArk Compositor (`tinexus-comp`, `src/comp/`):** Publicly branded as **Tinexus OS · TArk Compositor** (origin: *Tinexus + Arka* · *तर्क* · *Ark* — internal binary name `tinexus-comp` remains unchanged). Built directly on `wlroots-0.19`, `wlr_scene`, OpenGL ES2 Dual-Kawase backdrop blur (`org-kde-kwin-blur`), server-side window decorations (`SSD`), workspaces, shortcut routing, and rootless XWayland. Renders hardware-accelerated outputs without Qt or widget toolkits inside the compositor process.
 2. **Process Supervision & Session (`tinexus-serviced`, `tinexus-session`):** Manages desktop daemon startup order, crash restarts, and environment propagation (`WAYLAND_DISPLAY`, `XDG_*`, `QT_QPA_PLATFORM`).
 3. **IPC Surface:**
    - **Primary control plane:** System/Session D-Bus under reverse-domain bus names `io.tinexus.shell.*` defined in [`src/common/include/common/DBusNames.hpp`](../src/common/include/common/DBusNames.hpp).
