@@ -679,28 +679,117 @@ inline FileOpResult remove_managed_file(const std::filesystem::path& path) {
     return {true, {}};
 }
 
+struct ManagedFileSnapshot {
+    std::filesystem::path path;
+    bool existed{false};
+    std::string content;
+};
+
+inline FileOpResult snapshot_managed_file(const std::filesystem::path& path, ManagedFileSnapshot& out) {
+    out.path = path;
+    out.existed = false;
+    out.content.clear();
+    struct stat st{};
+    if (::lstat(path.c_str(), &st) != 0) {
+        if (errno == ENOENT) return {true, {}};
+        return {false, "Cannot stat " + path.string() + ": " + std::strerror(errno)};
+    }
+    if (!S_ISREG(st.st_mode)) {
+        return {false, "Refusing to snapshot non-regular file: " + path.string()};
+    }
+    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return {false, "Cannot read " + path.string() + ": " + std::strerror(errno)};
+    }
+    out.existed = true;
+    char buf[4096];
+    ssize_t n = 0;
+    while ((n = ::read(fd, buf, sizeof(buf))) > 0) {
+        out.content.append(buf, static_cast<size_t>(n));
+    }
+    const int saved_errno = (n < 0) ? errno : 0;
+    ::close(fd);
+    if (saved_errno != 0) {
+        return {false, "Failed reading " + path.string() + ": " + std::strerror(saved_errno)};
+    }
+    return {true, {}};
+}
+
+inline std::string rollback_managed_files(const std::vector<ManagedFileSnapshot>& modified) {
+    std::string errs;
+    for (auto it = modified.rbegin(); it != modified.rend(); ++it) {
+        const FileOpResult rr = it->existed
+            ? write_managed_file(it->path, it->content)
+            : remove_managed_file(it->path);
+        if (!rr.ok) {
+            if (!errs.empty()) errs += "; ";
+            errs += "rollback failed for " + it->path.string() + ": " + rr.error;
+        }
+    }
+    return errs;
+}
+
 inline FileOpResult apply_manual_to_paths(const ProxyConfig& cfg, const ManagedPaths& paths) {
-    // Preflight all target files before writing any of them
-    for (const auto& p : paths.all()) {
+    // Preflight and snapshot all target files before writing any of them
+    const std::array<std::pair<std::filesystem::path, std::string>, 4> targets = {{
+        {paths.apt_conf, render_apt_conf(cfg)},
+        {paths.profile_sh, render_profile_sh(cfg)},
+        {paths.env_conf, render_environment_conf(cfg)},
+        {paths.state_conf, render_state_conf(cfg)},
+    }};
+    std::vector<ManagedFileSnapshot> snapshots;
+    snapshots.reserve(targets.size());
+    for (const auto& [p, content] : targets) {
+        (void)content;
         const FileOpResult pre = preflight_managed_path(p);
         if (!pre.ok) return pre;
+        ManagedFileSnapshot snap;
+        const FileOpResult sr = snapshot_managed_file(p, snap);
+        if (!sr.ok) return sr;
+        snapshots.push_back(std::move(snap));
     }
-    if (auto r = write_managed_file(paths.apt_conf, render_apt_conf(cfg)); !r.ok) return r;
-    if (auto r = write_managed_file(paths.profile_sh, render_profile_sh(cfg)); !r.ok) return r;
-    if (auto r = write_managed_file(paths.env_conf, render_environment_conf(cfg)); !r.ok) return r;
-    if (auto r = write_managed_file(paths.state_conf, render_state_conf(cfg)); !r.ok) return r;
+
+    std::vector<ManagedFileSnapshot> applied;
+    applied.reserve(targets.size());
+    for (size_t i = 0; i < targets.size(); ++i) {
+        if (auto r = write_managed_file(targets[i].first, targets[i].second); !r.ok) {
+            const std::string rb_err = rollback_managed_files(applied);
+            if (!rb_err.empty()) {
+                return {false, r.error + " (" + rb_err + ")"};
+            }
+            return r;
+        }
+        applied.push_back(std::move(snapshots[i]));
+    }
     return {true, {}};
 }
 
 inline FileOpResult apply_off_to_paths(const ManagedPaths& paths) {
-    // Preflight all target files before deleting any of them
-    for (const auto& p : paths.all()) {
+    // Preflight and snapshot all target files before deleting any of them
+    const auto all_paths = paths.all();
+    std::vector<ManagedFileSnapshot> snapshots;
+    snapshots.reserve(all_paths.size());
+    for (const auto& p : all_paths) {
         const FileOpResult pre = preflight_managed_path(p);
         if (!pre.ok) return pre;
+        ManagedFileSnapshot snap;
+        const FileOpResult sr = snapshot_managed_file(p, snap);
+        if (!sr.ok) return sr;
+        snapshots.push_back(std::move(snap));
     }
-    for (const auto& p : paths.all()) {
-        const FileOpResult r = remove_managed_file(p);
-        if (!r.ok) return r;
+
+    std::vector<ManagedFileSnapshot> removed;
+    removed.reserve(all_paths.size());
+    for (size_t i = 0; i < all_paths.size(); ++i) {
+        const FileOpResult r = remove_managed_file(all_paths[i]);
+        if (!r.ok) {
+            const std::string rb_err = rollback_managed_files(removed);
+            if (!rb_err.empty()) {
+                return {false, r.error + " (" + rb_err + ")"};
+            }
+            return r;
+        }
+        removed.push_back(std::move(snapshots[i]));
     }
     return {true, {}};
 }

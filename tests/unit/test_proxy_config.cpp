@@ -179,6 +179,38 @@ void test_marker_guards() {
         check(!fs::exists(p), "off removed managed file: " + p.string());
     }
 
+    // 5. KI-086: mid-apply write failure (read-only parent dir on env_conf) must roll back earlier writes.
+    // Test both fresh apply (new files removed) and overwrite (previous files restored verbatim).
+    fs::create_directories(paths.env_conf.parent_path());
+    if (::geteuid() != 0) {
+        // 5a. Fresh apply rollback
+        ::chmod(paths.env_conf.parent_path().c_str(), 0555);
+        auto r7 = apply_manual_to_paths(v.config, paths);
+        ::chmod(paths.env_conf.parent_path().c_str(), 0755);
+        check(!r7.ok, "manual apply fails when env_conf dir is read-only");
+        check(!fs::exists(paths.apt_conf), "KI-086 rollback removed partial apt_conf");
+        check(!fs::exists(paths.profile_sh), "KI-086 rollback removed partial profile_sh");
+        check(!fs::exists(paths.state_conf), "KI-086 state_conf untouched after rollback");
+
+        // 5b. Overwrite rollback restores prior managed contents verbatim
+        auto prev_v = validate_manual_inputs("old.example.org", "8080", "", "", "localhost");
+        check(prev_v.ok, "previous config valid");
+        check(apply_manual_to_paths(prev_v.config, paths).ok, "seed previous proxy config");
+        const std::string prev_apt = read_file_str(paths.apt_conf);
+        const std::string prev_prof = read_file_str(paths.profile_sh);
+        const std::string prev_env = read_file_str(paths.env_conf);
+        const std::string prev_state = read_file_str(paths.state_conf);
+
+        ::chmod(paths.env_conf.parent_path().c_str(), 0555);
+        auto r8 = apply_manual_to_paths(v.config, paths);
+        ::chmod(paths.env_conf.parent_path().c_str(), 0755);
+        check(!r8.ok, "overwrite apply fails when env_conf dir is read-only");
+        check(read_file_str(paths.apt_conf) == prev_apt, "KI-086 rollback restored previous apt_conf");
+        check(read_file_str(paths.profile_sh) == prev_prof, "KI-086 rollback restored previous profile_sh");
+        check(read_file_str(paths.env_conf) == prev_env, "KI-086 env_conf preserved");
+        check(read_file_str(paths.state_conf) == prev_state, "KI-086 state_conf preserved");
+    }
+
     fs::remove_all(tmp);
 }
 
