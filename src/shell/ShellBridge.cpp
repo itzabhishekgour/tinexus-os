@@ -2587,26 +2587,27 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                 activeSsid = QString::fromStdString(activeWifiConn);
             }
             if (wifiConnected && wifiBars <= 0) {
-                std::ifstream wfile("/proc/net/wireless");
-                std::string wline;
-                while (std::getline(wfile, wline)) {
-                    auto colon = wline.find(':');
-                    if (colon == std::string::npos) continue;
-                    std::string iface = trim_shell_str(wline.substr(0, colon));
-                    if (!activeWifiIface.empty() && iface != activeWifiIface) continue;
-                    std::istringstream wss(wline.substr(colon + 1));
-                    double status = 0, link = 0, level = 0;
-                    if (wss >> status >> link >> level) {
-                        int computed = 0;
-                        if (link > 0.0) {
-                            computed = std::clamp(static_cast<int>(std::round((link / 70.0) * 100.0)), 1, 100);
-                        } else if (level < 0.0) {
-                            computed = std::clamp(static_cast<int>(std::round((level + 100.0) * 2.0)), 1, 100);
-                        }
-                        if (computed > 0) {
-                            wifiSigPct = computed;
-                            wifiBars = sigToBars(computed);
-                            break;
+                // Query NetworkManager (nl80211-backed) instead of /proc/net/wireless
+                // so tinexus-shell never invokes deprecated Linux wireless extensions.
+                std::vector<std::string> sigArgs = {"-t", "-f", "ACTIVE,SIGNAL", "dev", "wifi", "list", "--rescan", "no"};
+                if (!activeWifiIface.empty()) {
+                    sigArgs.push_back("ifname");
+                    sigArgs.push_back(activeWifiIface);
+                }
+                int sig_rc = 1;
+                std::string sig_raw = run_shell_nmcli(sigArgs, 1200, &sig_rc);
+                if (sig_rc == 0) {
+                    std::istringstream siss(sig_raw);
+                    std::string sline;
+                    while (std::getline(siss, sline)) {
+                        auto cols = split_nmcli_line(sline);
+                        if (cols.size() >= 2 && cols[0] == "yes") {
+                            try {
+                                int pct = std::clamp(std::stoi(cols[1]), 1, 100);
+                                wifiSigPct = pct;
+                                wifiBars = sigToBars(pct);
+                                break;
+                            } catch (...) {}
                         }
                     }
                 }
