@@ -75,7 +75,8 @@ bool WlrootsBackend::dump_layout_state(const std::string& path) {
                 << "|" << box.y
                 << "|" << box.width
                 << "|" << box.height
-                << "|" << ((prim && prim == o) ? 1 : 0) << "\n";
+                << "|" << ((prim && prim == o) ? 1 : 0)
+                << "|" << o->software_cursor_locks << "\n";
         }
         for (const auto& top : m_toplevels) {
             if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;

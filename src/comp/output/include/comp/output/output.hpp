@@ -114,6 +114,8 @@ private:
 
     bool apply_config_internal(const PendingDisplayConfig& cfg, bool allow_scene_buffer, bool* out_changed = nullptr);
     void release_backdrop_resources();
+    void sync_mirror_sw_cursor_lock() noexcept;
+    void release_mirror_sw_cursor_lock() noexcept;
 
     struct wlr_output* m_output{nullptr};
     struct wlr_allocator* m_allocator{nullptr};
@@ -126,6 +128,7 @@ private:
     struct wlr_buffer* m_last_composed_buffer{nullptr};
     bool m_last_composed_was_locked{false};
     uint32_t m_mirror_dependents{0};
+    bool m_mirror_sw_cursor_locked{false};
     TinexusOutput* m_mirror_source{nullptr};
     std::string m_pending_frame_dump_path;
     bool m_overlay_dirty{false};

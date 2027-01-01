@@ -214,6 +214,7 @@ TinexusOutput::~TinexusOutput() {
         m_mirror_source->remove_mirror_dependent();
         m_mirror_source = nullptr;
     }
+    release_mirror_sw_cursor_lock();
     release_backdrop_resources();
     if (m_output) {
         BlurManager::instance().release_output_resources(m_output);
@@ -250,8 +251,28 @@ void TinexusOutput::release_backdrop_resources() {
     m_backdrop_blur_stale = false;
 }
 
+void TinexusOutput::sync_mirror_sw_cursor_lock() noexcept {
+    if (!m_output) return;
+    const bool want_lock = m_output->enabled && ((m_mirror_source != nullptr) || (m_mirror_dependents > 0));
+    if (want_lock && !m_mirror_sw_cursor_locked) {
+        wlr_output_lock_software_cursors(m_output, true);
+        m_mirror_sw_cursor_locked = true;
+    } else if (!want_lock && m_mirror_sw_cursor_locked) {
+        wlr_output_lock_software_cursors(m_output, false);
+        m_mirror_sw_cursor_locked = false;
+    }
+}
+
+void TinexusOutput::release_mirror_sw_cursor_lock() noexcept {
+    if (m_mirror_sw_cursor_locked && m_output) {
+        wlr_output_lock_software_cursors(m_output, false);
+        m_mirror_sw_cursor_locked = false;
+    }
+}
+
 void TinexusOutput::add_mirror_dependent() noexcept {
     ++m_mirror_dependents;
+    sync_mirror_sw_cursor_lock();
     m_overlay_dirty = true;
     if (m_output && m_output->enabled) {
         wlr_output_schedule_frame(m_output);
@@ -262,6 +283,7 @@ void TinexusOutput::remove_mirror_dependent() noexcept {
     if (m_mirror_dependents > 0) {
         --m_mirror_dependents;
     }
+    sync_mirror_sw_cursor_lock();
     if (m_mirror_dependents == 0 && m_last_composed_buffer) {
         wlr_buffer_unlock(m_last_composed_buffer);
         m_last_composed_buffer = nullptr;
@@ -532,11 +554,13 @@ void TinexusOutput::enable() {
 
 void TinexusOutput::disable() {
     if (!m_output) return;
+    set_mirror_source(nullptr);
     struct wlr_output_state state;
     wlr_output_state_init(&state);
     wlr_output_state_set_enabled(&state, false);
     wlr_output_commit_state(m_output, &state);
     wlr_output_state_finish(&state);
+    sync_mirror_sw_cursor_lock();
 }
 
 void TinexusOutput::invalidate_backdrop_cache() {
@@ -606,6 +630,7 @@ void TinexusOutput::resume_after_session_reactivation() {
             wlr_damage_ring_add_whole(&bd_scene_out->damage_ring);
         }
     }
+    sync_mirror_sw_cursor_lock();
     mark_overlay_dirty(true);
     wlr_output_schedule_frame(m_output);
 }
@@ -923,6 +948,7 @@ void TinexusOutput::set_mirror_source(TinexusOutput* source) noexcept {
                 m_mirror_source->invalidate_unlocked_composed_buffer();
             }
         }
+        sync_mirror_sw_cursor_lock();
         m_overlay_dirty = true;
         if (m_output && m_output->enabled) {
             wlr_output_schedule_frame(m_output);
@@ -1003,7 +1029,9 @@ void TinexusOutput::frame() {
                         } else if (m_delegate) {
                             m_delegate->render_output_lock_surfaces(m_output, pass, dst_buf->width, dst_buf->height);
                         }
-                        wlr_output_add_software_cursors_to_render_pass(m_output, pass, nullptr);
+                        // Cursor is rendered inside the mirror source's composed frame (both
+                        // outputs lock software cursors while mirroring so no unscaled HW or
+                        // duplicate SW cursor is drawn on the mirrored output).
                         wlr_render_pass_submit(pass);
                     }
                     if (src_tex) wlr_texture_destroy(src_tex);
@@ -1055,7 +1083,7 @@ void TinexusOutput::frame() {
                         opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
                         wlr_render_pass_add_texture(pass, &opts);
                     }
-                    wlr_output_add_software_cursors_to_render_pass(m_output, pass, nullptr);
+                    // Cursor is already baked into src_buf at exact source coordinates.
                     wlr_render_pass_submit(pass);
                 }
                 if (src_tex) wlr_texture_destroy(src_tex);
@@ -1464,6 +1492,11 @@ void TinexusOutput::handle_destroy(struct wl_listener* listener, void* data) {
     const std::string out_name = (self->m_output && self->m_output->name) ? self->m_output->name : "";
     log::info("OutputManager: Output '{}' destroyed", out_name.empty() ? "unknown" : out_name);
 
+    if (self->m_mirror_source) {
+        self->m_mirror_source->remove_mirror_dependent();
+        self->m_mirror_source = nullptr;
+    }
+    self->release_mirror_sw_cursor_lock();
     self->release_backdrop_resources();
     if (self->m_output) {
         BlurManager::instance().release_output_resources(self->m_output);

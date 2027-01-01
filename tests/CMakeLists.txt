@@ -1744,6 +1744,13 @@ if(Python3_FOUND)
         TIMEOUT 45
         SKIP_RETURN_CODE 77
     )
+    add_test(NAME integration_test_comp_mirror_cursor
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_mirror_cursor.py)
+    set_tests_properties(integration_test_comp_mirror_cursor PROPERTIES
+        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp;TINEXUS_IPCD_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-ipcd"
+        TIMEOUT 45
+        SKIP_RETURN_CODE 77
+    )
     add_test(NAME integration_test_wallpaper_output_remove
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_wallpaper_output_remove.py)
     set_tests_properties(integration_test_wallpaper_output_remove PROPERTIES
