@@ -482,6 +482,46 @@ def main() -> int:
             assert_win_inside("win-a", wins["win-a"], sec_name, outs[sec_name], "External only")
             assert_win_inside("win-b", wins["win-b"], sec_name, outs[sec_name], "External only")
 
+            # Step 7b: Only-internal -> primary enabled at (0,0), secondary disabled, all windows on primary.
+            send_ipc_frame(ipc_sock, MSG_DISPLAY_SET_PROJECTION, pack_projection(2, prim_name), seq); seq += 1
+            outs, wins = wait_for(
+                fifo_path, dump_path,
+                lambda o, w: o[prim_name]["enabled"] == 1 and o[prim_name]["x"] == 0 and o[sec_name]["enabled"] == 0,
+                "Only internal",
+            )
+            assert_win_inside("win-a", wins["win-a"], prim_name, outs[prim_name], "Only internal")
+            assert_win_inside("win-b", wins["win-b"], prim_name, outs[prim_name], "Only internal")
+
+            # Step 7c: Back to Extend -> both enabled and non-overlapping.
+            send_ipc_frame(ipc_sock, MSG_DISPLAY_SET_PROJECTION, pack_projection(0), seq); seq += 1
+            outs, wins = wait_for(
+                fifo_path, dump_path,
+                lambda o, w: o[prim_name]["enabled"] == 1 and o[sec_name]["enabled"] == 1 and o[prim_name]["x"] != o[sec_name]["x"],
+                "Back to Extend",
+            )
+            assert_win_inside("win-a", wins["win-a"], prim_name, outs[prim_name], "Back to Extend")
+            assert_win_inside("win-b", wins["win-b"], prim_name, outs[prim_name], "Back to Extend")
+
+            # Step 7d: Back to Mirror -> both enabled at (0,0).
+            send_ipc_frame(ipc_sock, MSG_DISPLAY_SET_PROJECTION, pack_projection(1), seq); seq += 1
+            outs, wins = wait_for(
+                fifo_path, dump_path,
+                lambda o, w: o[prim_name]["enabled"] == 1 and o[sec_name]["enabled"] == 1 and o[prim_name]["x"] == 0 and o[sec_name]["x"] == 0,
+                "Back to Mirror",
+            )
+            assert_win_inside("win-a", wins["win-a"], prim_name, outs[prim_name], "Back to Mirror")
+            assert_win_inside("win-b", wins["win-b"], prim_name, outs[prim_name], "Back to Mirror")
+
+            # Step 7e: External only again before unplug -> verifies recovery from Only-external unplug.
+            send_ipc_frame(ipc_sock, MSG_DISPLAY_SET_PROJECTION, pack_projection(2, sec_name), seq); seq += 1
+            outs, wins = wait_for(
+                fifo_path, dump_path,
+                lambda o, w: o[sec_name]["enabled"] == 1 and o[sec_name]["x"] == 0 and o[prim_name]["enabled"] == 0,
+                "External only #2",
+            )
+            assert_win_inside("win-a", wins["win-a"], sec_name, outs[sec_name], "External only #2")
+            assert_win_inside("win-b", wins["win-b"], sec_name, outs[sec_name], "External only #2")
+
             # Step 8: Unplug secondary -> primary re-enabled at (0,0), all windows rehomed onto primary.
             send_fifo(fifo_path, f"hotplug_remove {sec_name}")
             time.sleep(0.1)
