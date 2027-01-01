@@ -779,6 +779,7 @@ Section: x11
 Priority: required
 Architecture: amd64
 Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6dbus6, libqt6network6, libqt6svg6, qt6-svg-plugins, qt6-image-formats-plugins, libqt6widgets6, libpolkit-qt6-1-1, qml6-module-qtcore, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, liblayershellqtinterface6, layer-shell-qt, libpam0g, foot, fonts-dejavu-core, fonts-noto-cjk
+Provides: polkit-1-auth-agent
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
  Provides the Qt6/QML desktop shell components:
