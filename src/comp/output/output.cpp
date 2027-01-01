@@ -8,6 +8,7 @@
 #include "comp/render/frame_scheduler.hpp"
 #include "comp/surface/blur_manager.hpp"
 #include "comp/workspace/workspace_manager.hpp"
+#include "common/AtomicFile.hpp"
 #include "common/RuntimePaths.hpp"
 #include "common/logger.hpp"
 
@@ -203,33 +204,36 @@ void TinexusOutput::publish_primary_display_state(const struct wlr_output* outpu
         const std::string run_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/display";
 
         auto write_file = [&](const std::string& path) {
-            std::ofstream df(path);
-            if (!df.is_open()) return;
+            std::ostringstream df;
             if (!output) {
                 df << "connector=none\nwidth=0\nheight=0\nrefresh_mhz=60000\nrefresh_hz=60.00\nmake=\nmodel=\n";
-                return;
-            }
-            int32_t refresh_mhz = 60000;
-            int mode_w = output->width;
-            int mode_h = output->height;
-            if (output->current_mode != nullptr) {
-                mode_w = output->current_mode->width;
-                mode_h = output->current_mode->height;
-                refresh_mhz = output->current_mode->refresh;
-            } else if (output->refresh > 0) {
-                refresh_mhz = output->refresh;
-            }
-            double refresh_hz = refresh_mhz > 0 ? (static_cast<double>(refresh_mhz) / 1000.0) : 60.0;
-            char hz_buf[32];
-            std::snprintf(hz_buf, sizeof(hz_buf), "%.2f", refresh_hz);
+            } else {
+                int32_t refresh_mhz = 60000;
+                int mode_w = output->width;
+                int mode_h = output->height;
+                if (output->current_mode != nullptr) {
+                    mode_w = output->current_mode->width;
+                    mode_h = output->current_mode->height;
+                    refresh_mhz = output->current_mode->refresh;
+                } else if (output->refresh > 0) {
+                    refresh_mhz = output->refresh;
+                }
+                double refresh_hz = refresh_mhz > 0 ? (static_cast<double>(refresh_mhz) / 1000.0) : 60.0;
+                char hz_buf[32];
+                std::snprintf(hz_buf, sizeof(hz_buf), "%.2f", refresh_hz);
 
-            df << "connector=" << (output->name ? output->name : "unknown") << "\n";
-            df << "width=" << mode_w << "\n";
-            df << "height=" << mode_h << "\n";
-            df << "refresh_mhz=" << refresh_mhz << "\n";
-            df << "refresh_hz=" << hz_buf << "\n";
-            df << "make=" << (output->make ? output->make : "") << "\n";
-            df << "model=" << (output->model ? output->model : "") << "\n";
+                df << "connector=" << (output->name ? output->name : "unknown") << "\n";
+                df << "width=" << mode_w << "\n";
+                df << "height=" << mode_h << "\n";
+                df << "refresh_mhz=" << refresh_mhz << "\n";
+                df << "refresh_hz=" << hz_buf << "\n";
+                df << "make=" << (output->make ? output->make : "") << "\n";
+                df << "model=" << (output->model ? output->model : "") << "\n";
+            }
+            std::string write_err;
+            if (!tinexus::common::write_file_atomic_locked(path, df.str(), &write_err, 0644)) {
+                log::warn("OutputManager: Failed to atomically write '{}': {}", path, write_err);
+            }
         };
 
         write_file(run_path);

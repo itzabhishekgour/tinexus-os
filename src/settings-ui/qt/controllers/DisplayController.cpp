@@ -7,6 +7,9 @@
 #include <ipcd/protocol/header.hpp>
 #include <ipcd/protocol/display_protocol.hpp>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QTimer>
 #include <cerrno>
 #include <sys/socket.h>
@@ -106,7 +109,19 @@ DisplayController::DisplayController(QObject* parent)
         }
     });
 
+    m_outputsDebounceTimer = new QTimer(this);
+    m_outputsDebounceTimer->setSingleShot(true);
+    m_outputsDebounceTimer->setInterval(60);
+    connect(m_outputsDebounceTimer, &QTimer::timeout, this, &DisplayController::refreshHardware);
+
+    m_outputsWatcher = new QFileSystemWatcher(this);
+    connect(m_outputsWatcher, &QFileSystemWatcher::fileChanged,
+            this, [this](const QString&) { handleOutputsPathEvent(); });
+    connect(m_outputsWatcher, &QFileSystemWatcher::directoryChanged,
+            this, [this](const QString&) { handleOutputsPathEvent(); });
+
     refreshHardware();
+    ensureOutputsWatcher();
     m_brightness = hardware::BacklightUtils::get_brightness_percent();
     m_compositorInfo = QString::fromStdString(hardware::DisplayUtils::get_compositor_version_string());
 }
@@ -184,6 +199,60 @@ void DisplayController::rebuildModeLists(int activeW, int activeH, int activeMhz
     }
 }
 
+QString DisplayController::resolvedOutputsPath() const {
+    const QString userOutputs = QString::fromStdString(tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs");
+    if (QFileInfo::exists(userOutputs)) {
+        return userOutputs;
+    }
+    const QString sysOutputs = QStringLiteral("/run/tinexus/outputs");
+    if (QFileInfo::exists(sysOutputs)) {
+        return sysOutputs;
+    }
+    return userOutputs;
+}
+
+void DisplayController::ensureOutputsWatcher() {
+    if (!m_outputsWatcher) return;
+    const QString userOutputs = QString::fromStdString(tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs");
+    const QString userDir = QFileInfo(userOutputs).absolutePath();
+    const QString sysOutputs = QStringLiteral("/run/tinexus/outputs");
+    const QString sysDir = QStringLiteral("/run/tinexus");
+
+    const QStringList watchedFiles = m_outputsWatcher->files();
+    const QStringList watchedDirs = m_outputsWatcher->directories();
+
+    if (QDir(userDir).exists() && !watchedDirs.contains(userDir)) {
+        m_outputsWatcher->addPath(userDir);
+    }
+    if (QFileInfo::exists(userOutputs) && !watchedFiles.contains(userOutputs)) {
+        m_outputsWatcher->addPath(userOutputs);
+    } else if (!QFileInfo::exists(userOutputs)) {
+        if (QDir(sysDir).exists() && !watchedDirs.contains(sysDir)) {
+            m_outputsWatcher->addPath(sysDir);
+        }
+        if (QFileInfo::exists(sysOutputs) && !watchedFiles.contains(sysOutputs)) {
+            m_outputsWatcher->addPath(sysOutputs);
+        }
+    }
+}
+
+void DisplayController::handleOutputsPathEvent() {
+    // Atomic rename replaces the inode and drops inotify file watches; re-attach immediately.
+    ensureOutputsWatcher();
+    const QString path = resolvedOutputsPath();
+    QByteArray currentBytes;
+    QFile f(path);
+    if (f.open(QIODevice::ReadOnly)) {
+        currentBytes = f.readAll();
+    }
+    if (currentBytes == m_lastOutputsBytes) {
+        return;
+    }
+    if (m_outputsDebounceTimer) {
+        m_outputsDebounceTimer->start();
+    }
+}
+
 void DisplayController::parseOutputsTelemetry() {
     const QString prevConnector = m_connectorName;
     m_outputs.clear();
@@ -191,13 +260,20 @@ void DisplayController::parseOutputsTelemetry() {
     int parsedProjection = -1;
     bool sawRevertPending = false;
 
-    const std::string userOutputs = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
-    std::ifstream ifs(userOutputs);
-    if (!ifs.is_open()) {
-        ifs.open("/run/tinexus/outputs");
+    const QString outputsPath = resolvedOutputsPath();
+    QByteArray rawBytes;
+    bool hasFile = false;
+    {
+        QFile qf(outputsPath);
+        if (qf.open(QIODevice::ReadOnly)) {
+            rawBytes = qf.readAll();
+            hasFile = true;
+        }
     }
+    m_lastOutputsBytes = rawBytes;
 
-    if (ifs.is_open()) {
+    if (hasFile) {
+        std::istringstream ifs(std::string(rawBytes.constData(), static_cast<size_t>(rawBytes.size())));
         std::string line;
         while (std::getline(ifs, line)) {
             if (line.starts_with("revert_pending|")) {

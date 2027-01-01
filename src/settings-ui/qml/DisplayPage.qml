@@ -8,6 +8,12 @@ Item {
     id: root
     objectName: "displayPage"
 
+    onVisibleChanged: {
+        if (visible && typeof bridge !== "undefined") {
+            bridge.refreshDisplayHardware()
+        }
+    }
+
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)

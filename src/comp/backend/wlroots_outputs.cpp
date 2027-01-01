@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Abhishek Gour
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wlroots_backend_internal.hpp"
+#include "common/AtomicFile.hpp"
 
 namespace tinexus::comp {
 
@@ -115,8 +116,7 @@ void WlrootsBackend::publish_display_telemetry() const {
             tinexus::common::RuntimePaths::ensure_runtime_dir();
             const std::string user_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
             auto write_outputs = [&](const std::string& path) {
-                std::ofstream out(path);
-                if (!out.is_open()) return;
+                std::ostringstream out;
                 for (const auto& o_ptr : m_outputs) {
                     if (!o_ptr || !o_ptr->get_wlr_output()) continue;
                     struct wlr_output* o = o_ptr->get_wlr_output();
@@ -228,6 +228,10 @@ void WlrootsBackend::publish_display_telemetry() const {
                 out << "projection|" << static_cast<int>(m_projection_mode) << "\n";
                 if (m_display_confirm_pending && m_display_revert_secs > 0) {
                     out << "revert_pending|" << static_cast<int>(m_display_revert_secs) << "\n";
+                }
+                std::string write_err;
+                if (!tinexus::common::write_file_atomic_locked(path, out.str(), &write_err, 0644)) {
+                    log::warn("[DisplayTelemetry] Failed to atomically write '{}': {}", path, write_err);
                 }
             };
             write_outputs(user_path);

@@ -136,6 +136,38 @@ if(Qt6_FOUND)
     )
     add_test(NAME test_display_scale_persistence COMMAND test-display-scale-persistence)
 
+    add_executable(test-display-hotplug-refresh
+        qt/test_display_hotplug_refresh.cpp
+        qt/SettingsBridge.cpp
+        qt/SettingsAdaptor.cpp
+        qt/SettingsAdaptor.hpp
+        include/settings-ui/SettingsAdaptor.hpp
+        WifiManager.cpp
+        ${SETTINGS_CONTROLLER_SRCS}
+    )
+    set_target_properties(test-display-hotplug-refresh PROPERTIES
+        AUTOMOC ON
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    )
+    target_include_directories(test-display-hotplug-refresh PRIVATE include qt ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/ipcd/include)
+    target_compile_definitions(test-display-hotplug-refresh PRIVATE
+        TINEXUS_SETTINGS_QML_DIR="${CMAKE_SOURCE_DIR}/src/settings-ui/qml"
+    )
+    target_link_libraries(test-display-hotplug-refresh PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Quick
+        Qt6::Qml
+        Qt6::QuickControls2
+        Qt6::DBus
+        Qt6::Svg
+        tinexus_common
+        tinexus_warnings
+        tinexus-guard
+    )
+    add_test(NAME test_display_hotplug_refresh COMMAND test-display-hotplug-refresh)
+
     add_executable(test-settings-render
         test_settings_render.cpp
         qt/SettingsBridge.cpp

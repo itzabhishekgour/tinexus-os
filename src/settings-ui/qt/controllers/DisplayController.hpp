@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QFileSystemWatcher>
 #include <QObject>
 #include <QSocketNotifier>
 #include <QString>
@@ -158,6 +159,9 @@ private:
                                    bool reverted,
                                    const QString& message);
     void sendDisplayIpc(uint8_t flags);
+    void ensureOutputsWatcher();
+    QString resolvedOutputsPath() const;
+    void handleOutputsPathEvent();
     void parseOutputsTelemetry();
     void applySelectedOutput(bool emitSideSignals);
     void rebuildModeLists(int activeW, int activeH, int activeMhz);
@@ -187,6 +191,9 @@ private:
     bool m_pendingConfirm{false};
     int m_revertSecondsRemaining{0};
     QTimer* m_confirmPollTimer{nullptr};
+    QFileSystemWatcher* m_outputsWatcher{nullptr};
+    QTimer* m_outputsDebounceTimer{nullptr};
+    QByteArray m_lastOutputsBytes;
     std::vector<ModeInfo> m_modes;
     std::vector<std::pair<int, int>> m_uniqueResolutions;
     std::vector<int> m_availableRatesMhz;
