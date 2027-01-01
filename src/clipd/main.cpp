@@ -376,8 +376,13 @@ bool ClipDaemon::read_offer_mime(zwlr_data_control_offer_v1* offer,
             break;
         }
 
+        if (fds[1].revents & (POLLERR | POLLHUP)) {
+            break;
+        }
         if (fds[1].revents & POLLIN) {
-            wl_display_dispatch(display);
+            if (wl_display_dispatch(display) < 0) {
+                break;
+            }
         }
 
         if (fds[0].revents & (POLLIN | POLLHUP)) {

@@ -40,7 +40,9 @@ bool probe_ext_session_lock_available() {
     };
     if (struct wl_registry* reg = wl_display_get_registry(dpy)) {
         wl_registry_add_listener(reg, &kProbeListener, &found);
-        wl_display_roundtrip(dpy);
+        if (wl_display_roundtrip(dpy) < 0) {
+            found = false;
+        }
         wl_registry_destroy(reg);
     }
     wl_display_disconnect(dpy);

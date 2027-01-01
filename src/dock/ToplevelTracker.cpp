@@ -148,8 +148,17 @@ void ToplevelTracker::onWaylandSocketReadable() {
         shutdown();
         return;
     }
-    wl_display_dispatch_pending(m_display);
-    wl_display_flush(m_display);
+    if (wl_display_dispatch_pending(m_display) < 0) {
+        tinexus::log::error("[ToplevelTracker] wl_display_dispatch_pending failed — compositor connection lost");
+        shutdown();
+        return;
+    }
+    if (wl_display_flush(m_display) < 0 &&
+        errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        tinexus::log::error("[ToplevelTracker] wl_display_flush failed (errno={}: {})",
+                            errno, std::strerror(errno));
+        shutdown();
+    }
 }
 
 // ── Window Actions ───────────────────────────────────────────────────────────

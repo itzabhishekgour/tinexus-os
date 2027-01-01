@@ -1805,6 +1805,13 @@ if(Python3_FOUND)
         TIMEOUT 90
         SKIP_RETURN_CODE 77
     )
+    add_test(NAME integration_test_lock_client_disconnect
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_lock_client_disconnect.py
+                     $<TARGET_FILE:tinexus-lock>)
+    set_tests_properties(integration_test_lock_client_disconnect PROPERTIES
+        TIMEOUT 30
+        SKIP_RETURN_CODE 77
+    )
     add_test(NAME integration_test_ki070_ipcd_auth
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_ki070_ipcd_auth.py
                      $<TARGET_FILE:tinexus-ipcd>)

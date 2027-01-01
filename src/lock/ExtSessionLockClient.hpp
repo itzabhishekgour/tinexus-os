@@ -92,6 +92,7 @@ private:
     void drawPrimaryFallback(QImage& img);
     bool commitShmImage(OutputEntry* out, const QImage& img);
     void processWaylandEvents();
+    void handleDisplayError(const char* where, int err) noexcept;
     void cleanup();
 
     LockBridge* m_bridge{nullptr};
@@ -119,6 +120,7 @@ private:
     bool m_renderDirty{false};
     bool m_locked{false};
     bool m_unlockRequested{false};
+    bool m_displayFailed{false};
     double m_ptrX{0.0};
     double m_ptrY{0.0};
     bool m_ptrOnPrimary{false};

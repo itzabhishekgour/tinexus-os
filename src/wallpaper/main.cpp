@@ -815,7 +815,11 @@ int main() {
         bool all_ok = true;
         for (const auto& [_, o] : g_outputs) if (!o.configured) { all_ok = false; break; }
         if (all_ok) break;
-        wl_display_dispatch(g_display);
+        if (wl_display_dispatch(g_display) < 0) {
+            log::error("[wallpaper] Wayland connection lost during initial configure (errno={}: {})",
+                       errno, std::strerror(errno));
+            return 1;
+        }
         ::usleep(10'000);
     }
 
@@ -1023,7 +1027,13 @@ int main() {
 
         while (wl_display_prepare_read(g_display) != 0)
             wl_display_dispatch_pending(g_display);
-        wl_display_flush(g_display);
+        if (wl_display_flush(g_display) < 0 &&
+            errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            wl_display_cancel_read(g_display);
+            log::error("[wallpaper] wl_display_flush failed (errno={}: {}); exiting.",
+                       errno, std::strerror(errno));
+            break;
+        }
 
         const int bus_fd = wallpaper::WallpaperDBus::instance().fd();
 
@@ -1053,9 +1063,22 @@ int main() {
         }
 
         // Wayland
+        if (fds[0].revents & (POLLERR | POLLHUP)) {
+            wl_display_cancel_read(g_display);
+            log::warn("[wallpaper] Wayland display disconnected (POLLERR/POLLHUP); exiting.");
+            break;
+        }
         if (fds[0].revents & POLLIN) {
-            wl_display_read_events(g_display);
-            wl_display_dispatch_pending(g_display);
+            if (wl_display_read_events(g_display) < 0) {
+                log::error("[wallpaper] wl_display_read_events failed (errno={}: {}); exiting.",
+                           errno, std::strerror(errno));
+                break;
+            }
+            if (wl_display_dispatch_pending(g_display) < 0) {
+                log::error("[wallpaper] wl_display_dispatch_pending failed (errno={}: {}); exiting.",
+                           errno, std::strerror(errno));
+                break;
+            }
         } else {
             wl_display_cancel_read(g_display);
         }

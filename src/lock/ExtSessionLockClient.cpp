@@ -302,8 +302,11 @@ bool ExtSessionLockClient::connectAndProbe() {
     }
     m_registry = wl_display_get_registry(m_display);
     wl_registry_add_listener(m_registry, &kRegistryListener, this);
-    wl_display_roundtrip(m_display);
-    wl_display_roundtrip(m_display); // gather wl_output names
+    if (wl_display_roundtrip(m_display) < 0 || wl_display_roundtrip(m_display) < 0) {
+        tinexus::log::error("[lock] wl_display_roundtrip failed during probe (errno={}: {})",
+                            errno, std::strerror(errno));
+        return false;
+    }
     return m_compositor && m_shm && m_lockMgr;
 }
 
@@ -316,13 +319,17 @@ bool ExtSessionLockClient::startLock() {
     for (auto& out : m_outputs) {
         createLockSurfaceForOutput(out.get());
     }
-    wl_display_flush(m_display);
+    if (wl_display_flush(m_display) < 0 &&
+        errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        handleDisplayError("wl_display_flush(startLock)", errno);
+        return false;
+    }
 
     const int fd = wl_display_get_fd(m_display);
     m_wlNotifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
     connect(m_wlNotifier, &QSocketNotifier::activated, this, &ExtSessionLockClient::processWaylandEvents);
     processWaylandEvents();
-    return true;
+    return !m_displayFailed;
 }
 
 void ExtSessionLockClient::unlockAndExit() {
@@ -331,7 +338,10 @@ void ExtSessionLockClient::unlockAndExit() {
     if (m_lock && m_display) {
         ext_session_lock_v1_unlock_and_destroy(m_lock);
         m_lock = nullptr;
-        wl_display_roundtrip(m_display);
+        if (wl_display_roundtrip(m_display) < 0) {
+            tinexus::log::warn("[lock] wl_display_roundtrip failed during unlock (errno={}: {})",
+                               errno, std::strerror(errno));
+        }
     }
     m_locked = false;
     QCoreApplication::quit();
@@ -785,10 +795,37 @@ void ExtSessionLockClient::handlePointerButton(uint32_t, uint32_t, uint32_t butt
     if (!m_renderTimer.isActive()) m_renderTimer.start();
 }
 
+void ExtSessionLockClient::handleDisplayError(const char* where, int err) noexcept {
+    if (m_displayFailed) return;
+    m_displayFailed = true;
+    m_renderTimer.stop();
+    if (m_wlNotifier) {
+        m_wlNotifier->setEnabled(false);
+        m_wlNotifier->deleteLater();
+        m_wlNotifier = nullptr;
+    }
+    tinexus::log::error("[lock] Fatal Wayland display error in {} (err={}: {}); exiting without unlocking.",
+                        where ? where : "event-loop", err, std::strerror(err > 0 ? err : EIO));
+    QCoreApplication::exit(1);
+}
+
 void ExtSessionLockClient::processWaylandEvents() {
-    if (!m_display) return;
-    wl_display_dispatch(m_display);
-    wl_display_flush(m_display);
+    if (!m_display || m_displayFailed) return;
+    const int ret = wl_display_dispatch(m_display);
+    if (ret < 0) {
+        int err = wl_display_get_error(m_display);
+        if (err == 0) err = errno;
+        handleDisplayError("wl_display_dispatch", err);
+        return;
+    }
+    if (const int derr = wl_display_get_error(m_display); derr != 0) {
+        handleDisplayError("wl_display_get_error", derr);
+        return;
+    }
+    if (wl_display_flush(m_display) < 0 &&
+        errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        handleDisplayError("wl_display_flush", errno);
+    }
 }
 
 } // namespace tinexus::lock
