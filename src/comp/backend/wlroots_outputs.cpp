@@ -638,6 +638,249 @@ void WlrootsBackend::handle_output_mgr_apply(struct wl_listener* listener, void*
         wlr_output_configuration_v1_destroy(cfg);
     }
 
+std::unordered_map<struct wlr_output*, struct wlr_box> WlrootsBackend::snapshot_output_boxes() const {
+        std::unordered_map<struct wlr_output*, struct wlr_box> boxes;
+        if (!m_output_layout) return boxes;
+        for (const auto& o_ptr : m_outputs) {
+            if (!o_ptr || !o_ptr->get_wlr_output()) continue;
+            struct wlr_output* o = o_ptr->get_wlr_output();
+            if (!wlr_output_layout_get(m_output_layout, o)) continue;
+            struct wlr_box box{};
+            wlr_output_layout_get_box(m_output_layout, o, &box);
+            boxes[o] = box;
+        }
+        return boxes;
+    }
+
+void WlrootsBackend::sync_windows_after_layout_change(
+    const std::unordered_map<struct wlr_output*, struct wlr_box>& old_boxes,
+    struct wlr_output* fallback,
+    bool mirror_rehome_to_primary,
+    struct wlr_output* dead_output) {
+        if (!m_output_layout) return;
+
+        auto find_old_output_for_point = [&](int32_t px, int32_t py) -> struct wlr_output* {
+            for (const auto& [out, box] : old_boxes) {
+                if (px >= box.x && px < box.x + box.width &&
+                    py >= box.y && py < box.y + box.height) {
+                    return out;
+                }
+            }
+            return nullptr;
+        };
+
+        auto is_live_in_layout = [&](struct wlr_output* o) -> bool {
+            return o && o != dead_output && o->enabled &&
+                   wlr_output_layout_get(m_output_layout, o) != nullptr;
+        };
+
+        auto clamp_restore_box = [](int32_t rx, int32_t ry, int32_t rw, int32_t rh,
+                                    const WorkArea& wa) -> WindowBox {
+            if (wa.width <= 0 || wa.height <= 0) {
+                return WindowBox{rx, ry, rw, rh};
+            }
+            const int32_t eff_w = rw > 0 ? rw : 800;
+            const int32_t eff_h = rh > 0 ? rh : 600;
+            const int32_t nx = std::clamp(rx, wa.x, wa.x + std::max(0, wa.width - eff_w));
+            const int32_t ny = std::clamp(ry, wa.y, wa.y + std::max(0, wa.height - eff_h));
+            return WindowBox{nx, ny, eff_w, eff_h};
+        };
+
+        auto is_point_on_live_output = [&](int32_t px, int32_t py) -> bool {
+            struct wlr_output* hit = wlr_output_layout_output_at(m_output_layout, px, py);
+            return is_live_in_layout(hit);
+        };
+
+        const WorkArea fb_wa = fallback ? get_output_work_area(fallback) : WorkArea{};
+        const OutputGeometry fb_geom = fallback ? get_output_geometry(fallback) : OutputGeometry{};
+        const WindowBox fb_full = fb_geom.full_box();
+
+        // 1. XDG toplevels (Normal, Maximized, Fullscreen, Minimized + saved restore geometry)
+        for (auto& top : m_toplevels) {
+            if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;
+            const bool is_min = (top->state_machine.state() == WindowState::Minimized);
+            const int32_t cur_w = std::max(100, top->toplevel->base->current.geometry.width > 0
+                                                    ? top->toplevel->base->current.geometry.width
+                                                    : (top->saved_width > 0 ? top->saved_width : 800));
+            const int32_t cur_h = std::max(100, top->toplevel->base->current.geometry.height > 0
+                                                    ? top->toplevel->base->current.geometry.height
+                                                    : (top->saved_height > 0 ? top->saved_height : 600));
+            const int32_t ref_x = is_min ? top->saved_x : top->scene_tree->node.x;
+            const int32_t ref_y = is_min ? top->saved_y : top->scene_tree->node.y;
+
+            auto* assigned = static_cast<struct wlr_output*>(top->state_machine.geometry().assigned_output);
+            if (!assigned || old_boxes.find(assigned) == old_boxes.end()) {
+                if (struct wlr_output* from_old = find_old_output_for_point(ref_x + cur_w / 2, ref_y + cur_h / 2)) {
+                    assigned = from_old;
+                } else if (struct wlr_output* from_old_tl = find_old_output_for_point(ref_x + 16, ref_y + 16)) {
+                    assigned = from_old_tl;
+                }
+            }
+
+            // Step A: If the window's output moved, shift active + saved restore geometry by the same offset.
+            if (is_live_in_layout(assigned)) {
+                if (auto it = old_boxes.find(assigned); it != old_boxes.end()) {
+                    struct wlr_box new_box{};
+                    wlr_output_layout_get_box(m_output_layout, assigned, &new_box);
+                    const int32_t dx = new_box.x - it->second.x;
+                    const int32_t dy = new_box.y - it->second.y;
+                    if (dx != 0 || dy != 0) {
+                        wlr_scene_node_set_position(&top->scene_tree->node,
+                                                    top->scene_tree->node.x + dx,
+                                                    top->scene_tree->node.y + dy);
+                        top->saved_x += dx;
+                        top->saved_y += dy;
+                        top->state_machine.shift_geometry(dx, dy);
+                    }
+                }
+            }
+
+            // Step B: Rehome if orphaned, forced by Mirror mode, or still outside every live output.
+            const int32_t chk_x = is_min ? top->saved_x : top->scene_tree->node.x;
+            const int32_t chk_y = is_min ? top->saved_y : top->scene_tree->node.y;
+            const bool inside_any = is_point_on_live_output(chk_x + cur_w / 2, chk_y + cur_h / 2) ||
+                                    is_point_on_live_output(chk_x + 16, chk_y + 16);
+            const bool needs_rehome = !is_live_in_layout(assigned) ||
+                                      (mirror_rehome_to_primary && fallback && assigned != fallback) ||
+                                      !inside_any;
+            if (!needs_rehome || !fallback) continue;
+
+            set_wrapper_assigned_output(top.get(), fallback);
+            if (top->is_fullscreen) {
+                const WindowBox rbox = clamp_restore_box(
+                    top->saved_x, top->saved_y, top->saved_width, top->saved_height, fb_wa);
+                top->saved_x = rbox.x;
+                top->saved_y = rbox.y;
+                top->state_machine.set_normal_geometry(rbox);
+                top->state_machine.set_current_geometry(fb_full);
+                wlr_scene_node_set_position(&top->scene_tree->node, fb_full.x, fb_full.y);
+                if (is_xdg_surface_initialized(top->toplevel->base)) {
+                    wlr_xdg_toplevel_set_size(top->toplevel, std::max(0, fb_full.width), std::max(0, fb_full.height));
+                    wlr_xdg_surface_schedule_configure(top->toplevel->base);
+                }
+            } else if (top->is_maximized) {
+                const WindowBox rbox = clamp_restore_box(
+                    top->saved_x, top->saved_y, top->saved_width, top->saved_height, fb_wa);
+                top->saved_x = rbox.x;
+                top->saved_y = rbox.y;
+                top->state_machine.set_normal_geometry(rbox);
+                wlr_scene_node_set_position(&top->scene_tree->node, fb_wa.x, fb_wa.y);
+                if (is_xdg_surface_initialized(top->toplevel->base)) {
+                    wlr_xdg_toplevel_set_size(top->toplevel, std::max(0, fb_wa.width), std::max(0, fb_wa.height));
+                    wlr_xdg_surface_schedule_configure(top->toplevel->base);
+                }
+                top->state_machine.update_work_area(fb_wa);
+            } else if (is_min) {
+                const WindowBox rbox = clamp_restore_box(
+                    top->saved_x, top->saved_y, top->saved_width, top->saved_height, fb_wa);
+                top->saved_x = rbox.x;
+                top->saved_y = rbox.y;
+                top->state_machine.set_normal_geometry(rbox);
+                top->state_machine.set_current_geometry(rbox);
+                wlr_scene_node_set_position(&top->scene_tree->node, rbox.x, rbox.y);
+            } else if (fb_wa.width > 0 && fb_wa.height > 0) {
+                const WindowBox cbox = clamp_restore_box(
+                    top->scene_tree->node.x, top->scene_tree->node.y, cur_w, cur_h, fb_wa);
+                wlr_scene_node_set_position(&top->scene_tree->node, cbox.x, cbox.y);
+                top->saved_x = cbox.x;
+                top->saved_y = cbox.y;
+                top->state_machine.update_floating_geometry(cbox.x, cbox.y, cur_w, cur_h);
+            }
+            if (top->toplevel->base->surface) {
+                wlr_fractional_scale_v1_notify_scale(top->toplevel->base->surface, fallback->scale);
+            }
+        }
+
+        // 2. XWayland surfaces (Normal, Maximized, Fullscreen, Minimized + saved restore geometry)
+        for (auto& xw : m_xwayland_surfaces) {
+            if (!xw || !xw->xsurface || !xw->scene_tree) continue;
+            const bool is_min = (xw->state_machine.state() == WindowState::Minimized);
+            const int32_t cur_w = xw->xsurface->width > 0 ? xw->xsurface->width : (xw->saved_width > 0 ? xw->saved_width : 800);
+            const int32_t cur_h = xw->xsurface->height > 0 ? xw->xsurface->height : (xw->saved_height > 0 ? xw->saved_height : 600);
+            const int32_t ref_x = is_min ? xw->saved_x : xw->scene_tree->node.x;
+            const int32_t ref_y = is_min ? xw->saved_y : xw->scene_tree->node.y;
+
+            auto* assigned = static_cast<struct wlr_output*>(xw->state_machine.geometry().assigned_output);
+            if (!assigned || old_boxes.find(assigned) == old_boxes.end()) {
+                if (struct wlr_output* from_old = find_old_output_for_point(ref_x + cur_w / 2, ref_y + cur_h / 2)) {
+                    assigned = from_old;
+                } else if (struct wlr_output* from_old_tl = find_old_output_for_point(ref_x + 16, ref_y + 16)) {
+                    assigned = from_old_tl;
+                }
+            }
+
+            if (is_live_in_layout(assigned)) {
+                if (auto it = old_boxes.find(assigned); it != old_boxes.end()) {
+                    struct wlr_box new_box{};
+                    wlr_output_layout_get_box(m_output_layout, assigned, &new_box);
+                    const int32_t dx = new_box.x - it->second.x;
+                    const int32_t dy = new_box.y - it->second.y;
+                    if (dx != 0 || dy != 0) {
+                        const int32_t nx = xw->scene_tree->node.x + dx;
+                        const int32_t ny = xw->scene_tree->node.y + dy;
+                        wlr_scene_node_set_position(&xw->scene_tree->node, nx, ny);
+                        xw->saved_x += dx;
+                        xw->saved_y += dy;
+                        xw->state_machine.shift_geometry(dx, dy);
+                        if (!is_min) {
+                            wlr_xwayland_surface_configure(xw->xsurface, nx, ny, cur_w, cur_h);
+                        }
+                    }
+                }
+            }
+
+            const int32_t chk_x = is_min ? xw->saved_x : xw->scene_tree->node.x;
+            const int32_t chk_y = is_min ? xw->saved_y : xw->scene_tree->node.y;
+            const bool inside_any = is_point_on_live_output(chk_x + cur_w / 2, chk_y + cur_h / 2) ||
+                                    is_point_on_live_output(chk_x + 16, chk_y + 16);
+            const bool needs_rehome = !is_live_in_layout(assigned) ||
+                                      (mirror_rehome_to_primary && fallback && assigned != fallback) ||
+                                      !inside_any;
+            if (!needs_rehome || !fallback) continue;
+
+            set_wrapper_assigned_output(xw.get(), fallback);
+            if (xw->is_fullscreen) {
+                const WindowBox rbox = clamp_restore_box(
+                    xw->saved_x, xw->saved_y, xw->saved_width, xw->saved_height, fb_wa);
+                xw->saved_x = rbox.x;
+                xw->saved_y = rbox.y;
+                xw->state_machine.set_normal_geometry(rbox);
+                xw->state_machine.set_current_geometry(fb_full);
+                wlr_scene_node_set_position(&xw->scene_tree->node, fb_full.x, fb_full.y);
+                wlr_xwayland_surface_configure(xw->xsurface, fb_full.x, fb_full.y, fb_full.width, fb_full.height);
+            } else if (xw->is_maximized) {
+                const WindowBox rbox = clamp_restore_box(
+                    xw->saved_x, xw->saved_y, xw->saved_width, xw->saved_height, fb_wa);
+                xw->saved_x = rbox.x;
+                xw->saved_y = rbox.y;
+                xw->state_machine.set_normal_geometry(rbox);
+                wlr_scene_node_set_position(&xw->scene_tree->node, fb_wa.x, fb_wa.y);
+                wlr_xwayland_surface_configure(xw->xsurface, fb_wa.x, fb_wa.y, fb_wa.width, fb_wa.height);
+                xw->state_machine.update_work_area(fb_wa);
+            } else if (is_min) {
+                const WindowBox rbox = clamp_restore_box(
+                    xw->saved_x, xw->saved_y, xw->saved_width, xw->saved_height, fb_wa);
+                xw->saved_x = rbox.x;
+                xw->saved_y = rbox.y;
+                xw->state_machine.set_normal_geometry(rbox);
+                xw->state_machine.set_current_geometry(rbox);
+                wlr_scene_node_set_position(&xw->scene_tree->node, rbox.x, rbox.y);
+            } else if (fb_wa.width > 0 && fb_wa.height > 0) {
+                const WindowBox cbox = clamp_restore_box(
+                    xw->scene_tree->node.x, xw->scene_tree->node.y, cur_w, cur_h, fb_wa);
+                wlr_scene_node_set_position(&xw->scene_tree->node, cbox.x, cbox.y);
+                xw->saved_x = cbox.x;
+                xw->saved_y = cbox.y;
+                xw->state_machine.update_floating_geometry(cbox.x, cbox.y, cur_w, cur_h);
+                wlr_xwayland_surface_configure(xw->xsurface, cbox.x, cbox.y, cur_w, cur_h);
+            }
+        }
+
+        if (fallback && m_cursor) {
+            wlr_cursor_warp_closest(m_cursor, nullptr, m_cursor->x, m_cursor->y);
+        }
+    }
+
 bool WlrootsBackend::apply_profile_immediate(const DisplayLayoutProfile& prof, std::string* err_out) noexcept {
         if (!m_output_layout || m_outputs.empty()) {
             if (err_out) *err_out = "No active outputs";
@@ -670,6 +913,8 @@ bool WlrootsBackend::apply_profile_immediate(const DisplayLayoutProfile& prof, s
         if (!new_primary.empty()) {
             m_primary_connector = new_primary;
         }
+
+        const auto old_boxes = snapshot_output_boxes();
 
         // Apply enable/disable, mode/scale/transform/vrr, layout position, and mirror source.
         for (const auto& e : entries) {
@@ -718,7 +963,7 @@ bool WlrootsBackend::apply_profile_immediate(const DisplayLayoutProfile& prof, s
             }
         }
 
-        // Rehome orphaned layers and windows onto primary output.
+        // Rehome orphaned layers and sync/rehome windows across moved/disabled outputs.
         struct wlr_output* primary = get_primary_output();
         if (primary) {
             for (auto* layer_w : m_layer_surfaces) {
@@ -733,25 +978,11 @@ bool WlrootsBackend::apply_profile_immediate(const DisplayLayoutProfile& prof, s
                     rearrange_layers(op->get_wlr_output());
                 }
             }
-            WorkArea wa = get_output_work_area(primary);
-            for (auto& top : m_toplevels) {
-                if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;
-                struct wlr_output* assigned = static_cast<struct wlr_output*>(top->state_machine.geometry().assigned_output);
-                if (!assigned || !assigned->enabled || !wlr_output_layout_get(m_output_layout, assigned)) {
-                    set_wrapper_assigned_output(top.get(), primary);
-                    if (wa.width > 0 && wa.height > 0) {
-                        int32_t cw = std::max(100, top->toplevel->base->current.geometry.width);
-                        int32_t ch = std::max(100, top->toplevel->base->current.geometry.height);
-                        int32_t nx = std::clamp(top->scene_tree->node.x, wa.x, wa.x + std::max(0, wa.width - cw));
-                        int32_t ny = std::clamp(top->scene_tree->node.y, wa.y, wa.y + std::max(0, wa.height - ch));
-                        wlr_scene_node_set_position(&top->scene_tree->node, nx, ny);
-                    }
-                }
-            }
-            if (m_cursor) {
-                wlr_cursor_warp_closest(m_cursor, nullptr, m_cursor->x, m_cursor->y);
-            }
         }
+        sync_windows_after_layout_change(
+            old_boxes, primary,
+            m_projection_mode == static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Mirror),
+            nullptr);
         update_background_fill();
         update_workspace_viewport();
         update_lock_cover_geometry();
@@ -1034,6 +1265,8 @@ void WlrootsBackend::on_output_destroyed(TinexusOutput* dead_out) {
         log::info("[Backend] Output hot-unplugged: '{}'",
                   (dead_wlr && dead_wlr->name) ? dead_wlr->name : "unknown");
 
+        const auto old_boxes = snapshot_output_boxes();
+
         if (m_output_layout && dead_wlr) {
             wlr_output_layout_remove(m_output_layout, dead_wlr);
         }
@@ -1111,72 +1344,8 @@ void WlrootsBackend::on_output_destroyed(TinexusOutput* dead_out) {
 
         if (fallback) {
             rearrange_layers(fallback);
-            WorkArea wa = get_output_work_area(fallback);
-            OutputGeometry out_geom = get_output_geometry(fallback);
-            for (auto& top : m_toplevels) {
-                if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;
-                auto* assigned = static_cast<struct wlr_output*>(top->state_machine.geometry().assigned_output);
-                bool orphaned = (assigned == dead_wlr) ||
-                                (m_output_layout && !wlr_output_layout_output_at(m_output_layout,
-                                    top->scene_tree->node.x + 16, top->scene_tree->node.y + 16));
-                if (orphaned) {
-                    set_wrapper_assigned_output(top.get(), fallback);
-                    if (top->is_fullscreen) {
-                        WindowBox fb = out_geom.full_box();
-                        wlr_scene_node_set_position(&top->scene_tree->node, fb.x, fb.y);
-                        if (is_xdg_surface_initialized(top->toplevel->base)) {
-                            wlr_xdg_toplevel_set_size(top->toplevel, std::max(0, fb.width), std::max(0, fb.height));
-                            wlr_xdg_surface_schedule_configure(top->toplevel->base);
-                        }
-                    } else if (top->is_maximized) {
-                        wlr_scene_node_set_position(&top->scene_tree->node, wa.x, wa.y);
-                        if (is_xdg_surface_initialized(top->toplevel->base)) {
-                            wlr_xdg_toplevel_set_size(top->toplevel, std::max(0, wa.width), std::max(0, wa.height));
-                            wlr_xdg_surface_schedule_configure(top->toplevel->base);
-                        }
-                        top->state_machine.update_work_area(wa);
-                    } else if (wa.width > 0 && wa.height > 0) {
-                        int32_t cw = std::max(100, top->toplevel->base->current.geometry.width);
-                        int32_t ch = std::max(100, top->toplevel->base->current.geometry.height);
-                        int32_t nx = std::clamp(top->scene_tree->node.x, wa.x, wa.x + std::max(0, wa.width - cw));
-                        int32_t ny = std::clamp(top->scene_tree->node.y, wa.y, wa.y + std::max(0, wa.height - ch));
-                        wlr_scene_node_set_position(&top->scene_tree->node, nx, ny);
-                        top->state_machine.update_floating_geometry(nx, ny, cw, ch);
-                    }
-                    if (top->toplevel->base->surface) {
-                        wlr_fractional_scale_v1_notify_scale(top->toplevel->base->surface, fallback->scale);
-                    }
-                }
-            }
-            for (auto& xw : m_xwayland_surfaces) {
-                if (!xw || !xw->xsurface || !xw->scene_tree) continue;
-                auto* assigned = static_cast<struct wlr_output*>(xw->state_machine.geometry().assigned_output);
-                bool orphaned = (assigned == dead_wlr) ||
-                                (m_output_layout && !wlr_output_layout_output_at(m_output_layout,
-                                    xw->scene_tree->node.x + 16, xw->scene_tree->node.y + 16));
-                if (orphaned) {
-                    set_wrapper_assigned_output(xw.get(), fallback);
-                    if (xw->is_fullscreen) {
-                        WindowBox fb = out_geom.full_box();
-                        wlr_scene_node_set_position(&xw->scene_tree->node, fb.x, fb.y);
-                        wlr_xwayland_surface_configure(xw->xsurface, fb.x, fb.y, fb.width, fb.height);
-                    } else if (xw->is_maximized) {
-                        wlr_scene_node_set_position(&xw->scene_tree->node, wa.x, wa.y);
-                        wlr_xwayland_surface_configure(xw->xsurface, wa.x, wa.y, wa.width, wa.height);
-                    } else if (wa.width > 0 && wa.height > 0) {
-                        int32_t cw = xw->xsurface->width > 0 ? xw->xsurface->width : 800;
-                        int32_t ch = xw->xsurface->height > 0 ? xw->xsurface->height : 600;
-                        int32_t nx = std::clamp(xw->scene_tree->node.x, wa.x, wa.x + std::max(0, wa.width - cw));
-                        int32_t ny = std::clamp(xw->scene_tree->node.y, wa.y, wa.y + std::max(0, wa.height - ch));
-                        wlr_scene_node_set_position(&xw->scene_tree->node, nx, ny);
-                        wlr_xwayland_surface_configure(xw->xsurface, nx, ny, cw, ch);
-                    }
-                }
-            }
-            if (m_cursor) {
-                wlr_cursor_warp_closest(m_cursor, nullptr, m_cursor->x, m_cursor->y);
-            }
         }
+        sync_windows_after_layout_change(old_boxes, fallback, false, dead_wlr);
 
         update_background_fill();
         update_workspace_viewport();

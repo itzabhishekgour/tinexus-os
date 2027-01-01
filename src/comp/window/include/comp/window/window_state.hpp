@@ -264,6 +264,25 @@ public:
         }
     }
 
+    // Shift both active and saved restore geometry by an output layout offset
+    // without changing the window's logical state (Normal/Maximized/Fullscreen/Minimized).
+    void shift_geometry(int32_t dx, int32_t dy) noexcept {
+        m_geom.current_geom.x += dx;
+        m_geom.current_geom.y += dy;
+        m_geom.normal_geom.x += dx;
+        m_geom.normal_geom.y += dy;
+    }
+
+    // Update the saved restore rectangle (used when clamping a maximized,
+    // fullscreen, or minimized window onto a new output's work area).
+    void set_normal_geometry(const WindowBox& box) noexcept {
+        m_geom.normal_geom = box;
+    }
+
+    void set_current_geometry(const WindowBox& box) noexcept {
+        m_geom.current_geom = box;
+    }
+
 private:
     WindowState m_state{WindowState::Normal};
     WindowGeometryModel m_geom;

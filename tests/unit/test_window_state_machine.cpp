@@ -410,6 +410,50 @@ void test_restoration_permutations() {
     std::cout << "[PASS] restoration_permutations" << std::endl;
 }
 
+void test_shift_geometry_preserves_state_and_restore() {
+    // 1. Maximized window on output at (1920, 0) shifted left to (-1366, 0): dx = -3286.
+    WindowBox orig_float{2000, 120, 800, 600};
+    WorkArea orig_wa{1920, 32, 1366, 736};
+    WindowStateMachine sm_max(orig_float);
+    assert(sm_max.request_maximize(orig_wa));
+    sm_max.shift_geometry(-3286, 0);
+    assert(sm_max.state() == WindowState::Maximized);
+    assert(sm_max.geometry().current_geom.x == 1920 - 3286);
+    assert(sm_max.geometry().current_geom.y == 32);
+    assert(sm_max.geometry().normal_geom.x == 2000 - 3286);
+    assert(sm_max.geometry().normal_geom.y == 120);
+    assert(sm_max.request_restore());
+    assert(sm_max.geometry().current_geom.x == 2000 - 3286);
+    assert(sm_max.geometry().current_geom.y == 120);
+
+    // 2. Fullscreen window shifted right by (+1920, 0).
+    WindowStateMachine sm_fs(WindowBox{100, 100, 640, 480});
+    assert(sm_fs.request_fullscreen(WindowBox{0, 0, 1920, 1080}));
+    sm_fs.shift_geometry(1920, 0);
+    assert(sm_fs.state() == WindowState::Fullscreen);
+    assert(sm_fs.geometry().current_geom == (WindowBox{1920, 0, 1920, 1080}));
+    assert(sm_fs.geometry().normal_geom == (WindowBox{2020, 100, 640, 480}));
+
+    // 3. Minimized window shifted by (-1920, 0) keeps Minimized state and moves restore rect.
+    WindowStateMachine sm_min(WindowBox{2100, 200, 700, 500});
+    assert(sm_min.request_minimize());
+    sm_min.shift_geometry(-1920, 0);
+    assert(sm_min.state() == WindowState::Minimized);
+    assert(sm_min.geometry().normal_geom == (WindowBox{180, 200, 700, 500}));
+    assert(sm_min.geometry().current_geom == (WindowBox{180, 200, 700, 500}));
+    assert(sm_min.request_restore());
+    assert(sm_min.geometry().current_geom == (WindowBox{180, 200, 700, 500}));
+
+    // 4. Rehome helper setters update restore rect without changing logical state.
+    WindowStateMachine sm_rehome(WindowBox{3000, 50, 800, 600});
+    assert(sm_rehome.request_maximize(WorkArea{1920, 32, 1366, 736}));
+    sm_rehome.set_normal_geometry(WindowBox{50, 50, 800, 600});
+    assert(sm_rehome.state() == WindowState::Maximized);
+    assert(sm_rehome.geometry().normal_geom == (WindowBox{50, 50, 800, 600}));
+
+    std::cout << "[PASS] shift_geometry_preserves_state_and_restore" << std::endl;
+}
+
 int main() {
     test_normal_to_maximized();
     test_maximized_to_normal_exact_restore();
@@ -421,5 +465,6 @@ int main() {
     test_layer_shell_anchor_permutations();
     test_multimonitor_isolation_and_negative_coords();
     test_restoration_permutations();
+    test_shift_geometry_preserves_state_and_restore();
     return 0;
 }
