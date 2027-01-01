@@ -226,8 +226,8 @@ def main() -> int:
                 f'primary = false\n'
                 f'x = 1280\n'
                 f'y = 0\n'
-                f'width = 1280\n'
-                f'height = 720\n'
+                f'width = 1024\n'
+                f'height = 768\n'
                 f'refresh_mhz = 60000\n'
                 f'scale = 1\n'
                 f'transform = 0\n'
@@ -286,6 +286,9 @@ def main() -> int:
             cols = sec_lines[0].split("|")
             if len(cols) < 10 or cols[9] != "0":
                 print(f"FAIL: expected {second_out} enabled=0 in outputs, got: {sec_lines[0]}", file=sys.stderr)
+                return 1
+            if cols[2] != "1024x768" or cols[3] != "60000":
+                print(f"FAIL: expected disabled {second_out} telemetry to report 1024x768|60000 (saved/preferred fallback), got: {cols[2]}|{cols[3]} ({sec_lines[0]})", file=sys.stderr)
                 return 1
 
             # Crucial invariant: second_out must NEVER be enabled first and then disabled!

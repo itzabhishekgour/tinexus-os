@@ -169,17 +169,36 @@ void WlrootsBackend::publish_display_telemetry() const {
             const std::string user_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
             auto write_outputs = [&](const std::string& path) {
                 std::ostringstream out;
+                std::vector<std::string> connected_ids;
+                connected_ids.reserve(m_outputs.size());
                 for (const auto& o_ptr : m_outputs) {
                     if (!o_ptr || !o_ptr->get_wlr_output()) continue;
                     struct wlr_output* o = o_ptr->get_wlr_output();
-                    int32_t cur_w = o->width;
-                    int32_t cur_h = o->height;
-                    int32_t cur_mhz = o->refresh > 0 ? o->refresh : 60000;
-                    if (o->current_mode) {
-                        cur_w = o->current_mode->width;
-                        cur_h = o->current_mode->height;
-                        cur_mhz = o->current_mode->refresh > 0 ? o->current_mode->refresh : cur_mhz;
-                    }
+                    connected_ids.push_back(DisplayConfigStore::make_stable_id(
+                        o->make ? o->make : "",
+                        o->model ? o->model : "",
+                        o->serial ? o->serial : "",
+                        o->name ? o->name : ""));
+                }
+                for (const auto& o_ptr : m_outputs) {
+                    if (!o_ptr || !o_ptr->get_wlr_output()) continue;
+                    struct wlr_output* o = o_ptr->get_wlr_output();
+                    const std::string conn_str = o->name ? o->name : "";
+                    const std::string out_id = DisplayConfigStore::make_stable_id(
+                        o->make ? o->make : "",
+                        o->model ? o->model : "",
+                        o->serial ? o->serial : "",
+                        conn_str);
+                    const OutputProfileEntry* saved_entry =
+                        m_display_store.find_output_entry(out_id, conn_str, connected_ids);
+                    const auto resolved = resolve_output_telemetry_mode(
+                        o,
+                        saved_entry ? saved_entry->width : 0,
+                        saved_entry ? saved_entry->height : 0,
+                        saved_entry ? saved_entry->refresh_mhz : 0);
+                    int32_t cur_w = resolved.width;
+                    int32_t cur_h = resolved.height;
+                    int32_t cur_mhz = resolved.refresh_mhz;
                     std::string modes_csv;
                     std::vector<std::pair<int32_t, int32_t>> uniq_wh;
                     auto add_unique_wh = [&](int32_t w, int32_t h) {

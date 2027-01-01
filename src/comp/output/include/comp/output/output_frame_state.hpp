@@ -112,6 +112,68 @@ inline bool output_layout_needs_move(struct wlr_output_layout* layout,
     return lo->x != x || lo->y != y;
 }
 
+struct OutputTelemetryMode {
+    int32_t width{0};
+    int32_t height{0};
+    int32_t refresh_mhz{60000};
+};
+
+// Resolve mode metadata to publish in display telemetry.
+// Active outputs always report current_mode; disabled outputs (which may have
+// width=0, height=0, current_mode=nullptr on real DRM hardware) fall back to
+// saved profile mode, then preferred mode, then the first advertised mode.
+inline OutputTelemetryMode resolve_output_telemetry_mode(const struct wlr_output* output,
+                                                       int32_t saved_w,
+                                                       int32_t saved_h,
+                                                       int32_t saved_mhz) noexcept {
+    OutputTelemetryMode res{};
+    if (!output) {
+        return res;
+    }
+
+    if (output->enabled && output->current_mode) {
+        res.width = output->current_mode->width;
+        res.height = output->current_mode->height;
+        res.refresh_mhz = output->current_mode->refresh > 0
+            ? output->current_mode->refresh
+            : (output->refresh > 0 ? output->refresh : 60000);
+        return res;
+    }
+
+    int32_t w = output->current_mode ? output->current_mode->width : output->width;
+    int32_t h = output->current_mode ? output->current_mode->height : output->height;
+    int32_t mhz = output->current_mode ? output->current_mode->refresh : output->refresh;
+
+    if (saved_w > 0 && saved_h > 0 && (!output->enabled || w <= 0 || h <= 0)) {
+        res.width = saved_w;
+        res.height = saved_h;
+        res.refresh_mhz = saved_mhz > 0 ? saved_mhz : (mhz > 0 ? mhz : 60000);
+        return res;
+    }
+
+    if (w <= 0 || h <= 0) {
+        if (struct wlr_output_mode* pref =
+                wlr_output_preferred_mode(const_cast<struct wlr_output*>(output))) {
+            w = pref->width;
+            h = pref->height;
+            if (pref->refresh > 0) mhz = pref->refresh;
+        }
+    }
+    if ((w <= 0 || h <= 0) && !wl_list_empty(&output->modes)) {
+        struct wlr_output_mode* first = wl_container_of(output->modes.next, first, link);
+        if (first && first->width > 0 && first->height > 0) {
+            w = first->width;
+            h = first->height;
+            if (first->refresh > 0) mhz = first->refresh;
+        }
+    }
+
+    res.width = w;
+    res.height = h;
+    res.refresh_mhz = mhz > 0 ? mhz : 60000;
+    return res;
+}
+
 } // namespace tinexus::comp
 
 #endif // TINEXUS_COMP_OUTPUT_FRAME_STATE_HPP

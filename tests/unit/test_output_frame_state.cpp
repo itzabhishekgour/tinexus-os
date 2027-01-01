@@ -260,6 +260,53 @@ void test_config_diff_and_layout_noop() {
     wl_display_destroy(display);
 }
 
+void test_disabled_output_telemetry_fallback() {
+    struct wlr_output out{};
+    wl_list_init(&out.modes);
+    out.enabled = false;
+    out.width = 0;
+    out.height = 0;
+    out.refresh = 0;
+    out.current_mode = nullptr;
+
+    struct wlr_output_mode m_first{};
+    m_first.width = 1280;
+    m_first.height = 720;
+    m_first.refresh = 60000;
+    m_first.preferred = false;
+    wl_list_insert(out.modes.prev, &m_first.link);
+
+    struct wlr_output_mode m_pref{};
+    m_pref.width = 1366;
+    m_pref.height = 768;
+    m_pref.refresh = 59964;
+    m_pref.preferred = true;
+    wl_list_insert(out.modes.prev, &m_pref.link);
+
+    // 1. Saved profile mode wins for disabled output with 0x0 current geometry.
+    auto r_saved = tinexus::comp::resolve_output_telemetry_mode(&out, 1600, 900, 75000);
+    check(r_saved.width == 1600 && r_saved.height == 900 && r_saved.refresh_mhz == 75000,
+          "disabled 0x0 output must prefer saved mode");
+
+    // 2. Without saved mode, fall back to preferred mode (never 0x0).
+    auto r_pref = tinexus::comp::resolve_output_telemetry_mode(&out, 0, 0, 0);
+    check(r_pref.width == 1366 && r_pref.height == 768 && r_pref.refresh_mhz == 59964,
+          "disabled 0x0 output without saved mode must fall back to preferred mode");
+
+    // 3. Without saved or preferred mode, fall back to first advertised mode.
+    m_pref.preferred = false;
+    auto r_first = tinexus::comp::resolve_output_telemetry_mode(&out, 0, 0, 0);
+    check(r_first.width == 1280 && r_first.height == 720 && r_first.refresh_mhz == 60000,
+          "disabled 0x0 output without preferred mode must fall back to first mode");
+
+    // 4. Enabled output with current_mode always reports current_mode verbatim.
+    out.enabled = true;
+    out.current_mode = &m_first;
+    auto r_cur = tinexus::comp::resolve_output_telemetry_mode(&out, 1600, 900, 75000);
+    check(r_cur.width == 1280 && r_cur.height == 720 && r_cur.refresh_mhz == 60000,
+          "enabled output with current_mode must report current_mode");
+}
+
 } // namespace
 
 int main() {
@@ -267,6 +314,7 @@ int main() {
     test_headless_enable_dpms_and_flips();
     test_per_output_refresh_rates();
     test_config_diff_and_layout_noop();
+    test_disabled_output_telemetry_fallback();
     std::printf("PASS: test_output_frame_state\n");
     return 0;
 }
