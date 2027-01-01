@@ -1529,6 +1529,7 @@ private:
 
     bool has_exclusive_overlay_surface(struct wlr_surface* exclude = nullptr) const noexcept;
 
+    static bool is_trusted_overlay_exclusive_client(pid_t pid) noexcept;
     void rearrange_layers(struct wlr_output* out);
 
     void recalculate_output_work_area(struct wlr_output* out);

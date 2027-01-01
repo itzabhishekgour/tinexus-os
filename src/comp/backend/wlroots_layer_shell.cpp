@@ -36,6 +36,46 @@ struct wlr_output* WlrootsBackend::resolve_output_for_layer_surface(struct wlr_l
         return out;
     }
 
+bool WlrootsBackend::is_trusted_overlay_exclusive_client(pid_t pid) noexcept {
+        if (pid <= 0) return false;
+        char exe_buf[4096]{};
+        const std::string proc_exe = "/proc/" + std::to_string(pid) + "/exe";
+        const ssize_t n = ::readlink(proc_exe.c_str(), exe_buf, sizeof(exe_buf) - 1);
+        if (n <= 0) return false;
+        exe_buf[n] = '\0';
+        const std::string_view exe_path(exe_buf, static_cast<size_t>(n));
+        if (exe_path.ends_with(" (deleted)")) return false;
+
+        static constexpr const char* kTrustedBins[] = {
+            "tinexus-lock",
+            "tinexus-shell",
+            "tinexus-launcher",
+            "tinexus-polkit-agent",
+            "tinexus-screencast-chooser",
+        };
+        for (const char* name : kTrustedBins) {
+            if (exe_path == std::string("/usr/bin/") + name) {
+                return true;
+            }
+        }
+
+        // Allow sibling binaries when tinexus-comp runs from a non-/usr/bin build/test dir.
+        char self_buf[4096]{};
+        const ssize_t sn = ::readlink("/proc/self/exe", self_buf, sizeof(self_buf) - 1);
+        if (sn > 0) {
+            self_buf[sn] = '\0';
+            const std::filesystem::path self_dir = std::filesystem::path(self_buf).parent_path();
+            if (!self_dir.empty() && self_dir != "/usr/bin") {
+                for (const char* name : kTrustedBins) {
+                    if (exe_path == (self_dir / name).string()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
 void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_new_layer_surface_listener);
         auto* layer_surface = static_cast<struct wlr_layer_surface_v1*>(data);
@@ -258,6 +298,23 @@ void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void
                     log::info("[LayerShell] Reparented namespace='{}' to layer={}",
                               w->layer_surface->wl_namespace ? w->layer_surface->wl_namespace : "none",
                               static_cast<int>(w->last_layer));
+                }
+            }
+            if (w->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+                w->layer_surface->current.keyboard_interactive ==
+                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
+                pid_t client_pid = -1;
+                if (w->layer_surface->surface && w->layer_surface->surface->resource) {
+                    if (struct wl_client* cl = wl_resource_get_client(w->layer_surface->surface->resource)) {
+                        wl_client_get_credentials(cl, &client_pid, nullptr, nullptr);
+                    }
+                }
+                if (!WlrootsBackend::is_trusted_overlay_exclusive_client(client_pid)) {
+                    log::warn("[LayerShell] Downgrading OVERLAY exclusive keyboard focus to on-demand for '{}' (pid={})",
+                              w->layer_surface->wl_namespace ? w->layer_surface->wl_namespace : "unnamed",
+                              client_pid);
+                    w->layer_surface->current.keyboard_interactive =
+                        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
                 }
             }
             if (w->layer_surface->initial_commit || w->layer_surface->current.committed != 0) {

@@ -1740,6 +1740,14 @@ if(Python3_FOUND)
         TIMEOUT 60
         SKIP_RETURN_CODE 77
     )
+    add_test(NAME integration_test_ki002_overlay_kb
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_ki002_overlay_kb.py
+                     $<TARGET_FILE:tinexus-comp>)
+    set_tests_properties(integration_test_ki002_overlay_kb PROPERTIES
+        ENVIRONMENT "TINEXUS_PROTO_DIR=${CMAKE_BINARY_DIR}/protocols"
+        TIMEOUT 60
+        SKIP_RETURN_CODE 77
+    )
     set_tests_properties(integration_test_comp_focus_popups PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
         SKIP_RETURN_CODE 77
