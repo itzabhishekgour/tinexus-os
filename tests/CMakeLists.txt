@@ -1823,6 +1823,8 @@ if(Python3_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki063_os_release_divert.py)
     add_test(NAME unit_test_ki100_splash_pid
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki100_splash_pid.py)
+    add_test(NAME unit_test_ki052_rootfs_shim
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki052_rootfs_shim.py)
     set_tests_properties(integration_test_comp_focus_popups PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
         SKIP_RETURN_CODE 77

@@ -2020,31 +2020,73 @@ configfile $prefix/grub.cfg
 EOEMBEDDED
 }
 
+# Resolve a path strictly inside a rootfs directory (handles absolute and relative
+# symlinks such as /usr/lib/shim/shimx64.efi.signed -> /etc/alternatives/...
+# without ever escaping to the build host filesystem).
+resolve_rootfs_file() {
+    local rootfs="${1%/}"
+    local cur="$2"
+    local hops=0
+    while [ "$hops" -lt 16 ]; do
+        case "$cur" in
+            /*) ;;
+            *) cur="/$cur" ;;
+        esac
+        cur="$(realpath -ms -- "$cur")" || return 1
+        local host_path="${rootfs}${cur}"
+        if [ -L "$host_path" ]; then
+            local target
+            target="$(readlink -- "$host_path")" || return 1
+            case "$target" in
+                /*) cur="$target" ;;
+                *)  cur="$(dirname -- "$cur")/$target" ;;
+            esac
+            hops=$((hops + 1))
+            continue
+        fi
+        if [ -f "$host_path" ]; then
+            printf '%s\n' "$host_path"
+            return 0
+        fi
+        return 1
+    done
+    return 1
+}
+
 # ── GRUB EFI Generation ───────────────────────────────────────────────────────
 build_grub_efi_x64() {
     info "Verifying & Building GRUB EFI image (BOOTX64.EFI)..."
     mkdir -p "$ISO_TREE/EFI/BOOT"
 
-    # Stage Secure Boot signed shim & grub if available
+    # Stage Secure Boot signed shim & grub strictly resolving symlinks inside ROOTFS_DIR first
+    # (fallback to host signed binaries only if rootfs does not carry them).
     local staged_signed=0
-    for shim_cand in "$ROOTFS_DIR/usr/lib/shim/shimx64.efi.signed" "/usr/lib/shim/shimx64.efi.signed"; do
-        if [ -f "$shim_cand" ]; then
-            local grub_cand="$(dirname "$shim_cand")/../grub/x86_64-efi-signed/grubx64.efi.signed"
-            [ ! -f "$grub_cand" ] && grub_cand="/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
-            if [ -f "$grub_cand" ]; then
-                info "Staging Canonical/Microsoft signed Secure Boot binaries ($shim_cand -> BOOTX64.EFI, $grub_cand -> grubx64.efi)..."
-                cp -L "$shim_cand" "$ISO_TREE/EFI/BOOT/BOOTX64.EFI"
-                cp -L "$grub_cand" "$ISO_TREE/EFI/BOOT/grubx64.efi"
-                for mm_cand in "$(dirname "$shim_cand")/mmx64.efi.signed" "/usr/lib/shim/mmx64.efi.signed"; do
-                    [ -f "$mm_cand" ] && cp -L "$mm_cand" "$ISO_TREE/EFI/BOOT/mmx64.efi" && break || true
-                done
-                staged_signed=1
-                break
-            fi
+    local shim_src=""
+    local grub_src=""
+    local mm_src=""
+
+    if shim_src="$(resolve_rootfs_file "$ROOTFS_DIR" "/usr/lib/shim/shimx64.efi.signed")"; then
+        grub_src="$(resolve_rootfs_file "$ROOTFS_DIR" "/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed" || true)"
+        mm_src="$(resolve_rootfs_file "$ROOTFS_DIR" "/usr/lib/shim/mmx64.efi.signed" || true)"
+    fi
+    if [ -z "$shim_src" ] || [ -z "$grub_src" ]; then
+        if [ -f "/usr/lib/shim/shimx64.efi.signed" ] && [ -f "/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed" ]; then
+            shim_src="/usr/lib/shim/shimx64.efi.signed"
+            grub_src="/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
+            [ -f "/usr/lib/shim/mmx64.efi.signed" ] && mm_src="/usr/lib/shim/mmx64.efi.signed" || mm_src=""
         fi
-    done
+    fi
+
+    if [ -n "$shim_src" ] && [ -n "$grub_src" ]; then
+        info "Staging signed Secure Boot binaries ($shim_src -> BOOTX64.EFI, $grub_src -> grubx64.efi)..."
+        cp -L "$shim_src" "$ISO_TREE/EFI/BOOT/BOOTX64.EFI"
+        cp -L "$grub_src" "$ISO_TREE/EFI/BOOT/grubx64.efi"
+        [ -n "$mm_src" ] && cp -L "$mm_src" "$ISO_TREE/EFI/BOOT/mmx64.efi" || true
+        staged_signed=1
+    fi
 
     if [ "$staged_signed" -eq 0 ]; then
+        warn "Signed Secure Boot shim/grub not found inside rootfs or host; falling back to unsigned grub-mkimage."
         info "Generating standalone GRUB EFI binary via grub-mkimage..."
         # Explicit dual-tree module check for EFI
         local req_efi_mods=(gfxterm all_video gettext efi_gop font)
