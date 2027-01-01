@@ -1578,6 +1578,30 @@ if(Qt6_FOUND AND Qt6Qml_FOUND)
         Qt6::Core
     )
     add_test(NAME unit_test_supervisor_policy COMMAND unit_test_supervisor_policy)
+
+    add_executable(unit_test_serviced_sigchld_loop
+        unit/test_serviced_sigchld_loop.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/daemon_spec.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/dep_graph.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/event_journal.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/heartbeat_watchdog.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/process_manager.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/launch_authority.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/logind_mimic.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/power_profile_service.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/runtime_socket.cpp
+    )
+    target_include_directories(unit_test_serviced_sigchld_loop PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/serviced/include
+        ${CMAKE_SOURCE_DIR}/src/guard/include
+    )
+    target_link_libraries(unit_test_serviced_sigchld_loop PRIVATE
+        tinexus_common
+        tinexus-guard
+        tinexus_warnings
+        tinexus_sanitizers
+    )
+    add_test(NAME unit_test_serviced_sigchld_loop COMMAND unit_test_serviced_sigchld_loop)
 endif()
 
 if(Qt6_FOUND AND Qt6Gui_FOUND AND Qt6Quick_FOUND)
@@ -1689,6 +1713,8 @@ if(Python3_FOUND)
     )
     add_test(NAME integration_test_comp_focus_popups
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_focus_popups.py)
+    add_test(NAME unit_test_serviced_sigchld
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_serviced_sigchld.py)
     set_tests_properties(integration_test_comp_focus_popups PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
         SKIP_RETURN_CODE 77

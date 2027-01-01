@@ -53,12 +53,25 @@ bool RuntimeControlSocket::start() {
     return true;
 }
 
+void RuntimeControlSocket::set_signal_fd(int fd, std::function<void()> cb) {
+    m_signal_fd = fd;
+    m_signal_cb = std::move(cb);
+}
+
 void RuntimeControlSocket::run_accept_loop() {
     while (m_running && m_server_fd >= 0) {
-        struct pollfd pfd[4]{};
+        struct pollfd pfd[5]{};
         pfd[0].fd = m_server_fd;
         pfd[0].events = POLLIN;
         nfds_t num_fds = 1;
+
+        int sig_idx = -1;
+        if (m_signal_fd >= 0 && m_signal_cb) {
+            sig_idx = static_cast<int>(num_fds);
+            pfd[num_fds].fd = m_signal_fd;
+            pfd[num_fds].events = POLLIN;
+            ++num_fds;
+        }
 
         int dbus_fd = LogindMimic::instance().get_fd();
         int dbus_idx = -1;
@@ -90,6 +103,10 @@ void RuntimeControlSocket::run_accept_loop() {
         int ret = poll(pfd, num_fds, 100);
         if (!m_running) break;
         if (ret > 0) {
+            if (sig_idx >= 0 && (pfd[sig_idx].revents & POLLIN) && m_signal_cb) {
+                m_signal_cb();
+                if (!m_running) break;
+            }
             if (pfd[0].revents & POLLIN) {
                 int client_fd = accept(m_server_fd, nullptr, nullptr);
                 if (client_fd >= 0) {

@@ -46,6 +46,7 @@
 #include <fstream>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <cerrno>
 #include <chrono>
 #include <thread>
@@ -58,8 +59,9 @@
 #include <filesystem>
 
 namespace {
-tinexus::serviced::RuntimeControlSocket* g_socket{nullptr};
-tinexus::serviced::ProcessManager* g_pm{nullptr};
+int g_sig_pipe[2]{-1, -1};
+volatile sig_atomic_t g_sigchld_pending{0};
+volatile sig_atomic_t g_shutdown_requested{0};
 
 // ── AppImage Cleanup Sweep ────────────────────────────────────────────────
 // If a previous session was SIGKILLed, AppImage extraction dirs may linger.
@@ -256,22 +258,20 @@ void restore_hardware_state() {
 }
 
 // ── Signal Handling ───────────────────────────────────────────────────────
+// Strictly async-signal-safe: only set sig_atomic_t flags and wake the main
+// loop via the non-blocking self-pipe.
 void signal_handler(int signal) {
+    const int saved_errno = errno;
     if (signal == SIGCHLD) {
-        // Reap supervised child processes and forward to ProcessManager.
-        int status = 0;
-        pid_t pid = 0;
-        while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
-            if (g_pm) {
-                int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-                int term_sig  = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
-                g_pm->handle_child_exit(pid, exit_code, term_sig);
-            }
-        }
+        g_sigchld_pending = 1;
     } else if (signal == SIGTERM || signal == SIGINT) {
-        if (g_pm) g_pm->set_shutting_down(true);
-        if (g_socket) g_socket->stop();
+        g_shutdown_requested = 1;
     }
+    if (g_sig_pipe[1] >= 0) {
+        const unsigned char byte = static_cast<unsigned char>(signal);
+        (void)::write(g_sig_pipe[1], &byte, 1);
+    }
+    errno = saved_errno;
 }
 } // namespace
 
@@ -280,10 +280,26 @@ int main(int argc, char** argv) {
     tinexus::log::info("Starting Tinexus Platform Watchdog v{} (systemd session service)...",
                        tinexus::VERSION_STRING);
 
-    // ── Signal Handlers ───────────────────────────────────────────────────
-    std::signal(SIGINT,  signal_handler);
-    std::signal(SIGTERM, signal_handler);
-    std::signal(SIGCHLD, signal_handler);
+    // ── Signal Handlers (self-pipe to main loop) ──────────────────────────
+    if (::pipe2(g_sig_pipe, O_NONBLOCK | O_CLOEXEC) != 0) {
+        tinexus::log::error("FATAL: Failed to create signal self-pipe: {}", std::strerror(errno));
+        return 1;
+    }
+
+    struct sigaction sa{};
+    sa.sa_handler = signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    if (::sigaction(SIGINT, &sa, nullptr) != 0 ||
+        ::sigaction(SIGTERM, &sa, nullptr) != 0) {
+        tinexus::log::error("FATAL: Failed to install SIGINT/SIGTERM handler: {}", std::strerror(errno));
+        return 1;
+    }
+    sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
+    if (::sigaction(SIGCHLD, &sa, nullptr) != 0) {
+        tinexus::log::error("FATAL: Failed to install SIGCHLD handler: {}", std::strerror(errno));
+        return 1;
+    }
 
     // Apply persisted display brightness immediately (<1ms) without delaying session launch
     {
@@ -312,10 +328,32 @@ int main(int argc, char** argv) {
     }
 
     tinexus::serviced::ProcessManager pm(graph);
-    g_pm = &pm;
 
     tinexus::serviced::RuntimeControlSocket runtime_sock(pm);
-    g_socket = &runtime_sock;
+
+    runtime_sock.set_signal_fd(g_sig_pipe[0], [&]() {
+        unsigned char buf[64];
+        while (::read(g_sig_pipe[0], buf, sizeof(buf)) > 0) {
+        }
+
+        if (g_shutdown_requested) {
+            g_shutdown_requested = 0;
+            pm.set_shutting_down(true);
+            runtime_sock.stop();
+            return;
+        }
+
+        if (g_sigchld_pending) {
+            g_sigchld_pending = 0;
+            int status = 0;
+            pid_t pid = 0;
+            while ((pid = ::waitpid(-1, &status, WNOHANG)) > 0) {
+                int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+                int term_sig  = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+                pm.handle_child_exit(pid, exit_code, term_sig);
+            }
+        }
+    });
 
     if (!runtime_sock.start()) {
         tinexus::log::error("Failed to start Runtime Control Socket");
@@ -354,5 +392,7 @@ int main(int argc, char** argv) {
     tinexus::serviced::IpcdClient::instance().stop();
     tinexus::serviced::PowerProfileService::instance().stop();
     tinexus::serviced::LogindMimic::instance().stop();
+    if (g_sig_pipe[0] >= 0) { ::close(g_sig_pipe[0]); g_sig_pipe[0] = -1; }
+    if (g_sig_pipe[1] >= 0) { ::close(g_sig_pipe[1]); g_sig_pipe[1] = -1; }
     return 0;
 }
