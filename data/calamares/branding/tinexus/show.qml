@@ -12,6 +12,25 @@ Item {
         anchors.fill: parent
         color: SlideTheme.bg
 
+        Image {
+            anchors.fill: parent
+            source: "slide-bg.jpg"
+            sourceSize: Qt.size(960, 540)
+            fillMode: Image.PreserveAspectCrop
+            smooth: true
+            Accessible.ignored: true
+        }
+
+        // Translucent vertical scrim so foreground screenshots and text keep crisp contrast
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.rgba(0.04, 0.05, 0.07, 0.36) }
+                GradientStop { position: 0.55; color: Qt.rgba(0.04, 0.05, 0.07, 0.54) }
+                GradientStop { position: 1.0; color: Qt.rgba(0.04, 0.05, 0.07, 0.80) }
+            }
+        }
+
         SwipeView {
             id: view
             anchors.fill: parent
@@ -19,40 +38,51 @@ Item {
             currentIndex: indicator.currentIndex
 
             Item {
-                Column {
+                Rectangle {
                     anchors.centerIn: parent
-                    spacing: 14
                     width: Math.min(parent.width - 96, 560)
+                    height: welcomeCol.implicitHeight + 56
+                    radius: 18
+                    color: Qt.rgba(0.07, 0.07, 0.09, 0.58)
+                    border.width: 1
+                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
 
-                    Image {
-                        source: "tinexus-logo.png"
-                        sourceSize: Qt.size(96, 96)
-                        width: 92
-                        height: 92
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
-                    }
+                    Column {
+                        id: welcomeCol
+                        anchors.centerIn: parent
+                        spacing: 14
+                        width: parent.width - 56
 
-                    Text {
-                        text: qsTr("Welcome to Tinexus OS")
-                        width: parent.width
-                        color: SlideTheme.textPrimary
-                        font.family: "Inter"
-                        font.pixelSize: 26
-                        font.weight: Font.DemiBold
-                        horizontalAlignment: Text.AlignHCenter
-                    }
+                        Image {
+                            source: "tinexus-logo.png"
+                            sourceSize: Qt.size(96, 96)
+                            width: 92
+                            height: 92
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                        }
 
-                    Text {
-                        text: qsTr("Tinexus Platform (\"Aura\") — a Wayland-native desktop built for simplicity, responsiveness, and control.")
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        color: SlideTheme.textSecondary
-                        font.family: "Inter"
-                        font.pixelSize: 14
-                        lineHeight: 1.4
-                        horizontalAlignment: Text.AlignHCenter
+                        Text {
+                            text: qsTr("Welcome to Tinexus OS")
+                            width: parent.width
+                            color: "#F4F2ED"
+                            font.family: "Inter"
+                            font.pixelSize: 26
+                            font.weight: Font.DemiBold
+                            horizontalAlignment: Text.AlignHCenter
+                        }
+
+                        Text {
+                            text: qsTr("Tinexus Platform (\"Aura\") — a Wayland-native desktop built for simplicity, responsiveness, and control.")
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            color: "#DEDCD5"
+                            font.family: "Inter"
+                            font.pixelSize: 14
+                            lineHeight: 1.4
+                            horizontalAlignment: Text.AlignHCenter
+                        }
                     }
                 }
             }
@@ -65,12 +95,12 @@ Item {
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        width: 440
-                        height: 232
-                        radius: 10
-                        color: SlideTheme.cardBg
+                        width: 448
+                        height: 238
+                        radius: 12
+                        color: Qt.rgba(0.07, 0.07, 0.09, 0.70)
                         border.width: 1
-                        border.color: SlideTheme.border
+                        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.18)
 
                         Image {
                             anchors.fill: parent
@@ -85,7 +115,7 @@ Item {
                     Text {
                         text: qsTr("JellyFluid & Aura Interface")
                         width: parent.width
-                        color: SlideTheme.textPrimary
+                        color: "#F4F2ED"
                         font.family: "Inter"
                         font.pixelSize: 22
                         font.weight: Font.DemiBold
@@ -96,7 +126,7 @@ Item {
                         text: qsTr("Layered Dusk and Daylight palettes, refined typography, and fluid Qt Quick controls.")
                         width: parent.width
                         wrapMode: Text.WordWrap
-                        color: SlideTheme.textSecondary
+                        color: "#DEDCD5"
                         font.family: "Inter"
                         font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter
@@ -112,12 +142,12 @@ Item {
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        width: 440
-                        height: 232
-                        radius: 10
-                        color: SlideTheme.cardBg
+                        width: 448
+                        height: 238
+                        radius: 12
+                        color: Qt.rgba(0.07, 0.07, 0.09, 0.70)
                         border.width: 1
-                        border.color: SlideTheme.border
+                        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.18)
 
                         Image {
                             anchors.fill: parent
@@ -132,7 +162,7 @@ Item {
                     Text {
                         text: qsTr("TArk Compositor")
                         width: parent.width
-                        color: SlideTheme.textPrimary
+                        color: "#F4F2ED"
                         font.family: "Inter"
                         font.pixelSize: 22
                         font.weight: Font.DemiBold
@@ -143,7 +173,7 @@ Item {
                         text: qsTr("Tinexus OS · TArk — wlroots-0.19 compositor with Dual-Kawase blur and multi-monitor support.")
                         width: parent.width
                         wrapMode: Text.WordWrap
-                        color: SlideTheme.textSecondary
+                        color: "#DEDCD5"
                         font.family: "Inter"
                         font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter
@@ -159,12 +189,12 @@ Item {
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        width: 440
-                        height: 232
-                        radius: 10
-                        color: SlideTheme.cardBg
+                        width: 448
+                        height: 238
+                        radius: 12
+                        color: Qt.rgba(0.07, 0.07, 0.09, 0.70)
                         border.width: 1
-                        border.color: SlideTheme.border
+                        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.18)
 
                         Image {
                             anchors.fill: parent
@@ -179,7 +209,7 @@ Item {
                     Text {
                         text: qsTr("Alt+Space Launcher & Pure C++20 Core")
                         width: parent.width
-                        color: SlideTheme.textPrimary
+                        color: "#F4F2ED"
                         font.family: "Inter"
                         font.pixelSize: 22
                         font.weight: Font.DemiBold
@@ -190,7 +220,7 @@ Item {
                         text: qsTr("Liquid-drop search capsule, supervised by tinexus-serviced with zero telemetry.")
                         width: parent.width
                         wrapMode: Text.WordWrap
-                        color: SlideTheme.textSecondary
+                        color: "#DEDCD5"
                         font.family: "Inter"
                         font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter
@@ -214,7 +244,7 @@ Item {
                 implicitWidth: isCurrent ? 22 : 6
                 implicitHeight: 6
                 radius: 3
-                color: isCurrent ? SlideTheme.accent : SlideTheme.dotInactive
+                color: isCurrent ? SlideTheme.accent : Qt.rgba(1.0, 1.0, 1.0, 0.30)
 
                 Behavior on color {
                     ColorAnimation { duration: 150 }
