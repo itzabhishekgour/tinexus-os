@@ -105,6 +105,21 @@ struct IfaceIpDetails {
     std::string link_speed;
 };
 
+struct IwLinkInfo {
+    bool connected{false};
+    std::string protocol;    // e.g. "Wi-Fi 5 (802.11ac)"
+    int freq_mhz{0};         // e.g. 5765
+    int signal_dbm{0};       // e.g. -47
+    bool has_signal{false};
+    std::string rx_bitrate;  // e.g. "433.3"
+    std::string tx_bitrate;  // e.g. "433.3"
+    std::string link_speed;  // e.g. "433.3/433.3 (Mbps)"
+};
+
+// Parse `iw dev <iface> link` output into protocol generation, frequency,
+// signal strength (dBm), and negotiated RX/TX bitrates.
+IwLinkInfo parse_iw_link_info(std::string_view output);
+
 enum class WifiKeyMgmt {
     None,
     WpaPsk,

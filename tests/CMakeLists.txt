@@ -92,6 +92,18 @@ target_link_libraries(unit_test_wifi_connect_spec PRIVATE
 
 add_test(NAME unit_test_wifi_connect_spec COMMAND unit_test_wifi_connect_spec)
 
+add_executable(unit_test_ki026_wifi_protocol
+    unit/test_ki026_wifi_protocol.cpp
+)
+
+target_link_libraries(unit_test_ki026_wifi_protocol PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_ki026_wifi_protocol COMMAND unit_test_ki026_wifi_protocol)
+
 add_executable(unit_test_lock_state_machine
     unit/test_lock_state_machine.cpp
 )

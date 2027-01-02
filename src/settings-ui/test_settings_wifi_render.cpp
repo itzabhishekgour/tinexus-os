@@ -112,6 +112,34 @@ int main(int argc, char* argv[]) {
     if (!grab_and_save("wifi_settings_modal_dialog.png")) return 1;
     bridge.closeWifiModal();
 
+    // 3. Render Wi-Fi Details Popup showing live Protocol, band/channel & RX/TX link speed (KI-026)
+    bridge.refreshNetworkInterfaces();
+    for (int i = 0; i < 40; ++i) {
+        app.processEvents();
+        if (!bridge.wifiDetails().value(QStringLiteral("protocol")).toString().isEmpty()) {
+            break;
+        }
+        usleep(50000);
+    }
+    if (auto* netPage = window->findChild<QQuickItem*>(QStringLiteral("networkPage"))) {
+        const QVariantMap d = bridge.wifiDetails();
+        const QString ssid = d.value(QStringLiteral("ssid")).toString().isEmpty()
+            ? QStringLiteral("Connected Wi-Fi")
+            : d.value(QStringLiteral("ssid")).toString();
+        const QString sec = d.value(QStringLiteral("security")).toString();
+        QMetaObject::invokeMethod(netPage, "openWifiDetails",
+                                  Q_ARG(QVariant, ssid),
+                                  Q_ARG(QVariant, sec),
+                                  Q_ARG(QVariant, QString()),
+                                  Q_ARG(QVariant, true),
+                                  Q_ARG(QVariant, true));
+        for (int i = 0; i < 16; ++i) {
+            app.processEvents();
+            usleep(25000);
+        }
+        if (!grab_and_save("wifi_settings_details_popup.png")) return 1;
+    }
+
     std::cout << "=== Wi-Fi UI visual tests completed successfully! ===" << std::endl;
     return 0;
 }

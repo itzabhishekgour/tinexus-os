@@ -11,6 +11,8 @@
 #include <random>
 #include <thread>
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <pwd.h>
 #include <ifaddrs.h>
@@ -345,7 +347,158 @@ std::string format_band_channel(int freq_mhz, int chan_hint) {
     if (ch > 0) return std::string(band) + " (" + std::to_string(ch) + ")";
     return std::string(band);
 }
+
+bool is_valid_ifname(std::string_view name) {
+    if (name.empty() || name.size() > 15 || name.front() == '-') return false;
+    for (char ch : name) {
+        const auto c = static_cast<unsigned char>(ch);
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int wifi_gen_rank_from_bitrate_line(std::string_view line, int freq_mhz) {
+    // Rank: 0=unknown, 1=b, 2=g, 3=a, 4=n, 5=ac, 6=ax, 7=be
+    auto contains_token = [](std::string_view hay, std::string_view tok) {
+        size_t pos = 0;
+        while ((pos = hay.find(tok, pos)) != std::string_view::npos) {
+            const bool left_ok = (pos == 0) || std::isspace(static_cast<unsigned char>(hay[pos - 1]));
+            const size_t end = pos + tok.size();
+            const bool right_ok = (end == hay.size()) || std::isspace(static_cast<unsigned char>(hay[end]));
+            if (left_ok && right_ok) return true;
+            pos = end;
+        }
+        return false;
+    };
+
+    if (contains_token(line, "EHT-MCS")) return 7;
+    if (contains_token(line, "HE-MCS")) return 6;
+    if (contains_token(line, "VHT-MCS")) return 5;
+    if (contains_token(line, "HT-MCS") || contains_token(line, "MCS")) return 4;
+
+    // Legacy OFDM / CCK bitrate fallback when no MCS token is present.
+    const size_t unit_pos = line.find("MBit/s");
+    if (unit_pos != std::string_view::npos) {
+        std::string num_str(line.substr(0, unit_pos));
+        num_str = trim_nm(num_str);
+        char* endp = nullptr;
+        const double mbps = std::strtod(num_str.c_str(), &endp);
+        if (endp != num_str.c_str() && mbps > 0.0) {
+            if (std::fabs(mbps - 1.0) < 0.05 || std::fabs(mbps - 2.0) < 0.05 ||
+                std::fabs(mbps - 5.5) < 0.05 || std::fabs(mbps - 11.0) < 0.05) {
+                return 1; // 802.11b
+            }
+            if (std::fabs(mbps - 6.0) < 0.05 || std::fabs(mbps - 9.0) < 0.05 ||
+                std::fabs(mbps - 12.0) < 0.05 || std::fabs(mbps - 18.0) < 0.05 ||
+                std::fabs(mbps - 24.0) < 0.05 || std::fabs(mbps - 36.0) < 0.05 ||
+                std::fabs(mbps - 48.0) < 0.05 || std::fabs(mbps - 54.0) < 0.05) {
+                return (freq_mhz >= 4900) ? 3 : 2; // 802.11a vs 802.11g
+            }
+        }
+    }
+    return 0;
+}
+
+std::string wifi_gen_label(int rank, int freq_mhz) {
+    switch (rank) {
+        case 7: return "Wi-Fi 7 (802.11be)";
+        case 6: return (freq_mhz >= 5925) ? "Wi-Fi 6E (802.11ax)" : "Wi-Fi 6 (802.11ax)";
+        case 5: return "Wi-Fi 5 (802.11ac)";
+        case 4: return "Wi-Fi 4 (802.11n)";
+        case 3: return "802.11a";
+        case 2: return "802.11g";
+        case 1: return "802.11b";
+        default: return {};
+    }
+}
+
+std::string extract_bitrate_mbps_str(std::string_view rhs) {
+    const size_t unit_pos = rhs.find("MBit/s");
+    if (unit_pos == std::string_view::npos) return {};
+    std::string raw = trim_nm(std::string(rhs.substr(0, unit_pos)));
+    char* endp = nullptr;
+    const double val = std::strtod(raw.c_str(), &endp);
+    if (endp == raw.c_str() || !std::isfinite(val) || val <= 0.0) return {};
+    // Strip trailing ".0" (e.g. "300.0" -> "300") while keeping real decimals ("433.3").
+    if (raw.size() > 2 && raw.compare(raw.size() - 2, 2, ".0") == 0) {
+        raw.resize(raw.size() - 2);
+    }
+    return raw;
+}
 } // namespace
+
+IwLinkInfo parse_iw_link_info(std::string_view output) {
+    IwLinkInfo info;
+    if (output.empty()) return info;
+
+    std::vector<std::string> bitrate_lines;
+    std::string text(output);
+    std::istringstream iss(text);
+    std::string line;
+    while (std::getline(iss, line)) {
+        const std::string t = trim_nm(line);
+        if (t.empty()) continue;
+        if (t.rfind("Not connected", 0) == 0) {
+            return IwLinkInfo{};
+        }
+        if (t.rfind("Connected to ", 0) == 0) {
+            info.connected = true;
+            continue;
+        }
+        if (t.rfind("freq:", 0) == 0) {
+            const std::string rhs = trim_nm(t.substr(5));
+            char* endp = nullptr;
+            const double f = std::strtod(rhs.c_str(), &endp);
+            if (endp != rhs.c_str() && std::isfinite(f) && f > 0.0) {
+                info.freq_mhz = static_cast<int>(std::lround(f));
+            }
+            continue;
+        }
+        if (t.rfind("signal:", 0) == 0) {
+            const std::string rhs = trim_nm(t.substr(7));
+            char* endp = nullptr;
+            const long sig = std::strtol(rhs.c_str(), &endp, 10);
+            if (endp != rhs.c_str() && sig >= -120 && sig <= 20) {
+                info.signal_dbm = static_cast<int>(sig);
+                info.has_signal = true;
+            }
+            continue;
+        }
+        if (t.rfind("rx bitrate:", 0) == 0) {
+            const std::string rhs = trim_nm(t.substr(11));
+            info.rx_bitrate = extract_bitrate_mbps_str(rhs);
+            bitrate_lines.push_back(rhs);
+            continue;
+        }
+        if (t.rfind("tx bitrate:", 0) == 0) {
+            const std::string rhs = trim_nm(t.substr(11));
+            info.tx_bitrate = extract_bitrate_mbps_str(rhs);
+            bitrate_lines.push_back(rhs);
+            continue;
+        }
+    }
+
+    if (!info.connected) return IwLinkInfo{};
+
+    int best_rank = 0;
+    for (const auto& bl : bitrate_lines) {
+        best_rank = std::max(best_rank, wifi_gen_rank_from_bitrate_line(bl, info.freq_mhz));
+    }
+    info.protocol = wifi_gen_label(best_rank, info.freq_mhz);
+
+    if (!info.rx_bitrate.empty() && !info.tx_bitrate.empty()) {
+        info.link_speed = info.rx_bitrate + "/" + info.tx_bitrate + " (Mbps)";
+    } else if (!info.rx_bitrate.empty()) {
+        info.link_speed = info.rx_bitrate + " (Mbps)";
+    } else if (!info.tx_bitrate.empty()) {
+        info.link_speed = info.tx_bitrate + " (Mbps)";
+    }
+
+    return info;
+}
 
 std::string run_nmcli(const std::vector<std::string>& args, int timeout_ms, int* exit_code_out) {
     return run_tool_capture("/usr/bin/nmcli", args, timeout_ms, exit_code_out);
@@ -1366,8 +1519,31 @@ IfaceIpDetails get_iface_ip_details(const std::string& device, bool query_wirele
             }
             sd_bus_flush_close_unref(bus);
         }
-        // NetworkManager D-Bus does not report PHY protocol generation (802.11ac/ax); leave empty.
+        // Query live nl80211 link state via `iw dev <iface> link` for PHY protocol
+        // generation (802.11n/ac/ax/be) and negotiated RX/TX bitrates that NetworkManager
+        // D-Bus does not expose. No shell invocation; strict interface name validation.
         details.protocol.clear();
+        if (is_valid_ifname(device)) {
+            int iw_rc = 127;
+            std::string iw_out = run_tool_capture("/usr/sbin/iw", {"dev", device, "link"}, 1500, &iw_rc);
+            if (iw_rc == 127) {
+                iw_out = run_tool_capture("/usr/bin/iw", {"dev", device, "link"}, 1500, &iw_rc);
+            }
+            if (iw_rc == 0 && !iw_out.empty()) {
+                const IwLinkInfo iw = parse_iw_link_info(iw_out);
+                if (iw.connected) {
+                    if (!iw.protocol.empty()) {
+                        details.protocol = iw.protocol;
+                    }
+                    if (details.band_channel.empty() && iw.freq_mhz > 0) {
+                        details.band_channel = format_band_channel(iw.freq_mhz, 0);
+                    }
+                    if (!iw.link_speed.empty()) {
+                        details.link_speed = iw.link_speed;
+                    }
+                }
+            }
+        }
     }
 
     return details;
