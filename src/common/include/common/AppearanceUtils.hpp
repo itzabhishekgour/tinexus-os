@@ -1234,50 +1234,197 @@ inline void sync_system_portal_theme(bool dark_mode) {
     spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.wm.preferences", "button-layout", decoration_layout);
 
     // Synchronize qt5ct color scheme & config atomically so Qt5 apps (e.g. VLC) follow Dark <-> Light mode
+    // without overwriting user-edited schemes, unowned keys, comments, or other sections.
     {
         std::error_code ec;
         std::filesystem::path qt5_dir = cfg_base / "qt5ct";
         std::filesystem::path colors_dir = qt5_dir / "colors";
         std::filesystem::create_directories(colors_dir, ec);
 
-        auto write_atomic = [&](const std::filesystem::path& target, const std::string& body) {
-            std::filesystem::path tmp = target;
-            tmp += ".tmp";
-            std::ofstream out(tmp, std::ios::trunc);
-            if (out.is_open()) {
-                out << body;
-                out.flush();
-                out.close();
-                std::filesystem::rename(tmp, target, ec);
+        auto update_scheme_if_unmodified = [&](const std::filesystem::path& target, const std::string& body) {
+            std::error_code st_ec;
+            const auto st = std::filesystem::symlink_status(target, st_ec);
+            const bool missing =
+                (!st_ec && st.type() == std::filesystem::file_type::not_found) ||
+                (st_ec == std::errc::no_such_file_or_directory);
+            if (!missing) {
+                if (st_ec || !std::filesystem::is_regular_file(st)) return;
+                constexpr std::uintmax_t kMaxSchemeBytes = 65536;
+                std::error_code sz_ec;
+                const auto sz = std::filesystem::file_size(target, sz_ec);
+                if (sz_ec || sz > kMaxSchemeBytes) return;
+                std::ifstream in(target, std::ios::binary);
+                if (!in.is_open()) return;
+                std::string existing;
+                existing.resize(static_cast<size_t>(sz));
+                in.read(existing.data(), static_cast<std::streamsize>(sz));
+                if ((!in.good() && !in.eof()) || existing != body) {
+                    // User-edited scheme (or unreadable) -> leave untouched in place.
+                    return;
+                }
+                return;
             }
+            (void)write_file_atomic_synced(target, body);
+        };
+
+        auto update_qt5ct_conf = [&](const std::filesystem::path& ini,
+                                     const std::string& active_scheme_path,
+                                     const std::string& icon_theme) {
+            struct Entry {
+                std::string_view key;
+                std::string      value;
+                bool             overwrite_existing;
+                bool             seen{false};
+            };
+            std::array<Entry, 5> owned = {{
+                {"color_scheme_path", active_scheme_path, true, false},
+                {"custom_palette", "true", true, false},
+                {"icon_theme", icon_theme, true, false},
+                {"standard_dialogs", "default", false, false},
+                {"style", "Fusion", false, false},
+            }};
+
+            std::error_code st_ec;
+            const auto st = std::filesystem::symlink_status(ini, st_ec);
+            const bool missing =
+                (!st_ec && st.type() == std::filesystem::file_type::not_found) ||
+                (st_ec == std::errc::no_such_file_or_directory);
+            if (!missing && (st_ec || !std::filesystem::is_regular_file(st))) {
+                return;
+            }
+
+            std::vector<std::string> lines;
+            std::string eol = "\n";
+            if (!missing) {
+                std::ifstream in(ini, std::ios::binary);
+                if (!in.is_open()) return;
+                std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (raw.find("\r\n") != std::string::npos) eol = "\r\n";
+                size_t pos = 0;
+                while (pos < raw.size()) {
+                    const size_t nl = raw.find('\n', pos);
+                    if (nl == std::string::npos) {
+                        lines.push_back(raw.substr(pos));
+                        break;
+                    }
+                    lines.push_back(raw.substr(pos, nl - pos + 1));
+                    pos = nl + 1;
+                }
+            }
+
+            auto strip_eol = [](const std::string& s) -> std::string {
+                size_t end = s.size();
+                while (end > 0 && (s[end - 1] == '\n' || s[end - 1] == '\r')) --end;
+                return s.substr(0, end);
+            };
+            auto line_eol = [&](const std::string& s) -> std::string {
+                if (s.size() >= 2 && s[s.size() - 2] == '\r' && s[s.size() - 1] == '\n') return "\r\n";
+                if (!s.empty() && s.back() == '\n') return "\n";
+                return eol;
+            };
+
+            std::vector<std::string> out;
+            out.reserve(lines.size() + 7);
+            std::vector<std::string> pending_blanks;
+            bool in_appearance = false;
+            bool saw_appearance = false;
+
+            auto flush_missing = [&](std::vector<std::string>& blanks) {
+                for (auto& e : owned) {
+                    if (!e.seen) {
+                        out.push_back(std::string(e.key) + "=" + e.value + eol);
+                        e.seen = true;
+                    }
+                }
+                for (auto& bl : blanks) out.push_back(std::move(bl));
+                blanks.clear();
+            };
+
+            for (const std::string& line : lines) {
+                const std::string body = strip_eol(line);
+                const std::string trimmed = detail::trim_copy(body);
+
+                if (trimmed.empty()) {
+                    if (in_appearance) pending_blanks.push_back(line);
+                    else out.push_back(line);
+                    continue;
+                }
+                if (trimmed.front() == '[' && trimmed.back() == ']') {
+                    if (in_appearance) flush_missing(pending_blanks);
+                    in_appearance = (trimmed == "[Appearance]");
+                    if (in_appearance) saw_appearance = true;
+                    out.push_back(line);
+                    continue;
+                }
+                if (in_appearance && trimmed.front() != '#' && trimmed.front() != ';') {
+                    const size_t eq = body.find('=');
+                    if (eq != std::string::npos) {
+                        const std::string key_trimmed = detail::trim_copy(body.substr(0, eq));
+                        bool matched = false;
+                        for (auto& e : owned) {
+                            if (key_trimmed == e.key) {
+                                for (auto& bl : pending_blanks) out.push_back(std::move(bl));
+                                pending_blanks.clear();
+                                if (e.overwrite_existing) {
+                                    out.push_back(body.substr(0, eq + 1) + e.value + line_eol(line));
+                                } else {
+                                    out.push_back(line);
+                                }
+                                e.seen = true;
+                                matched = true;
+                                break;
+                            }
+                        }
+                        if (matched) continue;
+                    }
+                }
+                if (in_appearance) {
+                    for (auto& bl : pending_blanks) out.push_back(std::move(bl));
+                    pending_blanks.clear();
+                }
+                out.push_back(line);
+            }
+
+            if (in_appearance) flush_missing(pending_blanks);
+
+            std::string result;
+            for (const auto& s : out) result += s;
+            if (!saw_appearance) {
+                if (!result.empty() && result.back() != '\n') result += eol;
+                if (!result.empty()) result += eol;
+                result += "[Appearance]" + eol;
+                for (const auto& e : owned) {
+                    result += std::string(e.key) + "=" + e.value + eol;
+                }
+            } else if (!result.empty() && result.back() != '\n') {
+                result += eol;
+            }
+            (void)write_file_atomic_synced(ini, result);
         };
 
         const std::filesystem::path dark_scheme = colors_dir / "TinexusDark.conf";
         const std::filesystem::path light_scheme = colors_dir / "TinexusLight.conf";
 
-        write_atomic(dark_scheme,
+        static const std::string kDarkSchemeBody =
             "[ColorScheme]\n"
             // Tinexus Dusk (warm umber-charcoal + Cobalt #4E88EB)
             "active_colors=#fff4f2ed, #ff22211e, #ff3e3c37, #ff2e2c28, #ff131210, #ff1e1d1a, #fff4f2ed, #ffffffff, #fff4f2ed, #ff191816, #ff191816, #ff0e0d0c, #ff4e88eb, #ff191816, #ff6a9aee, #ff8a7af0, #ff242320, #fff4f2ed, #ff242320, #fff4f2ed, #80f4f2ed\n"
             "disabled_colors=#ff5e5c56, #ff22211e, #ff3e3c37, #ff2e2c28, #ff131210, #ff1e1d1a, #ff5e5c56, #ffffffff, #ff5e5c56, #ff191816, #ff191816, #ff0e0d0c, #ff33312d, #ff5e5c56, #ff6a9aee, #ff8a7af0, #ff242320, #ff5e5c56, #ff242320, #ff5e5c56, #805e5c56\n"
-            "inactive_colors=#ff9e9b93, #ff22211e, #ff3e3c37, #ff2e2c28, #ff131210, #ff1e1d1a, #ff9e9b93, #ffffffff, #ff9e9b93, #ff191816, #ff191816, #ff0e0d0c, #ff3a5f9e, #fff4f2ed, #ff6a9aee, #ff8a7af0, #ff242320, #ff9e9b93, #ff242320, #ff9e9b93, #809e9b93\n");
+            "inactive_colors=#ff9e9b93, #ff22211e, #ff3e3c37, #ff2e2c28, #ff131210, #ff1e1d1a, #ff9e9b93, #ffffffff, #ff9e9b93, #ff191816, #ff191816, #ff0e0d0c, #ff3a5f9e, #fff4f2ed, #ff6a9aee, #ff8a7af0, #ff242320, #ff9e9b93, #ff242320, #ff9e9b93, #809e9b93\n";
 
-        write_atomic(light_scheme,
+        static const std::string kLightSchemeBody =
             "[ColorScheme]\n"
             // Tinexus Daylight (warm stone & alabaster + Cobalt #1860DC)
             "active_colors=#ff1a1917, #ffeae8e2, #ffffffff, #ffdedcd5, #ff9a978f, #ffcfccc4, #ff1a1917, #ffffffff, #ff1a1917, #ffffffff, #fff4f3ef, #ffb8b5ad, #ff1860dc, #ffffffff, #ff1860dc, #ff6350e2, #ffeae8e2, #ff1a1917, #ffffffff, #ff1a1917, #801a1917\n"
             "disabled_colors=#ff9a978f, #ffeae8e2, #ffffffff, #ffdedcd5, #ff9a978f, #ffcfccc4, #ff9a978f, #ffffffff, #ff9a978f, #fff4f3ef, #fff4f3ef, #ffb8b5ad, #ff93b4ec, #ffffffff, #ff1860dc, #ff6350e2, #ffeae8e2, #ff9a978f, #ffffffff, #ff9a978f, #809a978f\n"
-            "inactive_colors=#ff5e5c56, #ffeae8e2, #ffffffff, #ffdedcd5, #ff9a978f, #ffcfccc4, #ff5e5c56, #ffffffff, #ff5e5c56, #ffffffff, #fff4f3ef, #ffb8b5ad, #ff4e88eb, #ffffffff, #ff1860dc, #ff6350e2, #ffeae8e2, #ff5e5c56, #ffffffff, #ff5e5c56, #805e5c56\n");
+            "inactive_colors=#ff5e5c56, #ffeae8e2, #ffffffff, #ffdedcd5, #ff9a978f, #ffcfccc4, #ff5e5c56, #ffffffff, #ff5e5c56, #ffffffff, #fff4f3ef, #ffb8b5ad, #ff4e88eb, #ffffffff, #ff1860dc, #ff6350e2, #ffeae8e2, #ff5e5c56, #ffffffff, #ff5e5c56, #805e5c56\n";
+
+        update_scheme_if_unmodified(dark_scheme, kDarkSchemeBody);
+        update_scheme_if_unmodified(light_scheme, kLightSchemeBody);
 
         const std::string active_scheme = (dark_mode ? dark_scheme : light_scheme).string();
         const std::string icon_theme = dark_mode ? "Papirus-Dark" : "Papirus";
-        write_atomic(qt5_dir / "qt5ct.conf",
-            "[Appearance]\n"
-            "color_scheme_path=" + active_scheme + "\n"
-            "custom_palette=true\n"
-            "icon_theme=" + icon_theme + "\n"
-            "standard_dialogs=default\n"
-            "style=Fusion\n");
+        update_qt5ct_conf(qt5_dir / "qt5ct.conf", active_scheme, icon_theme);
     }
 }
 

@@ -1856,6 +1856,15 @@ if(Python3_FOUND)
         TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     )
     add_test(NAME unit_test_gtk_portal_sync COMMAND unit_test_gtk_portal_sync)
+    add_executable(unit_test_qt5ct_portal_sync
+        unit/test_qt5ct_portal_sync.cpp
+    )
+    target_link_libraries(unit_test_qt5ct_portal_sync PRIVATE
+        tinexus_common
+        tinexus_warnings
+        tinexus_sanitizers
+    )
+    add_test(NAME unit_test_qt5ct_portal_sync COMMAND unit_test_qt5ct_portal_sync)
     add_test(NAME unit_test_calamares_branding
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_calamares_branding.py)
     set_tests_properties(unit_test_calamares_branding PROPERTIES SKIP_RETURN_CODE 77)
