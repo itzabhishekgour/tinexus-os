@@ -68,6 +68,14 @@ case "$TINEXUS_APT_SUITE" in
     *) fatal "TINEXUS_APT_SUITE must be 'stable' or 'testing' (got: $TINEXUS_APT_SUITE)" ;;
 esac
 
+if [ -z "${ENABLE_TINEXUS_APT:-}" ]; then
+    fatal "ENABLE_TINEXUS_APT must be explicitly set to '0' or '1' (no default)."
+fi
+case "$ENABLE_TINEXUS_APT" in
+    0|1) ;;
+    *) fatal "ENABLE_TINEXUS_APT must be '0' or '1' (got: $ENABLE_TINEXUS_APT)" ;;
+esac
+
 # ── Cleanup ───────────────────────────────────────────────────────────────────
 unmount_src_bind() {
     if [ -n "${SRC_BIND_MNT:-}" ] && mountpoint -q "$SRC_BIND_MNT"; then
@@ -572,7 +580,6 @@ EOF_INSTALLS
     )
     # Only install tinexus-archive-keyring (enabling tinexus.sources) when explicitly opted in
     # with ENABLE_TINEXUS_APT=1 AND a real non-test public keyring exists.
-    ENABLE_TINEXUS_APT="${ENABLE_TINEXUS_APT:-0}"
     if [ "$ENABLE_TINEXUS_APT" = "1" ]; then
         if [ ! -f "$PROJECT_DIR/data/apt/tinexus-archive-keyring.gpg" ]; then
             fatal "ENABLE_TINEXUS_APT=1 requires data/apt/tinexus-archive-keyring.gpg (real public signing key)!"
@@ -671,23 +678,26 @@ qt-system-tray=0
 qt-privacy-ask=0
 EOF_VLCRC
     chmod 0644 "$ROOTFS_DIR/etc/skel/.config/qt5ct/qt5ct.conf" "$ROOTFS_DIR/etc/skel/.config/qt5ct/colors/"*.conf "$ROOTFS_DIR/etc/skel/.config/vlc/vlcrc"
-    # Seed /etc/skel GTK3/GTK4 CSD window controls + settings and Chromium managed policies
+    # Seed /etc/skel GTK3/GTK4 settings (+ GTK4 user CSS fallback) and Chromium managed policies
     if [ -d "$PROJECT_DIR/data/gtk" ]; then
-        for gtk_ver in gtk-3.0 gtk-4.0; do
-            if [ -d "$PROJECT_DIR/data/gtk/$gtk_ver" ]; then
-                mkdir -p "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/assets"
-                cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/settings.ini" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/settings.ini"
-                cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk.css"
-                cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk-dark.css"
-                cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk-light.css" "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk-light.css"
-                cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/assets/"
-                chmod 0644 "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/settings.ini" \
-                           "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk.css" \
-                           "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk-dark.css" \
-                           "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/gtk-light.css" \
-                           "$ROOTFS_DIR/etc/skel/.config/$gtk_ver/assets/"*.svg
-            fi
-        done
+        if [ -d "$PROJECT_DIR/data/gtk/gtk-3.0" ]; then
+            mkdir -p "$ROOTFS_DIR/etc/skel/.config/gtk-3.0"
+            cp -f "$PROJECT_DIR/data/gtk/gtk-3.0/settings.ini" "$ROOTFS_DIR/etc/skel/.config/gtk-3.0/settings.ini"
+            chmod 0644 "$ROOTFS_DIR/etc/skel/.config/gtk-3.0/settings.ini"
+        fi
+        if [ -d "$PROJECT_DIR/data/gtk/gtk-4.0" ]; then
+            mkdir -p "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/assets"
+            cp -f "$PROJECT_DIR/data/gtk/gtk-4.0/settings.ini" "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/settings.ini"
+            cp -f "$PROJECT_DIR/data/gtk/gtk-4.0/gtk.css" "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/gtk.css"
+            cp -f "$PROJECT_DIR/data/gtk/gtk-4.0/gtk.css" "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/gtk-dark.css"
+            cp -f "$PROJECT_DIR/data/gtk/gtk-4.0/gtk-light.css" "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/gtk-light.css"
+            cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/assets/"
+            chmod 0644 "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/settings.ini" \
+                       "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/gtk.css" \
+                       "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/gtk-dark.css" \
+                       "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/gtk-light.css" \
+                       "$ROOTFS_DIR/etc/skel/.config/gtk-4.0/assets/"*.svg
+        fi
     fi
     if [ -f "$PROJECT_DIR/data/browser-policies/tinexus.json" ]; then
         for pol_dir in \
@@ -856,7 +866,7 @@ EOF_SYSFF
         [ -f "$deb" ] || continue
         local pkg_name
         pkg_name="$(dpkg-deb -f "$deb" Package 2>/dev/null || basename "$deb")"
-        if [ "$pkg_name" = "tinexus-archive-keyring" ] && [ "${ENABLE_TINEXUS_APT:-0}" != "1" ]; then
+        if [ "$pkg_name" = "tinexus-archive-keyring" ] && [ "$ENABLE_TINEXUS_APT" != "1" ]; then
             info "Skipping rootfs payload audit for '$pkg_name' (ENABLE_TINEXUS_APT!=1; intentionally not installed)."
             continue
         fi
@@ -1329,7 +1339,7 @@ EOF_SOF
     rm -rf "$ROOTFS_DIR/var/cache/apt/archives"/*.deb "$ROOTFS_DIR/var/cache/apt/archives/partial"/*
 
     # Guard against accidentally shipping tinexus.sources or a test keyring before repo launch
-    if [ "${ENABLE_TINEXUS_APT:-0}" != "1" ]; then
+    if [ "$ENABLE_TINEXUS_APT" != "1" ]; then
         if [ -f "$ROOTFS_DIR/etc/apt/sources.list.d/tinexus.sources" ] || [ -f "$ROOTFS_DIR/etc/apt/sources.list.d/tinexus.list" ]; then
             fatal "tinexus.sources/list found in rootfs while ENABLE_TINEXUS_APT!=1!"
         fi

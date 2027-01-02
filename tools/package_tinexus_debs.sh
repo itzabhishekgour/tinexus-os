@@ -838,23 +838,43 @@ if [ -f "$PROJECT_DIR/data/portals/chromium-portal.json" ]; then
     chmod 0644 "$DESK_DIR/etc/chromium/policies/recommended/tinexus-portal.json"
 fi
 
-# Stage lightweight GTK3/GTK4 CSD window controls + settings into /etc/skel/.config/
-if [ -d "$PROJECT_DIR/data/gtk" ]; then
-    for gtk_ver in gtk-3.0 gtk-4.0; do
-        if [ -d "$PROJECT_DIR/data/gtk/$gtk_ver" ]; then
-            mkdir -p "$DESK_DIR/etc/skel/.config/$gtk_ver/assets"
-            cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/settings.ini" "$DESK_DIR/etc/skel/.config/$gtk_ver/settings.ini"
-            cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk.css"
-            cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk.css" "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk-dark.css"
-            cp -f "$PROJECT_DIR/data/gtk/$gtk_ver/gtk-light.css" "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk-light.css"
-            cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$DESK_DIR/etc/skel/.config/$gtk_ver/assets/"
-            chmod 0644 "$DESK_DIR/etc/skel/.config/$gtk_ver/settings.ini" \
-                       "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk.css" \
-                       "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk-dark.css" \
-                       "$DESK_DIR/etc/skel/.config/$gtk_ver/gtk-light.css" \
-                       "$DESK_DIR/etc/skel/.config/$gtk_ver/assets/"*.svg
-        fi
+# Stage lightweight GTK3 live-reloadable themes (Tinexus-Dark / Tinexus-Light)
+# so Chrome/Chromium/GTK3 apps update window-control SVGs live on theme toggle
+# without restarting (GTK3 reloads theme CSS on notify::gtk-theme-name, not user gtk.css).
+if [ -d "$PROJECT_DIR/data/gtk/gtk-3.0" ] && [ -d "$PROJECT_DIR/data/gtk/assets" ]; then
+    for pair in "Tinexus-Dark:gtk-contained-dark.css:gtk.css" "Tinexus-Light:gtk-contained.css:gtk-light.css"; do
+        IFS=: read -r theme_name adwaita_css tinexus_css <<< "$pair"
+        tdir="$DESK_DIR/usr/share/themes/$theme_name/gtk-3.0"
+        mkdir -p "$tdir/assets"
+        {
+            printf '@import url("resource:///org/gtk/libgtk/theme/Adwaita/%s");\n\n' "$adwaita_css"
+            tr -d '\r' < "$PROJECT_DIR/data/gtk/gtk-3.0/$tinexus_css"
+        } > "$tdir/gtk.css"
+        cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$tdir/assets/"
+        chmod 0644 "$tdir/gtk.css" "$tdir/assets/"*.svg
     done
+fi
+
+# Stage lightweight GTK3/GTK4 settings (+ GTK4 user CSS fallback) into /etc/skel/.config/
+if [ -d "$PROJECT_DIR/data/gtk" ]; then
+    if [ -d "$PROJECT_DIR/data/gtk/gtk-3.0" ]; then
+        mkdir -p "$DESK_DIR/etc/skel/.config/gtk-3.0"
+        cp -f "$PROJECT_DIR/data/gtk/gtk-3.0/settings.ini" "$DESK_DIR/etc/skel/.config/gtk-3.0/settings.ini"
+        chmod 0644 "$DESK_DIR/etc/skel/.config/gtk-3.0/settings.ini"
+    fi
+    if [ -d "$PROJECT_DIR/data/gtk/gtk-4.0" ]; then
+        mkdir -p "$DESK_DIR/etc/skel/.config/gtk-4.0/assets"
+        cp -f "$PROJECT_DIR/data/gtk/gtk-4.0/settings.ini" "$DESK_DIR/etc/skel/.config/gtk-4.0/settings.ini"
+        cp -f "$PROJECT_DIR/data/gtk/gtk-4.0/gtk.css" "$DESK_DIR/etc/skel/.config/gtk-4.0/gtk.css"
+        cp -f "$PROJECT_DIR/data/gtk/gtk-4.0/gtk.css" "$DESK_DIR/etc/skel/.config/gtk-4.0/gtk-dark.css"
+        cp -f "$PROJECT_DIR/data/gtk/gtk-4.0/gtk-light.css" "$DESK_DIR/etc/skel/.config/gtk-4.0/gtk-light.css"
+        cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$DESK_DIR/etc/skel/.config/gtk-4.0/assets/"
+        chmod 0644 "$DESK_DIR/etc/skel/.config/gtk-4.0/settings.ini" \
+                   "$DESK_DIR/etc/skel/.config/gtk-4.0/gtk.css" \
+                   "$DESK_DIR/etc/skel/.config/gtk-4.0/gtk-dark.css" \
+                   "$DESK_DIR/etc/skel/.config/gtk-4.0/gtk-light.css" \
+                   "$DESK_DIR/etc/skel/.config/gtk-4.0/assets/"*.svg
+    fi
 fi
 
 # Stage managed Chromium-family CSD titlebar policies (SystemTitleBarEnabled: false)

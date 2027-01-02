@@ -450,8 +450,14 @@ inline AppearanceState load_appearance_settings() {
 // Synchronize XDG Desktop Portal (color-scheme via GSettings) & GTK3/GTK4 settings atomically
 // without invoking a shell, so Firefox and third-party GTK/Qt applications flip Dark <-> Light live.
 inline void sync_system_portal_theme(bool dark_mode) {
+    std::error_code theme_ec;
+    const bool has_tinexus_gtk3_themes =
+        std::filesystem::is_regular_file("/usr/share/themes/Tinexus-Dark/gtk-3.0/gtk.css", theme_ec) &&
+        std::filesystem::is_regular_file("/usr/share/themes/Tinexus-Light/gtk-3.0/gtk.css", theme_ec);
     const char* color_scheme = dark_mode ? "prefer-dark" : "prefer-light";
-    const char* gtk_theme = dark_mode ? "Adwaita-dark" : "Adwaita";
+    const char* gtk_theme = has_tinexus_gtk3_themes
+        ? (dark_mode ? "Tinexus-Dark" : "Tinexus-Light")
+        : (dark_mode ? "Adwaita-dark" : "Adwaita");
     const char* icon_theme_name = dark_mode ? "Papirus-Dark" : "Papirus";
     const char* decoration_layout = ":maximize,minimize,close";
 
@@ -481,17 +487,13 @@ inline void sync_system_portal_theme(bool dark_mode) {
         }
     };
 
-    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "color-scheme", color_scheme);
-    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme);
-    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme_name);
-    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.wm.preferences", "button-layout", decoration_layout);
-
     const char* xdg = std::getenv("XDG_CONFIG_HOME");
     const char* home = std::getenv("HOME");
     std::filesystem::path cfg_base = (xdg && *xdg)
         ? std::filesystem::path(xdg)
         : (std::filesystem::path(home && *home ? home : "/tmp") / ".config");
 
+    // Update GTK3/GTK4 files BEFORE notifying GSettings so listeners see consistent state.
     for (const char* gtk_dir : {"gtk-3.0", "gtk-4.0"}) {
         std::error_code ec;
         std::filesystem::path dir = cfg_base / gtk_dir;
@@ -509,10 +511,22 @@ inline void sync_system_portal_theme(bool dark_mode) {
             out.close();
             std::filesystem::rename(tmp, ini, ec);
         }
-        // Switch GTK CSD window-control CSS between Dusk and Daylight SVG palettes atomically.
+        const std::filesystem::path css = dir / "gtk.css";
+        if (std::string_view(gtk_dir) == "gtk-3.0" && has_tinexus_gtk3_themes) {
+            // Remove only Tinexus-generated user gtk.css so GTK3 theme switching (Tinexus-Dark <->
+            // Tinexus-Light) reloads window-control SVGs live in running Chrome/Chromium/GTK3 apps.
+            std::ifstream check(css);
+            std::string first_line;
+            if (check.is_open() && std::getline(check, first_line) &&
+                first_line.rfind("/* Tinexus OS — GTK3 CSD Window Controls", 0) == 0) {
+                check.close();
+                std::filesystem::remove(css, ec);
+            }
+            continue;
+        }
+        // Fallback for GTK4 (and GTK3 when Tinexus themes are not installed): swap user gtk.css atomically.
         const std::filesystem::path variant = dir / (dark_mode ? "gtk-dark.css" : "gtk-light.css");
         if (std::filesystem::is_regular_file(variant, ec)) {
-            const std::filesystem::path css = dir / "gtk.css";
             const std::filesystem::path css_tmp = dir / "gtk.css.tmp";
             std::filesystem::copy_file(variant, css_tmp, std::filesystem::copy_options::overwrite_existing, ec);
             if (!ec) {
@@ -520,6 +534,11 @@ inline void sync_system_portal_theme(bool dark_mode) {
             }
         }
     }
+
+    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "color-scheme", color_scheme);
+    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme);
+    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme_name);
+    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.wm.preferences", "button-layout", decoration_layout);
 
     // Synchronize qt5ct color scheme & config atomically so Qt5 apps (e.g. VLC) follow Dark <-> Light mode
     {
