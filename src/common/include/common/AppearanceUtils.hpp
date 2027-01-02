@@ -13,6 +13,7 @@
 #include <string_view>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <vector>
 
 #include "common/RuntimePaths.hpp"
 
@@ -690,6 +691,475 @@ inline Gtk3CssMigrationResult migrate_legacy_gtk3_user_css(const std::filesystem
     return ec ? Gtk3CssMigrationResult::Error : Gtk3CssMigrationResult::BackedUp;
 }
 
+inline bool is_known_tinexus_gtk4_css(std::string_view content) {
+    // Exact contents of every Tinexus-shipped data/gtk/gtk-4.0/*.css blob
+    // (4f323f2: gtk.css/gtk-dark.css, gtk-light.css).
+    static constexpr std::string_view kKnownDark = R"txcss(/* Tinexus OS — GTK4 CSD Window Controls
+ * Matches src/comp/window/decoration_assets.cpp & src/common/qml/WindowControls.qml
+ * Order (left -> right): Maximize (#FACC15), Minimize (#4ADE80), Close (#F87171)
+ * Dimensions: 24x20 logical box, 4px gap (margin: 0 2px), backdrop opacity: 0.48
+ */
+
+headerbar button.titlebutton,
+.titlebar button.titlebutton,
+headerbar windowcontrols > button,
+.titlebar windowcontrols > button {
+    min-width: 24px;
+    min-height: 20px;
+    padding: 0;
+    margin: 0 2px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 24px 20px;
+    color: transparent;
+    transition: opacity 160ms ease-out;
+}
+
+headerbar button.titlebutton:hover,
+.titlebar button.titlebutton:hover,
+headerbar windowcontrols > button:hover,
+.titlebar windowcontrols > button:hover,
+headerbar button.titlebutton:active,
+.titlebar button.titlebutton:active,
+headerbar windowcontrols > button:active,
+.titlebar windowcontrols > button:active,
+headerbar button.titlebutton:focus,
+.titlebar button.titlebutton:focus,
+headerbar windowcontrols > button:focus,
+.titlebar windowcontrols > button:focus,
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop,
+headerbar windowcontrols > button:backdrop,
+.titlebar windowcontrols > button:backdrop {
+    border: none;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+}
+
+headerbar button.titlebutton > image,
+.titlebar button.titlebutton > image,
+headerbar windowcontrols > button > image,
+.titlebar windowcontrols > button > image {
+    opacity: 0;
+    -gtk-icon-shadow: none;
+}
+
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop,
+headerbar windowcontrols > button:backdrop,
+.titlebar windowcontrols > button:backdrop {
+    opacity: 0.48;
+}
+
+/* Maximize / Restore — Warm Yellow rect -> hollow square on hover */
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize,
+headerbar windowcontrols > button.maximize,
+.titlebar windowcontrols > button.maximize {
+    background-image: url("assets/maximize.svg");
+}
+headerbar button.titlebutton.maximize:hover,
+.titlebar button.titlebutton.maximize:hover,
+headerbar windowcontrols > button.maximize:hover,
+.titlebar windowcontrols > button.maximize:hover {
+    background-image: url("assets/maximize-hover.svg");
+}
+headerbar button.titlebutton.maximize:active,
+.titlebar button.titlebutton.maximize:active,
+headerbar windowcontrols > button.maximize:active,
+.titlebar windowcontrols > button.maximize:active {
+    background-image: url("assets/maximize-active.svg");
+}
+
+/* Minimize — Warm Green downward triangle -> minus bar on hover */
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize,
+headerbar windowcontrols > button.minimize,
+.titlebar windowcontrols > button.minimize {
+    background-image: url("assets/minimize.svg");
+}
+headerbar button.titlebutton.minimize:hover,
+.titlebar button.titlebutton.minimize:hover,
+headerbar windowcontrols > button.minimize:hover,
+.titlebar windowcontrols > button.minimize:hover {
+    background-image: url("assets/minimize-hover.svg");
+}
+headerbar button.titlebutton.minimize:active,
+.titlebar button.titlebutton.minimize:active,
+headerbar windowcontrols > button.minimize:active,
+.titlebar windowcontrols > button.minimize:active {
+    background-image: url("assets/minimize-active.svg");
+}
+
+/* Close — Warm Red solid circle -> crisp X on hover */
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close,
+headerbar windowcontrols > button.close,
+.titlebar windowcontrols > button.close {
+    background-image: url("assets/close.svg");
+}
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover,
+headerbar windowcontrols > button.close:hover,
+.titlebar windowcontrols > button.close:hover {
+    background-image: url("assets/close-hover.svg");
+}
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active,
+headerbar windowcontrols > button.close:active,
+.titlebar windowcontrols > button.close:active {
+    background-image: url("assets/close-active.svg");
+}
+)txcss";
+    static constexpr std::string_view kKnownLight = R"txcss(/* Tinexus OS — GTK4 CSD Window Controls (Daylight / Light Mode)
+ * Matches src/comp/window/decoration_manager.cpp & src/common/qml/WindowControls.qml
+ * Order (left -> right): Maximize (#D97706), Minimize (#15803D), Close (#DC2626)
+ * Dimensions: 24x20 logical box, 4px gap (margin: 0 2px), backdrop opacity: 0.48
+ */
+
+headerbar button.titlebutton,
+.titlebar button.titlebutton,
+headerbar windowcontrols > button,
+.titlebar windowcontrols > button {
+    min-width: 24px;
+    min-height: 20px;
+    padding: 0;
+    margin: 0 2px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 24px 20px;
+    color: transparent;
+    transition: opacity 160ms ease-out;
+}
+
+headerbar button.titlebutton:hover,
+.titlebar button.titlebutton:hover,
+headerbar windowcontrols > button:hover,
+.titlebar windowcontrols > button:hover,
+headerbar button.titlebutton:active,
+.titlebar button.titlebutton:active,
+headerbar windowcontrols > button:active,
+.titlebar windowcontrols > button:active,
+headerbar button.titlebutton:focus,
+.titlebar button.titlebutton:focus,
+headerbar windowcontrols > button:focus,
+.titlebar windowcontrols > button:focus,
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop,
+headerbar windowcontrols > button:backdrop,
+.titlebar windowcontrols > button:backdrop {
+    border: none;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+}
+
+headerbar button.titlebutton > image,
+.titlebar button.titlebutton > image,
+headerbar windowcontrols > button > image,
+.titlebar windowcontrols > button > image {
+    opacity: 0;
+    -gtk-icon-shadow: none;
+}
+
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop,
+headerbar windowcontrols > button:backdrop,
+.titlebar windowcontrols > button:backdrop {
+    opacity: 0.48;
+}
+
+/* Maximize / Restore — Daylight Amber rect -> hollow square on hover */
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize,
+headerbar windowcontrols > button.maximize,
+.titlebar windowcontrols > button.maximize {
+    background-image: url("assets/maximize-light.svg");
+}
+headerbar button.titlebutton.maximize:hover,
+.titlebar button.titlebutton.maximize:hover,
+headerbar windowcontrols > button.maximize:hover,
+.titlebar windowcontrols > button.maximize:hover {
+    background-image: url("assets/maximize-hover-light.svg");
+}
+headerbar button.titlebutton.maximize:active,
+.titlebar button.titlebutton.maximize:active,
+headerbar windowcontrols > button.maximize:active,
+.titlebar windowcontrols > button.maximize:active {
+    background-image: url("assets/maximize-active-light.svg");
+}
+
+/* Minimize — Daylight Green downward triangle -> minus bar on hover */
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize,
+headerbar windowcontrols > button.minimize,
+.titlebar windowcontrols > button.minimize {
+    background-image: url("assets/minimize-light.svg");
+}
+headerbar button.titlebutton.minimize:hover,
+.titlebar button.titlebutton.minimize:hover,
+headerbar windowcontrols > button.minimize:hover,
+.titlebar windowcontrols > button.minimize:hover {
+    background-image: url("assets/minimize-hover-light.svg");
+}
+headerbar button.titlebutton.minimize:active,
+.titlebar button.titlebutton.minimize:active,
+headerbar windowcontrols > button.minimize:active,
+.titlebar windowcontrols > button.minimize:active {
+    background-image: url("assets/minimize-active-light.svg");
+}
+
+/* Close — Daylight Red solid circle -> crisp X on hover */
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close,
+headerbar windowcontrols > button.close,
+.titlebar windowcontrols > button.close {
+    background-image: url("assets/close-light.svg");
+}
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover,
+headerbar windowcontrols > button.close:hover,
+.titlebar windowcontrols > button.close:hover {
+    background-image: url("assets/close-hover-light.svg");
+}
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active,
+headerbar windowcontrols > button.close:active,
+.titlebar windowcontrols > button.close:active {
+    background-image: url("assets/close-active-light.svg");
+}
+)txcss";
+    return content == kKnownDark || content == kKnownLight;
+}
+
+inline bool write_file_atomic_synced(const std::filesystem::path& target, const std::string& body) {
+    std::error_code ec;
+    const std::filesystem::path tmp = target.string() + ".tmp." + std::to_string(::getpid());
+    ::unlink(tmp.c_str());
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    size_t written = 0;
+    bool ok = true;
+    while (written < body.size()) {
+        ssize_t n = ::write(fd, body.data() + written, body.size() - written);
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        written += static_cast<size_t>(n);
+    }
+    if (ok && ::fsync(fd) != 0) {
+        ok = false;
+    }
+    if (::close(fd) != 0) {
+        ok = false;
+    }
+    if (!ok) {
+        ::unlink(tmp.c_str());
+        return false;
+    }
+    std::filesystem::rename(tmp, target, ec);
+    if (ec) {
+        ::unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+inline bool update_managed_gtk_css_atomic(const std::filesystem::path& css,
+                                          const std::filesystem::path& variant,
+                                          bool is_gtk4) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(variant, ec) || ec) return false;
+
+    const auto st = std::filesystem::symlink_status(css, ec);
+    const bool css_missing =
+        (!ec && st.type() == std::filesystem::file_type::not_found) ||
+        (ec == std::errc::no_such_file_or_directory);
+
+    if (!css_missing) {
+        if (ec || !std::filesystem::is_regular_file(st)) return false;
+        constexpr std::uintmax_t kMaxKnownCssBytes = 65536;
+        std::error_code sz_ec;
+        const auto sz = std::filesystem::file_size(css, sz_ec);
+        if (sz_ec || sz > kMaxKnownCssBytes) return false;
+        std::ifstream in(css, std::ios::binary);
+        if (!in.is_open()) return false;
+        std::string existing;
+        existing.resize(static_cast<size_t>(sz));
+        in.read(existing.data(), static_cast<std::streamsize>(sz));
+        if (!in.good() && !in.eof()) return false;
+        existing.resize(static_cast<size_t>(in.gcount()));
+        const bool is_known = is_gtk4
+            ? is_known_tinexus_gtk4_css(existing)
+            : is_known_tinexus_gtk3_css(existing);
+        if (!is_known) {
+            // Preserve user-edited or custom CSS verbatim.
+            return false;
+        }
+    }
+
+    std::ifstream vin(variant, std::ios::binary);
+    if (!vin.is_open()) return false;
+    std::string next_body((std::istreambuf_iterator<char>(vin)), std::istreambuf_iterator<char>());
+    return write_file_atomic_synced(css, next_body);
+}
+
+inline bool update_gtk_settings_ini_atomic(const std::filesystem::path& ini,
+                                           std::string_view gtk_theme,
+                                           std::string_view icon_theme_name,
+                                           bool dark_mode,
+                                           std::string_view decoration_layout) {
+    struct OwnedEntry {
+        std::string_view key;
+        std::string      value;
+        bool             seen{false};
+    };
+    std::array<OwnedEntry, 4> owned = {{
+        {"gtk-theme-name", std::string(gtk_theme), false},
+        {"gtk-icon-theme-name", std::string(icon_theme_name), false},
+        {"gtk-application-prefer-dark-theme", dark_mode ? "1" : "0", false},
+        {"gtk-decoration-layout", std::string(decoration_layout), false},
+    }};
+
+    std::error_code ec;
+    const auto st = std::filesystem::symlink_status(ini, ec);
+    const bool missing =
+        (!ec && st.type() == std::filesystem::file_type::not_found) ||
+        (ec == std::errc::no_such_file_or_directory);
+    if (!missing && (ec || !std::filesystem::is_regular_file(st))) {
+        return false;
+    }
+
+    std::vector<std::string> lines;
+    std::string eol = "\n";
+    if (!missing) {
+        std::ifstream in(ini, std::ios::binary);
+        if (!in.is_open()) return false;
+        std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (raw.find("\r\n") != std::string::npos) eol = "\r\n";
+        size_t pos = 0;
+        while (pos < raw.size()) {
+            const size_t nl = raw.find('\n', pos);
+            if (nl == std::string::npos) {
+                lines.push_back(raw.substr(pos));
+                break;
+            }
+            lines.push_back(raw.substr(pos, nl - pos + 1));
+            pos = nl + 1;
+        }
+    }
+
+    auto strip_eol = [](const std::string& s) -> std::string {
+        size_t end = s.size();
+        while (end > 0 && (s[end - 1] == '\n' || s[end - 1] == '\r')) --end;
+        return s.substr(0, end);
+    };
+    auto line_eol = [&](const std::string& s) -> std::string {
+        if (s.size() >= 2 && s[s.size() - 2] == '\r' && s[s.size() - 1] == '\n') return "\r\n";
+        if (!s.empty() && s.back() == '\n') return "\n";
+        return eol;
+    };
+
+    std::vector<std::string> out;
+    out.reserve(lines.size() + 6);
+    bool in_settings = false;
+    bool saw_settings = false;
+
+    auto flush_missing_into_out = [&](std::vector<std::string>& trailing_blanks) {
+        for (auto& entry : owned) {
+            if (!entry.seen) {
+                out.push_back(std::string(entry.key) + "=" + entry.value + eol);
+                entry.seen = true;
+            }
+        }
+        for (auto& bl : trailing_blanks) out.push_back(std::move(bl));
+        trailing_blanks.clear();
+    };
+
+    std::vector<std::string> pending_blanks;
+    for (const std::string& line : lines) {
+        const std::string body = strip_eol(line);
+        const std::string trimmed = detail::trim_copy(body);
+
+        if (trimmed.empty()) {
+            if (in_settings) {
+                pending_blanks.push_back(line);
+            } else {
+                out.push_back(line);
+            }
+            continue;
+        }
+
+        if (trimmed.front() == '[' && trimmed.back() == ']') {
+            if (in_settings) {
+                flush_missing_into_out(pending_blanks);
+            }
+            in_settings = (trimmed == "[Settings]");
+            if (in_settings) saw_settings = true;
+            out.push_back(line);
+            continue;
+        }
+
+        if (in_settings && trimmed.front() != '#' && trimmed.front() != ';') {
+            const size_t eq = body.find('=');
+            if (eq != std::string::npos) {
+                const std::string key_trimmed = detail::trim_copy(body.substr(0, eq));
+                bool replaced = false;
+                for (auto& entry : owned) {
+                    if (key_trimmed == entry.key) {
+                        for (auto& bl : pending_blanks) out.push_back(std::move(bl));
+                        pending_blanks.clear();
+                        const std::string cur_eol = line_eol(line);
+                        out.push_back(body.substr(0, eq + 1) + entry.value + cur_eol);
+                        entry.seen = true;
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (replaced) continue;
+            }
+        }
+
+        if (in_settings) {
+            for (auto& bl : pending_blanks) out.push_back(std::move(bl));
+            pending_blanks.clear();
+        }
+        out.push_back(line);
+    }
+
+    if (in_settings) {
+        flush_missing_into_out(pending_blanks);
+    }
+
+    std::string result;
+    for (const auto& s : out) result += s;
+    if (!saw_settings) {
+        if (!result.empty() && result.back() != '\n') result += eol;
+        if (!result.empty()) result += eol;
+        result += "[Settings]" + eol;
+        for (const auto& entry : owned) {
+            result += std::string(entry.key) + "=" + entry.value + eol;
+        }
+    } else if (!result.empty() && result.back() != '\n') {
+        result += eol;
+    }
+
+    return write_file_atomic_synced(ini, result);
+}
+
 // Synchronize XDG Desktop Portal (color-scheme via GSettings) & GTK3/GTK4 settings atomically
 // without invoking a shell, so Firefox and third-party GTK/Qt applications flip Dark <-> Light live.
 inline void sync_system_portal_theme(bool dark_mode) {
@@ -741,35 +1211,21 @@ inline void sync_system_portal_theme(bool dark_mode) {
         std::error_code ec;
         std::filesystem::path dir = cfg_base / gtk_dir;
         std::filesystem::create_directories(dir, ec);
-        std::filesystem::path ini = dir / "settings.ini";
-        std::filesystem::path tmp = dir / "settings.ini.tmp";
-        std::ofstream out(tmp, std::ios::trunc);
-        if (out.is_open()) {
-            out << "[Settings]\n"
-                << "gtk-theme-name=" << gtk_theme << "\n"
-                << "gtk-icon-theme-name=" << icon_theme_name << "\n"
-                << "gtk-application-prefer-dark-theme=" << (dark_mode ? "1" : "0") << "\n"
-                << "gtk-decoration-layout=" << decoration_layout << "\n";
-            out.flush();
-            out.close();
-            std::filesystem::rename(tmp, ini, ec);
-        }
+        const std::filesystem::path ini = dir / "settings.ini";
+        (void)update_gtk_settings_ini_atomic(ini, gtk_theme, icon_theme_name, dark_mode, decoration_layout);
+
         const std::filesystem::path css = dir / "gtk.css";
-        if (std::string_view(gtk_dir) == "gtk-3.0" && has_tinexus_gtk3_themes) {
+        const bool is_gtk4 = (std::string_view(gtk_dir) == "gtk-4.0");
+        if (!is_gtk4 && has_tinexus_gtk3_themes) {
             // Delete user gtk.css only if its whole content exactly matches a Tinexus-shipped
             // version; otherwise rename to gtk.css.tinexus-backup (never overwriting an existing backup).
             (void)migrate_legacy_gtk3_user_css(css);
             continue;
         }
-        // Fallback for GTK4 (and GTK3 when Tinexus themes are not installed): swap user gtk.css atomically.
+        // GTK4 (and GTK3 fallback when Tinexus themes are absent): overwrite only if missing
+        // or the whole content exactly matches a Tinexus-shipped version; otherwise leave in place.
         const std::filesystem::path variant = dir / (dark_mode ? "gtk-dark.css" : "gtk-light.css");
-        if (std::filesystem::is_regular_file(variant, ec)) {
-            const std::filesystem::path css_tmp = dir / "gtk.css.tmp";
-            std::filesystem::copy_file(variant, css_tmp, std::filesystem::copy_options::overwrite_existing, ec);
-            if (!ec) {
-                std::filesystem::rename(css_tmp, css, ec);
-            }
-        }
+        (void)update_managed_gtk_css_atomic(css, variant, is_gtk4);
     }
 
     spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "color-scheme", color_scheme);
