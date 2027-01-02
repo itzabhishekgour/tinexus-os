@@ -1697,6 +1697,8 @@ if(Python3_FOUND)
     set_tests_properties(integration_test_ki103_eacces_pause PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
     )
+    add_test(NAME unit_test_ki082_portal_activation
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki082_portal_activation.py)
     add_test(NAME integration_test_comp_session_lock
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_session_lock.py)
     set_tests_properties(integration_test_comp_session_lock PROPERTIES

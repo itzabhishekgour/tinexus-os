@@ -739,32 +739,6 @@ int main(int argc, char* argv[]) {
         }).detach();
     }
 
-    auto dbus_has_name = [](const char* bus_name) -> bool {
-        sd_bus* sbus = nullptr;
-        if (::sd_bus_open_user(&sbus) < 0 || !sbus) {
-            if (sbus) ::sd_bus_unref(sbus);
-            return false;
-        }
-        sd_bus_message* reply = nullptr;
-        int has_owner = 0;
-        int r = ::sd_bus_call_method(
-            sbus,
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "NameHasOwner",
-            nullptr,
-            &reply,
-            "s",
-            bus_name);
-        if (r >= 0 && reply) {
-            ::sd_bus_message_read(reply, "b", &has_owner);
-        }
-        if (reply) ::sd_bus_message_unref(reply);
-        ::sd_bus_unref(sbus);
-        return has_owner != 0;
-    };
-
     std::vector<pid_t> aux_bg_pids;
     auto launch_bg_if_absent = [&aux_bg_pids](const char* comm, const char* bin_path) {
         if (!fs::exists(bin_path) || is_process_running_comm(comm)) return;
@@ -779,15 +753,9 @@ int main(int argc, char* argv[]) {
             log::info("[Session] Started {} (PID={})", comm, pid);
         }
     };
-    launch_bg_if_absent("xdg-desktop-portal-gtk", "/usr/libexec/xdg-desktop-portal-gtk");
-    launch_bg_if_absent("xdg-desktop-portal-wlr", "/usr/libexec/xdg-desktop-portal-wlr");
-    for (int i = 0; i < 30; ++i) {
-        if (dbus_has_name("org.freedesktop.impl.portal.desktop.wlr")) {
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-    launch_bg_if_absent("xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal");
+    // KI-082: Let D-Bus / systemd user activation own xdg-desktop-portal and its
+    // gtk/wlr backends so only a single instance of each runs (activation env was
+    // already exported via dbus-update-activation-environment above).
     launch_bg_if_absent("tinexus-polkit-agent", "/usr/bin/tinexus-polkit-agent");
 
     // Start gnome-keyring-daemon with pkcs11, secrets and SSH components; parse exported
