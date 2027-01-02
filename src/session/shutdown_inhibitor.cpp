@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "session/shutdown_inhibitor.hpp"
 #include "common/RuntimePaths.hpp"
+#include "common/ShutdownState.hpp"
 #include "common/logger.hpp"
 #include "ipcd/protocol/display_protocol.hpp"
 #include "ipcd/protocol/header.hpp"
@@ -91,6 +92,11 @@ void ShutdownInhibitor::start(const fs::path& runtime_dir) {
     if (m_running.exchange(true)) return;
     m_runtime_dir = runtime_dir;
     m_thread = std::thread(&ShutdownInhibitor::run_loop, this);
+}
+
+void ShutdownInhibitor::set_runtime_dir(const fs::path& runtime_dir) {
+    m_runtime_dir = runtime_dir;
+    m_running.store(true);
 }
 
 void ShutdownInhibitor::stop() {
@@ -198,15 +204,29 @@ void ShutdownInhibitor::handle_prepare_for_shutdown(bool shutting_down) {
         release_delay_inhibitor();
         return;
     }
+    if (tinexus::common::shutdown_state::is_ui_power_action_active(m_runtime_dir)) {
+        log::info("[ShutdownInhibitor] UI-initiated power action already completed graceful close — skipping duplicate POWER_ACTION_REQUEST and extra delay.");
+        tinexus::common::shutdown_state::clear_ui_power_action_marker(m_runtime_dir);
+        release_delay_inhibitor();
+        return;
+    }
+
     log::info("[ShutdownInhibitor] Received PrepareForShutdown(true) — triggering graceful close flow.");
     notify_shell_graceful_shutdown();
 
-    // Hold the cooperative delay briefly (strictly below systemd InhibitDelayMaxSec=5s)
+    // Hold the cooperative delay (strictly below systemd InhibitDelayMaxSec=5s)
     // so open apps receive xdg_toplevel.close and tinexus-edit flushes unsaved recovery copies.
+    // Only exit early once fresh telemetry confirms zero open windows; slow or
+    // save-prompt apps (or missing/stale telemetry) always keep the full 3600 ms grace period.
     constexpr int kGraceSliceMs = 100;
     constexpr int kMaxWaitMs = 3600;
     for (int waited = 0; waited < kMaxWaitMs && m_running.load(); waited += kGraceSliceMs) {
         std::this_thread::sleep_for(std::chrono::milliseconds(kGraceSliceMs));
+        if (tinexus::common::shutdown_state::read_open_window_count(m_runtime_dir) == 0) {
+            log::info("[ShutdownInhibitor] All windows closed after {} ms — releasing delay inhibitor early.",
+                      waited + kGraceSliceMs);
+            break;
+        }
     }
     release_delay_inhibitor();
 }

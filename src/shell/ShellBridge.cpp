@@ -12,6 +12,7 @@
 #include <common/DBusNames.hpp>
 #include <common/NetUtils.hpp>
 #include <common/RuntimePaths.hpp>
+#include <common/ShutdownState.hpp>
 #include <common/RestoreClient.hpp>
 #include <common/AppId.hpp>
 #include <common/DesktopEntryFilter.hpp>
@@ -3243,6 +3244,10 @@ void ShellBridge::updateShutdownBlockersAndCheck() {
     const bool blockersChanged = (nextBlockers != m_shutdownBlockers);
     m_shutdownBlockers = std::move(nextBlockers);
 
+    tinexus::common::shutdown_state::write_open_window_count(
+        std::filesystem::path(tinexus::common::RuntimePaths::get_runtime_dir()).parent_path(),
+        static_cast<int>(m_shutdownBlockers.size()));
+
     if (m_shutdownBlockers.isEmpty()) {
         enterExecutingPowerPhase();
         return;
@@ -3312,6 +3317,10 @@ void ShellBridge::executePowerActionNow(const QString& action) {
     const QString sysArg = isReboot ? QStringLiteral("reboot") : QStringLiteral("poweroff");
     tinexus::log::info("[Shell] Executing system {}", dbusMethod.toStdString());
 
+    tinexus::common::shutdown_state::write_ui_power_action_marker(
+        std::filesystem::path(tinexus::common::RuntimePaths::get_runtime_dir()).parent_path(),
+        action.toStdString());
+
     bool dbusSuccess = false;
     QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
                           QStringLiteral("/org/freedesktop/login1"),
@@ -3355,6 +3364,10 @@ void ShellBridge::cancelPowerAction() {
     tinexus::log::info("[Shell] Cancelled power action '{}'", m_shutdownAction.toStdString());
     ++m_shutdownEpoch;
     m_shutdownPollTimer.stop();
+    tinexus::common::shutdown_state::clear_ui_power_action_marker(
+        std::filesystem::path(tinexus::common::RuntimePaths::get_runtime_dir()).parent_path());
+    tinexus::common::shutdown_state::clear_open_window_count(
+        std::filesystem::path(tinexus::common::RuntimePaths::get_runtime_dir()).parent_path());
     m_shutdownPhase = QStringLiteral("idle");
     m_shutdownAction.clear();
     m_shutdownBlockers.clear();

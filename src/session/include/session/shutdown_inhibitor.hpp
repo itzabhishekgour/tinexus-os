@@ -34,6 +34,7 @@ public:
 
     void start(const std::filesystem::path& runtime_dir);
     void stop();
+    void set_runtime_dir(const std::filesystem::path& runtime_dir);
 
     void handle_prepare_for_shutdown(bool shutting_down);
 
