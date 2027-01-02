@@ -58,6 +58,11 @@ int pam_conversation(int num_msg, const struct pam_message** msg,
 } // namespace
 #endif
 
+static int64_t steadyNowMs() noexcept {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 namespace tinexus::lock {
 
 LockBridge::LockBridge(QObject* parent)
@@ -116,6 +121,14 @@ LockBridge::LockBridge(QObject* parent)
     m_lockKeyRetryTimer.setInterval(1000);
     connect(&m_lockKeyRetryTimer, &QTimer::timeout, this, &LockBridge::connectLockKeySocket);
     if (!m_greeterMode) {
+        m_attemptLimiter.configure_persistence(
+            AttemptLimiter::default_state_path(),
+            AttemptLimiter::read_boot_id());
+        const int64_t nowMs = steadyNowMs();
+        if (m_attemptLimiter.load_state(nowMs) && m_attemptLimiter.is_blocked(nowMs)) {
+            m_lockoutTimer.start(250);
+            refreshLockoutCountdown();
+        }
         connectLockKeySocket();
     }
 
@@ -406,11 +419,6 @@ bool switch_to_display_manager_greeter() {
     return true;
 }
 } // namespace
-
-static int64_t steadyNowMs() noexcept {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-}
 
 void LockBridge::refreshLockoutCountdown() {
     if (m_greeterMode) {
