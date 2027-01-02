@@ -1,73 +1,104 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Runs test_session_lock_security against an isolated headless tinexus-comp instance.
 set -euo pipefail
 
 echo "=== Running Tinexus Session Lock Security Test ==="
 
-PROJECT_DIR="/workspace"
-cd "$PROJECT_DIR"
-/workspace/tools/ensure_mounts.sh
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+BUILD_DIR="${BUILD_DIR:-$REPO_ROOT/build/debug}"
+COMP_BIN="${TINEXUS_COMP_BIN:-$BUILD_DIR/bin/tinexus-comp}"
+CLIENT_BIN="${TINEXUS_LOCK_SECURITY_BIN:-$BUILD_DIR/bin/test_session_lock_security}"
 
-killall -9 tinexus-comp 2>/dev/null || true
-sleep 1
+if [ ! -x "$COMP_BIN" ]; then
+    echo "[FATAL] tinexus-comp binary not found or not executable: $COMP_BIN" >&2
+    exit 1
+fi
+if [ ! -x "$CLIENT_BIN" ]; then
+    echo "[FATAL] test_session_lock_security binary not found or not executable: $CLIENT_BIN" >&2
+    exit 1
+fi
 
-TEST_RUNTIME_DIR="/mnt/rootfs/tmp/tinexus-lock-test"
-rm -rf "$TEST_RUNTIME_DIR"
-mkdir -p "$TEST_RUNTIME_DIR"
-chmod 700 "$TEST_RUNTIME_DIR"
+SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/tinexus-lock-sec-XXXXXX")"
+COMP_PID=""
+cleanup() {
+    if [ -n "$COMP_PID" ]; then
+        kill -TERM "$COMP_PID" 2>/dev/null || true
+        for _ in $(seq 1 20); do
+            kill -0 "$COMP_PID" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -KILL "$COMP_PID" 2>/dev/null || true
+        wait "$COMP_PID" 2>/dev/null || true
+    fi
+    rm -rf "$SANDBOX"
+}
+trap cleanup EXIT INT TERM
 
-COMP_LOG="/workspace/build/comp_lock_test.log"
-rm -f "$COMP_LOG"
+mkdir -p -m 0700 \
+    "$SANDBOX/runtime" \
+    "$SANDBOX/home" \
+    "$SANDBOX/config/tinexus" \
+    "$SANDBOX/data" \
+    "$SANDBOX/state" \
+    "$SANDBOX/cache"
+printf 'resolution = "1280x720"\ndisplay_scale = 1.0\n' > "$SANDBOX/config/tinexus/settings.toml"
 
-echo "[1/3] Starting tinexus-comp in headless mode..."
-chroot /mnt/rootfs /bin/bash -c "
-  export XDG_RUNTIME_DIR=/tmp/tinexus-lock-test
-  export WAYLAND_DISPLAY=wayland-0
-  export WLR_BACKENDS=headless
-  export WLR_HEADLESS_OUTPUTS=1
-  export WLR_LIBINPUT_NO_DEVICES=1
-  export WLR_RENDERER=pixman
-  /workspace/build/bin/tinexus-comp > /workspace/build/comp_lock_test.log 2>&1
-" &
+COMP_LOG="$SANDBOX/comp_lock_test.log"
+
+echo "[1/3] Starting tinexus-comp in isolated headless mode..."
+env -i \
+    PATH="$PATH" \
+    HOME="$SANDBOX/home" \
+    LC_ALL="C.UTF-8" \
+    XDG_RUNTIME_DIR="$SANDBOX/runtime" \
+    XDG_CONFIG_HOME="$SANDBOX/config" \
+    XDG_DATA_HOME="$SANDBOX/data" \
+    XDG_STATE_HOME="$SANDBOX/state" \
+    XDG_CACHE_HOME="$SANDBOX/cache" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$SANDBOX/runtime/no-session-bus" \
+    DBUS_SYSTEM_BUS_ADDRESS="unix:path=$SANDBOX/runtime/no-system-bus" \
+    WLR_BACKENDS="headless" \
+    WLR_HEADLESS_OUTPUTS="1" \
+    WLR_LIBINPUT_NO_DEVICES="1" \
+    WLR_RENDERER="${WLR_RENDERER:-pixman}" \
+    "$COMP_BIN" > "$COMP_LOG" 2>&1 &
 COMP_PID=$!
 
 echo "[2/3] Waiting for Wayland socket..."
-READY=0
-for i in {1..30}; do
-    if [ -S "$TEST_RUNTIME_DIR/wayland-0" ]; then
-        READY=1
-        break
-    fi
-    sleep 0.2
+WL_SOCK=""
+for _ in $(seq 1 50); do
+    for candidate in "$SANDBOX/runtime"/wayland-*; do
+        [ -S "$candidate" ] && WL_SOCK="$(basename "$candidate")" && break
+    done
+    [ -n "$WL_SOCK" ] && break
+    kill -0 "$COMP_PID" 2>/dev/null || break
+    sleep 0.1
 done
 
-if [ $READY -ne 1 ]; then
-    echo "[FATAL] tinexus-comp failed to initialize Wayland socket!"
-    kill -9 $COMP_PID 2>/dev/null || true
-    cat "$COMP_LOG"
+if [ -z "$WL_SOCK" ]; then
+    echo "[FATAL] tinexus-comp failed to initialize Wayland socket!" >&2
+    cat "$COMP_LOG" >&2
     exit 1
 fi
-echo "[+] Compositor is up (PID: $COMP_PID, Socket: $TEST_RUNTIME_DIR/wayland-0)"
+echo "[+] Compositor is up (PID: $COMP_PID, Socket: $WL_SOCK)"
 
 echo "[3/3] Executing security verification client..."
 EXIT_CODE=0
-chroot /mnt/rootfs /bin/bash -c "
-  export XDG_RUNTIME_DIR=/tmp/tinexus-lock-test
-  export WAYLAND_DISPLAY=wayland-0
-  /workspace/tools/test_session_lock_security
-" || EXIT_CODE=$?
+env -i \
+    PATH="$PATH" \
+    HOME="$SANDBOX/home" \
+    XDG_RUNTIME_DIR="$SANDBOX/runtime" \
+    WAYLAND_DISPLAY="$WL_SOCK" \
+    "$CLIENT_BIN" || EXIT_CODE=$?
 
-echo ""
-echo "Killing test compositor..."
-kill -9 $COMP_PID 2>/dev/null || true
-wait $COMP_PID 2>/dev/null || true
-
-if [ $EXIT_CODE -eq 0 ]; then
-    echo ">>> TEST SUCCESS: F-17 SECURITY VERIFICATION PASSED <<<"
+if [ "$EXIT_CODE" -eq 0 ]; then
+    echo ">>> TEST SUCCESS: SESSION LOCK SECURITY VERIFICATION PASSED <<<"
 else
-    echo ">>> TEST FAILED with exit code $EXIT_CODE <<<"
-    echo "--- Compositor Log Snippet ---"
-    tail -n 30 "$COMP_LOG"
+    echo ">>> TEST FAILED with exit code $EXIT_CODE <<<" >&2
+    echo "--- Compositor Log Snippet ---" >&2
+    tail -n 30 "$COMP_LOG" >&2
 fi
 
-exit $EXIT_CODE
+exit "$EXIT_CODE"
