@@ -116,6 +116,7 @@ private:
     void release_backdrop_resources();
     void sync_mirror_sw_cursor_lock() noexcept;
     void release_mirror_sw_cursor_lock() noexcept;
+    bool pause_commits_if_drm_master_lost(int err) noexcept;
 
     struct wlr_output* m_output{nullptr};
     struct wlr_allocator* m_allocator{nullptr};
@@ -132,6 +133,7 @@ private:
     TinexusOutput* m_mirror_source{nullptr};
     std::string m_pending_frame_dump_path;
     bool m_overlay_dirty{false};
+    bool m_commit_paused_eacces{false};
     bool m_backdrop_blur_stale{false};
     bool m_was_compositing{false};
     bool m_night_light_enabled{false};

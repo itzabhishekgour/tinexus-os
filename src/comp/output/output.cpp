@@ -309,9 +309,24 @@ void TinexusOutput::set_composite_delegate(IOutputCompositeDelegate* delegate) {
 
 void TinexusOutput::mark_overlay_dirty(bool schedule_frame) {
     m_overlay_dirty = true;
-    if (schedule_frame && m_output && m_output->enabled) {
+    if (schedule_frame && !m_commit_paused_eacces && m_output && m_output->enabled) {
         wlr_output_schedule_frame(m_output);
     }
+}
+
+bool TinexusOutput::pause_commits_if_drm_master_lost(int err) noexcept {
+    if (err != EACCES && err != EPERM) {
+        return false;
+    }
+    if (!m_commit_paused_eacces) {
+        m_commit_paused_eacces = true;
+        m_overlay_dirty = true;
+        log::warn("OutputManager: Pausing output commits on '{}' after DRM master loss (errno={} {}) until session reactivates",
+                  (m_output && m_output->name) ? m_output->name : "unknown",
+                  err,
+                  std::strerror(err));
+    }
+    return true;
 }
 
 void TinexusOutput::request_frame_dump(const std::string& path) {
@@ -579,6 +594,7 @@ void TinexusOutput::invalidate_backdrop_cache() {
 
 void TinexusOutput::resume_after_session_reactivation() {
     if (!m_output) return;
+    m_commit_paused_eacces = false;
 
     // Discard stale swapchain buffers before re-committing after suspend / VT switch
     release_backdrop_resources();
@@ -958,7 +974,7 @@ void TinexusOutput::set_mirror_source(TinexusOutput* source) noexcept {
 
 void TinexusOutput::frame() {
     if (!m_scene || !m_output) return;
-    if (m_delegate && !m_delegate->is_session_active()) return;
+    if (m_commit_paused_eacces || (m_delegate && !m_delegate->is_session_active())) return;
 
     struct wlr_scene_output* bd_scene_out = wlr_scene_get_scene_output(m_scene, m_output);
     if (!bd_scene_out) {
@@ -1043,14 +1059,16 @@ void TinexusOutput::frame() {
                     struct wlr_output_state out_state{};
                     wlr_output_state_init(&out_state);
                     prepare_frame_flip_state(m_output, &out_state, dst_buf);
+                    errno = 0;
                     const bool ok = wlr_output_commit_state(m_output, &out_state);
+                    const int commit_err = ok ? 0 : errno;
                     wlr_output_state_finish(&out_state);
                     wlr_buffer_unlock(dst_buf);
                     if (ok) {
                         struct timespec now{};
                         clock_gettime(CLOCK_MONOTONIC, &now);
                         wlr_scene_output_send_frame_done(bd_scene_out, &now);
-                    } else {
+                    } else if (!pause_commits_if_drm_master_lost(commit_err)) {
                         m_overlay_dirty = true;
                         wlr_output_schedule_frame(m_output);
                     }
@@ -1104,14 +1122,16 @@ void TinexusOutput::frame() {
                 struct wlr_output_state out_state{};
                 wlr_output_state_init(&out_state);
                 prepare_frame_flip_state(m_output, &out_state, dst_buf);
+                errno = 0;
                 const bool ok = wlr_output_commit_state(m_output, &out_state);
+                const int commit_err = ok ? 0 : errno;
                 wlr_output_state_finish(&out_state);
                 wlr_buffer_unlock(dst_buf);
                 if (ok) {
                     struct timespec now{};
                     clock_gettime(CLOCK_MONOTONIC, &now);
                     wlr_scene_output_send_frame_done(bd_scene_out, &now);
-                } else {
+                } else if (!pause_commits_if_drm_master_lost(commit_err)) {
                     m_overlay_dirty = true;
                     wlr_output_schedule_frame(m_output);
                 }
@@ -1197,13 +1217,20 @@ void TinexusOutput::frame() {
                 wlr_output_commit_state(m_output, &dump_state);
             }
             wlr_output_state_finish(&dump_state);
-        } else if (!wlr_scene_output_commit(bd_scene_out, nullptr)) {
-            log::error("OutputManager: Failed to commit scene output for '{}'", m_output->name);
         } else {
-            static bool first_commit_logged = false;
-            if (!first_commit_logged) {
-                log::info("OutputManager: First successful scene output commit on '{}'", m_output->name);
-                first_commit_logged = true;
+            errno = 0;
+            if (!wlr_scene_output_commit(bd_scene_out, nullptr)) {
+                const int commit_err = errno;
+                if (pause_commits_if_drm_master_lost(commit_err)) {
+                    return;
+                }
+                log::error("OutputManager: Failed to commit scene output for '{}'", m_output->name);
+            } else {
+                static bool first_commit_logged = false;
+                if (!first_commit_logged) {
+                    log::info("OutputManager: First successful scene output commit on '{}'", m_output->name);
+                    first_commit_logged = true;
+                }
             }
         }
         wlr_scene_output_send_frame_done(bd_scene_out, &now);
@@ -1436,11 +1463,13 @@ void TinexusOutput::frame() {
                     committed = true;
                 } else {
                     commit_errno = errno;
-                    log::warn("OutputManager: Composite frame commit failed on '{}' (pending={}, buf={}x{}, errno={}) — {}",
-                              m_output->name ? m_output->name : "unknown",
-                              m_output->frame_pending,
-                              out_buffer->width, out_buffer->height, commit_errno,
-                              commit_errno == EBUSY ? "deferring retry to next frame" : "falling back to scene commit");
+                    if (!pause_commits_if_drm_master_lost(commit_errno)) {
+                        log::warn("OutputManager: Composite frame commit failed on '{}' (pending={}, buf={}x{}, errno={}) — {}",
+                                  m_output->name ? m_output->name : "unknown",
+                                  m_output->frame_pending,
+                                  out_buffer->width, out_buffer->height, commit_errno,
+                                  commit_errno == EBUSY ? "deferring retry to next frame" : "falling back to scene commit");
+                    }
                 }
                 wlr_output_state_finish(&out_state);
             }
@@ -1462,13 +1491,19 @@ void TinexusOutput::frame() {
                 if (ov_scene_out) {
                     wlr_scene_output_send_frame_done(ov_scene_out, &now);
                 }
+            } else if (m_commit_paused_eacces) {
+                return;
             } else if (commit_errno == EBUSY) {
                 // Retry on the next frame instead of immediately issuing a second
                 // DRM atomic commit (which triggers a duplicate EBUSY and drops overlays).
                 m_overlay_dirty = true;
                 wlr_output_schedule_frame(m_output);
             } else if (!m_output->frame_pending) {
-                wlr_scene_output_commit(bd_scene_out, nullptr);
+                errno = 0;
+                if (!wlr_scene_output_commit(bd_scene_out, nullptr) &&
+                    pause_commits_if_drm_master_lost(errno)) {
+                    return;
+                }
                 wlr_scene_output_send_frame_done(bd_scene_out, &now);
                 if (ov_scene_out) {
                     wlr_scene_output_send_frame_done(ov_scene_out, &now);
@@ -1486,9 +1521,10 @@ void TinexusOutput::frame() {
         }
     }
 
-    if (AnimationManager::instance().has_active_animations() ||
-        WorkspaceManager::instance().has_active_animation() ||
-        (m_delegate && m_delegate->has_active_overlay_animations())) {
+    if (!m_commit_paused_eacces &&
+        (AnimationManager::instance().has_active_animations() ||
+         WorkspaceManager::instance().has_active_animation() ||
+         (m_delegate && m_delegate->has_active_overlay_animations()))) {
         wlr_output_schedule_frame(m_output);
     }
 }
@@ -1502,7 +1538,14 @@ void TinexusOutput::handle_frame(struct wl_listener* listener, void* data) {
 void TinexusOutput::handle_request_state(struct wl_listener* listener, void* data) {
     TinexusOutput* self = wl_container_of(listener, self, m_request_state_listener);
     auto* event = static_cast<struct wlr_output_event_request_state*>(data);
-    wlr_output_commit_state(self->m_output, event->state);
+    if (!self->m_output || self->m_commit_paused_eacces ||
+        (self->m_delegate && !self->m_delegate->is_session_active())) {
+        return;
+    }
+    errno = 0;
+    if (!wlr_output_commit_state(self->m_output, event->state)) {
+        self->pause_commits_if_drm_master_lost(errno);
+    }
 }
 
 void TinexusOutput::handle_destroy(struct wl_listener* listener, void* data) {
