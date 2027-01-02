@@ -1424,6 +1424,7 @@ EOF_SOF
          && [ -d /sys/kernel/security/apparmor/features ] \
          && ! grep -qiE 'microsoft|wsl' /proc/sys/kernel/osrelease 2>/dev/null \
          && command -v aa-features-abi >/dev/null 2>&1; then
+        mkdir -p "$WORK_DIR"
         aa_features_tmp="$WORK_DIR/apparmor-features-${aa_target_kver}"
         aa-features-abi -x --write="$aa_features_tmp"
         aa_features_src="$aa_features_tmp"
