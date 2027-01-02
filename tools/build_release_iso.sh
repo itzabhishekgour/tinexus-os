@@ -1138,6 +1138,11 @@ EOF_LIVE_DOCK
         mkdir -p "$ROOTFS_DIR/etc/systemd/system.conf.d"
         cp -f "$PROJECT_DIR/data/systemd/10-quiet-console.conf" "$ROOTFS_DIR/etc/systemd/system.conf.d/10-quiet-console.conf"
     fi
+    if [ -f "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/systemd/coredump.conf.d"
+        cp -f "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" "$ROOTFS_DIR/etc/systemd/coredump.conf.d/90-tinexus.conf"
+        chmod 0644 "$ROOTFS_DIR/etc/systemd/coredump.conf.d/90-tinexus.conf"
+    fi
     # SDDM config (/usr/lib/sddm/sddm.conf.d/10-tinexus.conf) and theme
     # (/usr/share/sddm/themes/tinexus/) are installed solely by tinexus-core*.deb.
     if [ -f "$PROJECT_DIR/data/wayland-sessions/tinexus.desktop" ]; then

@@ -551,12 +551,19 @@ mkdir -p "$CORE_DIR/etc/sysctl.d"
 cp -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" "$CORE_DIR/etc/sysctl.d/99-tinexus-userns.conf"
 chmod 0644 "$CORE_DIR/etc/sysctl.d/99-tinexus-userns.conf"
 
+if [ -f "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" ]; then
+    mkdir -p "$CORE_DIR/etc/systemd/coredump.conf.d"
+    tr -d '\r' < "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" > "$CORE_DIR/etc/systemd/coredump.conf.d/90-tinexus.conf"
+    chmod 0644 "$CORE_DIR/etc/systemd/coredump.conf.d/90-tinexus.conf"
+fi
+
 cat > "$CORE_DIR/DEBIAN/conffiles" << 'EOF_CONF'
 /etc/ld.so.conf.d/tinexus.conf
 /etc/modprobe.d/sof-priority.conf
 /etc/dbus-1/system.d/tinexus-logind.conf
 /etc/apt/preferences.d/tinexus-no-snap
 /etc/sysctl.d/99-tinexus-userns.conf
+/etc/systemd/coredump.conf.d/90-tinexus.conf
 EOF_CONF
 
 stage_deb_copyright "tinexus-core" "$CORE_DIR"
