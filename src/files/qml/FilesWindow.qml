@@ -1342,20 +1342,28 @@ Window {
                         id: bgMouse
                         anchors.fill: parent
                         acceptedButtons: Qt.RightButton | Qt.LeftButton
-                        preventStealing: true
+                        preventStealing: false
 
                         onPressed: function(mouse) {
+                            if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                                mouse.accepted = false;
+                                return;
+                            }
                             if (mouse.button === Qt.LeftButton) {
                                 viewportArea.beginRubberBand(bgMouse, mouse.x, mouse.y, mouse.modifiers);
                             }
                         }
 
                         onPositionChanged: function(mouse) {
-                            viewportArea.updateRubberBand(bgMouse, mouse.x, mouse.y);
+                            if (mouse.source === Qt.MouseEventNotSynthesized) {
+                                viewportArea.updateRubberBand(bgMouse, mouse.x, mouse.y);
+                            }
                         }
 
                         onReleased: function(mouse) {
-                            viewportArea.endRubberBand(bgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                            if (mouse.source === Qt.MouseEventNotSynthesized) {
+                                viewportArea.endRubberBand(bgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                            }
                         }
 
                         onCanceled: viewportArea.cancelRubberBand()

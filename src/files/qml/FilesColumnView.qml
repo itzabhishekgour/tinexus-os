@@ -80,24 +80,34 @@ RowLayout {
             }
         }
 
+        TouchScrollHandler {
+            flickable: colScrollView.contentItem
+            viewportArea: columnsRoot.viewportArea
+            orientation: "horizontal"
+        }
+
         MouseArea {
             id: colOuterBgMouse
             anchors.fill: parent
             z: -1
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            preventStealing: true
+            preventStealing: false
             onPressed: function(mouse) {
+                if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                    mouse.accepted = false;
+                    return;
+                }
                 if (mouse.button === Qt.LeftButton && columnsRoot.viewportArea) {
                     columnsRoot.viewportArea.beginRubberBand(colOuterBgMouse, mouse.x, mouse.y, mouse.modifiers);
                 }
             }
             onPositionChanged: function(mouse) {
-                if (columnsRoot.viewportArea) {
+                if (mouse.source === Qt.MouseEventNotSynthesized && columnsRoot.viewportArea) {
                     columnsRoot.viewportArea.updateRubberBand(colOuterBgMouse, mouse.x, mouse.y);
                 }
             }
             onReleased: function(mouse) {
-                if (columnsRoot.viewportArea) {
+                if (mouse.source === Qt.MouseEventNotSynthesized && columnsRoot.viewportArea) {
                     columnsRoot.viewportArea.endRubberBand(colOuterBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
                 }
             }
@@ -193,6 +203,12 @@ RowLayout {
                             }
                         }
 
+                        TouchScrollHandler {
+                            flickable: colList
+                            viewportArea: columnsRoot.viewportArea
+                            orientation: "vertical"
+                        }
+
                         MouseArea {
                             id: colEmptyMouse
                             x: 0
@@ -201,8 +217,12 @@ RowLayout {
                             height: Math.max(colList.height, colList.contentHeight)
                             z: -1
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
-                            preventStealing: true
+                            preventStealing: false
                             onPressed: function(mouse) {
+                                if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                                    mouse.accepted = false;
+                                    return;
+                                }
                                 appWin.closeAllToolbarPopups();
                                 if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
                                 else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
@@ -212,12 +232,12 @@ RowLayout {
                                 }
                             }
                             onPositionChanged: function(mouse) {
-                                if (columnsRoot.viewportArea) {
+                                if (mouse.source === Qt.MouseEventNotSynthesized && columnsRoot.viewportArea) {
                                     columnsRoot.viewportArea.updateRubberBand(colEmptyMouse, mouse.x, mouse.y);
                                 }
                             }
                             onReleased: function(mouse) {
-                                if (columnsRoot.viewportArea && mouse.button === Qt.LeftButton) {
+                                if (mouse.source === Qt.MouseEventNotSynthesized && columnsRoot.viewportArea && mouse.button === Qt.LeftButton) {
                                     columnsRoot.viewportArea.endRubberBand(colEmptyMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
                                     return;
                                 }
@@ -398,7 +418,7 @@ RowLayout {
                                 id: cMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                preventStealing: true
+                                preventStealing: false
                                 enabled: !colItemRect.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === (model.path || ""))
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.ArrowCursor
@@ -410,7 +430,7 @@ RowLayout {
                                     appWin.closeAllToolbarPopups();
                                     if (columnsRoot.viewportArea) columnsRoot.viewportArea.forceActiveFocus();
                                     else if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
-                                    if (mouse.button === Qt.LeftButton) {
+                                    if (mouse.button === Qt.LeftButton && mouse.source === Qt.MouseEventNotSynthesized) {
                                         // Do NOT call selectColumnItem() in onPressed (rebuilds columnsData
                                         // and destroys this MouseArea mid-gesture) (H-5).
                                         pressX = mouse.x;

@@ -96,13 +96,17 @@ ColumnLayout {
             id: heroMouse
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            preventStealing: true
+            preventStealing: false
             property bool marqueeActive: false
             property bool wasDragged: false
             cursorShape: (galleryHeroCard.details && galleryHeroCard.details.path && galleryHeroCard.details.path !== "")
                          ? Qt.PointingHandCursor : Qt.ArrowCursor
             onPressed: function(mouse) {
                 wasDragged = false;
+                if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                    mouse.accepted = false;
+                    return;
+                }
                 if (mouse.button === Qt.LeftButton) {
                     marqueeActive = true;
                     galleryRoot.viewportArea.beginRubberBand(heroMouse, mouse.x, mouse.y, mouse.modifiers);
@@ -154,6 +158,7 @@ ColumnLayout {
 
             ListView {
                 id: galleryStripList
+                objectName: "galleryStripList"
                 orientation: ListView.Horizontal
                 spacing: 10
                 keyNavigationEnabled: false
@@ -174,6 +179,12 @@ ColumnLayout {
                     }
                 }
 
+                TouchScrollHandler {
+                    flickable: galleryStripList
+                    viewportArea: galleryRoot.viewportArea
+                    orientation: "horizontal"
+                }
+
                 MouseArea {
                     id: galleryBgMouse
                     x: 0
@@ -182,17 +193,25 @@ ColumnLayout {
                     height: Math.max(galleryStripList.height, galleryStripList.contentHeight)
                     z: -1
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    preventStealing: true
+                    preventStealing: false
                     onPressed: function(mouse) {
+                        if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                            mouse.accepted = false;
+                            return;
+                        }
                         if (mouse.button === Qt.LeftButton) {
                             galleryRoot.viewportArea.beginRubberBand(galleryBgMouse, mouse.x, mouse.y, mouse.modifiers);
                         }
                     }
                     onPositionChanged: function(mouse) {
-                        galleryRoot.viewportArea.updateRubberBand(galleryBgMouse, mouse.x, mouse.y);
+                        if (mouse.source === Qt.MouseEventNotSynthesized) {
+                            galleryRoot.viewportArea.updateRubberBand(galleryBgMouse, mouse.x, mouse.y);
+                        }
                     }
                     onReleased: function(mouse) {
-                        galleryRoot.viewportArea.endRubberBand(galleryBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                        if (mouse.source === Qt.MouseEventNotSynthesized) {
+                            galleryRoot.viewportArea.endRubberBand(galleryBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                        }
                     }
                     onCanceled: galleryRoot.viewportArea.cancelRubberBand()
                     onWheel: function(wheel) {
@@ -336,7 +355,7 @@ ColumnLayout {
                         anchors.fill: parent
                         z: 5
                         hoverEnabled: true
-                        preventStealing: true
+                        preventStealing: false
                         enabled: !galDelegate.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.ArrowCursor
@@ -346,6 +365,10 @@ ColumnLayout {
                         property bool wasMultiOnPress: false
                         onPressed: function(mouse) {
                             galleryRoot.viewportArea.forceActiveFocus();
+                            if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                                wasMultiOnPress = false;
+                                return;
+                            }
                             wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
                             if (mouse.button === Qt.LeftButton) {
                                 pressX = mouse.x;

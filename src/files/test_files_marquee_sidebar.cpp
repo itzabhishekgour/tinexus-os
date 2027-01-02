@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QImage>
+#include <QPointingDevice>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -82,6 +83,20 @@ void mouseDrag(QQuickWindow* win, QPoint from, QPoint to, Qt::KeyboardModifiers 
     }
     QTest::mouseRelease(win, Qt::LeftButton, mods, to);
     QTest::qWait(30);
+}
+
+void touchDrag(QQuickWindow* win, QPointingDevice* device, QPoint from, QPoint to, int steps = 10) {
+    QTest::touchEvent(win, device).press(0, from);
+    QTest::qWait(16);
+    for (int i = 1; i <= steps; ++i) {
+        const qreal t = static_cast<qreal>(i) / static_cast<qreal>(steps);
+        const QPoint cur(qRound(from.x() + (to.x() - from.x()) * t),
+                         qRound(from.y() + (to.y() - from.y()) * t));
+        QTest::touchEvent(win, device).move(0, cur);
+        QTest::qWait(16);
+    }
+    QTest::touchEvent(win, device).release(0, to);
+    QTest::qWait(60);
 }
 
 } // namespace
@@ -342,6 +357,140 @@ private slots:
         QCOMPARE(restored.sidebarWidth(), 260);
         QVERIFY(restored.sidebarCollapsed());
         QVERIFY(restored.isSidebarSectionCollapsed(QStringLiteral("FAVORITES")));
+    }
+
+    void testTouchDragScrollingAllViews() {
+        FilesBridge bridge(m_workDir);
+        QVERIFY(waitUntil([&]() { return !bridge.isLoadingDirectory() && bridge.itemCount() >= 40; }));
+
+        QQmlApplicationEngine engine;
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QString::fromUtf8(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(win != nullptr);
+        win->resize(980, 620);
+        win->show();
+        QVERIFY(QTest::qWaitForWindowExposed(win));
+        QTest::qWait(80);
+
+        QQuickItem* viewport = findByName(win->contentItem(), QStringLiteral("viewportArea"));
+        QQuickItem* rb = findByName(win->contentItem(), QStringLiteral("rubberBandRect"));
+        QVERIFY(viewport != nullptr && rb != nullptr);
+
+        QPointingDevice* touch = QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen);
+        QVERIFY(touch != nullptr);
+
+        // Ensure plenty of scrollable overflow in every view
+        bridge.setSidebarCollapsed(false);
+
+        // 1. Grid View (vertical touch drag)
+        bridge.setViewMode(0);
+        bridge.clearSelection();
+        QTest::qWait(100);
+        QQuickItem* grid = nullptr;
+        for (QQuickItem* ch : viewport->findChildren<QQuickItem*>()) {
+            if (ch->inherits("QQuickGridView")) { grid = ch; break; }
+        }
+        QVERIFY(grid != nullptr);
+        grid->setProperty("contentY", 0.0);
+        QVERIFY2(grid->property("contentHeight").toReal() > grid->height(), "Grid must overflow vertically");
+        touchDrag(win, touch, toWindowPt(grid, 200, 320), toWindowPt(grid, 200, 80));
+        QVERIFY2(!rb->isVisible(), "Touch drag in Grid must not show rubber-band");
+        QVERIFY2(bridge.selectedCount() == 0, "Touch drag in Grid must not marquee-select items");
+        QVERIFY2(grid->property("contentY").toReal() > 60.0,
+                 qPrintable(QStringLiteral("Grid touch drag failed to scroll (contentY=%1)")
+                                .arg(grid->property("contentY").toReal())));
+
+        // 2. List View (vertical touch drag on blank row area)
+        bridge.setViewMode(1);
+        bridge.clearSelection();
+        QQuickItem* listView = findByName(viewport, QStringLiteral("filesListView"));
+        QVERIFY(listView != nullptr);
+        QVERIFY(waitUntil([&]() { return listView->property("contentHeight").toReal() > listView->height(); }, 3000));
+        listView->setProperty("contentY", 0.0);
+        QTest::qWait(80);
+        const qreal listBlankX = std::max<qreal>(120.0, listView->width() - 48.0);
+        touchDrag(win, touch, toWindowPt(listView, listBlankX, 300), toWindowPt(listView, listBlankX, 80));
+        QVERIFY2(!rb->isVisible(), "Touch drag in List must not show rubber-band");
+        QVERIFY2(bridge.selectedCount() == 0, "Touch drag in List must not marquee-select items");
+        QVERIFY2(listView->property("contentY").toReal() > 60.0,
+                 qPrintable(QStringLiteral("List touch drag failed to scroll (contentY=%1)")
+                                .arg(listView->property("contentY").toReal())));
+
+        // 3. Column View (vertical touch drag inside column 0 + horizontal touch drag across columns)
+        bridge.setViewMode(2);
+        bridge.clearSelection();
+        QTest::qWait(150);
+        QQuickItem* colList0 = findByName(viewport, QStringLiteral("columnListView_0"));
+        QVERIFY(colList0 != nullptr);
+        colList0->setProperty("contentY", 0.0);
+        QVERIFY2(colList0->property("contentHeight").toReal() > colList0->height(), "Column 0 must overflow vertically");
+        touchDrag(win, touch, toWindowPt(colList0, 140, 300), toWindowPt(colList0, 140, 80));
+        QVERIFY2(!rb->isVisible(), "Touch drag in Column list must not show rubber-band");
+        QVERIFY2(bridge.selectedCount() == 0, "Touch drag in Column list must not marquee-select items");
+        QVERIFY2(colList0->property("contentY").toReal() > 60.0,
+                 qPrintable(QStringLiteral("Column 0 touch drag failed to scroll vertically (contentY=%1)")
+                                .arg(colList0->property("contentY").toReal())));
+
+        // Horizontal overflow check in Column ScrollView (select TargetFolder so 2+ columns exist and narrow window)
+        bridge.selectColumnItem(0, 0);
+        bridge.setSidebarCollapsed(true);
+        win->resize(360, 520);
+        QTest::qWait(220);
+        QQuickItem* colFlick = nullptr;
+        for (QQuickItem* ch : viewport->findChildren<QQuickItem*>()) {
+            if (ch->inherits("QQuickFlickable") && !ch->inherits("QQuickListView") && !ch->inherits("QQuickGridView")
+                && ch->property("contentWidth").toReal() > ch->width() + 20.0) {
+                colFlick = ch;
+                break;
+            }
+        }
+        if (colFlick) {
+            colFlick->setProperty("contentX", 0.0);
+            touchDrag(win, touch, toWindowPt(colFlick, 240, 300), toWindowPt(colFlick, 40, 300));
+            QVERIFY2(colFlick->property("contentX").toReal() > 40.0,
+                     qPrintable(QStringLiteral("Column outer touch drag failed to scroll horizontally (contentX=%1)")
+                                    .arg(colFlick->property("contentX").toReal())));
+        }
+        win->resize(980, 620);
+        QTest::qWait(100);
+
+        // 4. Gallery View (horizontal touch drag in bottom filmstrip)
+        bridge.setViewMode(3);
+        bridge.clearSelection();
+        QQuickItem* strip = findByName(viewport, QStringLiteral("galleryStripList"));
+        QVERIFY(strip != nullptr);
+        QVERIFY(waitUntil([&]() { return strip->property("contentWidth").toReal() > strip->width(); }, 3000));
+        strip->setProperty("contentX", 0.0);
+        QTest::qWait(80);
+        touchDrag(win, touch, toWindowPt(strip, 360, 36), toWindowPt(strip, 80, 36));
+        QVERIFY2(!rb->isVisible(), "Touch drag in Gallery strip must not show rubber-band");
+        QVERIFY2(bridge.selectedCount() == 0, "Touch drag in Gallery strip must not marquee-select items");
+        QVERIFY2(strip->property("contentX").toReal() > 60.0,
+                 qPrintable(QStringLiteral("Gallery strip touch drag failed to scroll horizontally (contentX=%1)")
+                                .arg(strip->property("contentX").toReal())));
+
+        // 5. Touch tap (< dragThreshold) still selects an item cleanly
+        bridge.setViewMode(0);
+        bridge.clearSelection();
+        QTest::qWait(100);
+        grid->setProperty("contentY", 0.0);
+        QTest::qWait(50);
+        const QPoint itemCenter = toWindowPt(grid, 50, 48);
+        QTest::touchEvent(win, touch).press(0, itemCenter);
+        QTest::qWait(30);
+        QTest::touchEvent(win, touch).release(0, itemCenter);
+        QTest::qWait(60);
+        QVERIFY2(bridge.selectedCount() == 1,
+                 qPrintable(QStringLiteral("Touch tap on Grid item must select 1 item (got %1)")
+                                .arg(bridge.selectedCount())));
+
+        win->close();
     }
 
 private:

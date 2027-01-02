@@ -48,6 +48,12 @@ ScrollView {
             }
         }
 
+        TouchScrollHandler {
+            flickable: grid
+            viewportArea: gridScrollRoot.viewportArea
+            orientation: "vertical"
+        }
+
         MouseArea {
             id: gridBgMouse
             x: 0
@@ -56,17 +62,25 @@ ScrollView {
             height: Math.max(grid.height, grid.contentHeight)
             z: -1
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            preventStealing: true
+            preventStealing: false
             onPressed: function(mouse) {
+                if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                    mouse.accepted = false;
+                    return;
+                }
                 if (mouse.button === Qt.LeftButton) {
                     gridScrollRoot.viewportArea.beginRubberBand(gridBgMouse, mouse.x, mouse.y, mouse.modifiers);
                 }
             }
             onPositionChanged: function(mouse) {
-                gridScrollRoot.viewportArea.updateRubberBand(gridBgMouse, mouse.x, mouse.y);
+                if (mouse.source === Qt.MouseEventNotSynthesized) {
+                    gridScrollRoot.viewportArea.updateRubberBand(gridBgMouse, mouse.x, mouse.y);
+                }
             }
             onReleased: function(mouse) {
-                gridScrollRoot.viewportArea.endRubberBand(gridBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                if (mouse.source === Qt.MouseEventNotSynthesized) {
+                    gridScrollRoot.viewportArea.endRubberBand(gridBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                }
             }
             onCanceled: gridScrollRoot.viewportArea.cancelRubberBand()
             onWheel: function(wheel) {
@@ -235,7 +249,7 @@ ScrollView {
                 anchors.fill: parent
                 z: 5
                 hoverEnabled: true
-                preventStealing: true
+                preventStealing: false
                 enabled: !gridDelegate.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.ArrowCursor
@@ -246,6 +260,10 @@ ScrollView {
 
                 onPressed: function(mouse) {
                     gridScrollRoot.viewportArea.forceActiveFocus();
+                    if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                        wasMultiOnPress = false;
+                        return;
+                    }
                     wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
                     if (mouse.button === Qt.LeftButton) {
                         pressX = mouse.x;

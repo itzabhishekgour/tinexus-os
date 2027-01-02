@@ -225,6 +225,7 @@ Item {
 
         ListView {
             id: listView
+            objectName: "filesListView"
             width: parent.width
             keyNavigationEnabled: false
             interactive: false
@@ -244,6 +245,12 @@ Item {
                 }
             }
 
+            TouchScrollHandler {
+                flickable: listView
+                viewportArea: listRoot.viewportArea
+                orientation: "vertical"
+            }
+
             MouseArea {
                 id: listBgMouse
                 x: 0
@@ -252,17 +259,25 @@ Item {
                 height: Math.max(listView.height, listView.contentHeight)
                 z: -1
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                preventStealing: true
+                preventStealing: false
                 onPressed: function(mouse) {
+                    if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                        mouse.accepted = false;
+                        return;
+                    }
                     if (mouse.button === Qt.LeftButton) {
                         listRoot.viewportArea.beginRubberBand(listBgMouse, mouse.x, mouse.y, mouse.modifiers);
                     }
                 }
                 onPositionChanged: function(mouse) {
-                    listRoot.viewportArea.updateRubberBand(listBgMouse, mouse.x, mouse.y);
+                    if (mouse.source === Qt.MouseEventNotSynthesized) {
+                        listRoot.viewportArea.updateRubberBand(listBgMouse, mouse.x, mouse.y);
+                    }
                 }
                 onReleased: function(mouse) {
-                    listRoot.viewportArea.endRubberBand(listBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                    if (mouse.source === Qt.MouseEventNotSynthesized) {
+                        listRoot.viewportArea.endRubberBand(listBgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                    }
                 }
                 onCanceled: listRoot.viewportArea.cancelRubberBand()
                 onWheel: function(wheel) {
@@ -476,7 +491,7 @@ Item {
                     id: rowMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    preventStealing: true
+                    preventStealing: false
                     enabled: !listDelegate.pooled && !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.ArrowCursor
@@ -497,6 +512,10 @@ Item {
                         suppressNextClick = false;
                         marqueeArmed = false;
                         dragArmed = false;
+                        if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                            wasMultiOnPress = false;
+                            return;
+                        }
                         if (mouse.button === Qt.LeftButton) {
                             pressX = mouse.x;
                             pressY = mouse.y;
