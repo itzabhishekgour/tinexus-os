@@ -1241,7 +1241,9 @@ inline void sync_system_portal_theme(bool dark_mode) {
         std::filesystem::path colors_dir = qt5_dir / "colors";
         std::filesystem::create_directories(colors_dir, ec);
 
-        auto update_scheme_if_unmodified = [&](const std::filesystem::path& target, const std::string& body) {
+        auto update_scheme_if_unmodified = [&](const std::filesystem::path& target,
+                                               const std::string& current_body,
+                                               const std::string& earlier_shipped_body) {
             std::error_code st_ec;
             const auto st = std::filesystem::symlink_status(target, st_ec);
             const bool missing =
@@ -1258,13 +1260,18 @@ inline void sync_system_portal_theme(bool dark_mode) {
                 std::string existing;
                 existing.resize(static_cast<size_t>(sz));
                 in.read(existing.data(), static_cast<std::streamsize>(sz));
-                if ((!in.good() && !in.eof()) || existing != body) {
-                    // User-edited scheme (or unreadable) -> leave untouched in place.
+                if (!in.good() && !in.eof()) return;
+                existing.resize(static_cast<size_t>(in.gcount()));
+                if (existing == current_body) {
+                    return; // Already current.
+                }
+                if (existing != earlier_shipped_body) {
+                    // User-edited scheme -> leave untouched in place.
                     return;
                 }
-                return;
+                // Exact match to earlier Tinexus-shipped version -> upgrade atomically.
             }
-            (void)write_file_atomic_synced(target, body);
+            (void)write_file_atomic_synced(target, current_body);
         };
 
         auto update_qt5ct_conf = [&](const std::filesystem::path& ini,
@@ -1419,8 +1426,21 @@ inline void sync_system_portal_theme(bool dark_mode) {
             "disabled_colors=#ff9a978f, #ffeae8e2, #ffffffff, #ffdedcd5, #ff9a978f, #ffcfccc4, #ff9a978f, #ffffffff, #ff9a978f, #fff4f3ef, #fff4f3ef, #ffb8b5ad, #ff93b4ec, #ffffffff, #ff1860dc, #ff6350e2, #ffeae8e2, #ff9a978f, #ffffffff, #ff9a978f, #809a978f\n"
             "inactive_colors=#ff5e5c56, #ffeae8e2, #ffffffff, #ffdedcd5, #ff9a978f, #ffcfccc4, #ff5e5c56, #ffffffff, #ff5e5c56, #ffffffff, #fff4f3ef, #ffb8b5ad, #ff4e88eb, #ffffffff, #ff1860dc, #ff6350e2, #ffeae8e2, #ff5e5c56, #ffffffff, #ff5e5c56, #805e5c56\n";
 
-        update_scheme_if_unmodified(dark_scheme, kDarkSchemeBody);
-        update_scheme_if_unmodified(light_scheme, kLightSchemeBody);
+        // Earlier shipped qt5ct schemes from commit 6d46acc (blue/slate palette).
+        static const std::string kEarlierDarkSchemeBody =
+            "[ColorScheme]\n"
+            "active_colors=#fff0f4fc, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #fff0f4fc, #ffffffff, #fff0f4fc, #ff181b22, #ff1e222b, #ff0b0d11, #ff38bdf8, #ff0b111a, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #fff0f4fc, #80f0f4fc\n"
+            "disabled_colors=#ff7a8499, #ff20242d, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ff7a8499, #ffffffff, #ff7a8499, #ff161920, #ff1e222b, #ff0b0d11, #ff29526b, #ff7a8499, #ff56ccf2, #ff9b87f5, #ff20242d, #ffffffff, #ff262b36, #ff7a8499, #807a8499\n"
+            "inactive_colors=#ffe2e8f0, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ffe2e8f0, #ffffffff, #ffe2e8f0, #ff181b22, #ff1e222b, #ff0b0d11, #ff296e94, #ffe2e8f0, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #ffe2e8f0, #80e2e8f0\n";
+
+        static const std::string kEarlierLightSchemeBody =
+            "[ColorScheme]\n"
+            "active_colors=#ff111827, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff111827, #ffffffff, #ff111827, #ffffffff, #fff5f7fa, #ffb6becb, #ff0284c7, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff111827, #ffffffff, #ff111827, #80111827\n"
+            "disabled_colors=#ff9ca3af, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff9ca3af, #ffffffff, #ff9ca3af, #fff5f7fa, #fff5f7fa, #ffb6becb, #ff93c5fd, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff9ca3af, #ffffffff, #ff9ca3af, #809ca3af\n"
+            "inactive_colors=#ff1f2937, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff1f2937, #ffffffff, #ff1f2937, #ffffffff, #fff5f7fa, #ffb6becb, #ff38bdf8, #ff0b111a, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff1f2937, #ffffffff, #ff1f2937, #801f2937\n";
+
+        update_scheme_if_unmodified(dark_scheme, kDarkSchemeBody, kEarlierDarkSchemeBody);
+        update_scheme_if_unmodified(light_scheme, kLightSchemeBody, kEarlierLightSchemeBody);
 
         const std::string active_scheme = (dark_mode ? dark_scheme : light_scheme).string();
         const std::string icon_theme = dark_mode ? "Papirus-Dark" : "Papirus";

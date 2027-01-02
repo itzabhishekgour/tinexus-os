@@ -70,6 +70,25 @@ int main() {
     require(read_all(qt5_conf).find("icon_theme=Papirus\n") != std::string::npos,
             "light switch should update icon_theme");
 
+    // Case 2b: Earlier shipped (6d46acc) TinexusDark/Light schemes -> upgraded to current shipped versions
+    const std::string current_dark = read_all(dark_scheme);
+    const std::string current_light = read_all(light_scheme);
+    const std::string earlier_dark =
+        "[ColorScheme]\n"
+        "active_colors=#fff0f4fc, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #fff0f4fc, #ffffffff, #fff0f4fc, #ff181b22, #ff1e222b, #ff0b0d11, #ff38bdf8, #ff0b111a, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #fff0f4fc, #80f0f4fc\n"
+        "disabled_colors=#ff7a8499, #ff20242d, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ff7a8499, #ffffffff, #ff7a8499, #ff161920, #ff1e222b, #ff0b0d11, #ff29526b, #ff7a8499, #ff56ccf2, #ff9b87f5, #ff20242d, #ffffffff, #ff262b36, #ff7a8499, #807a8499\n"
+        "inactive_colors=#ffe2e8f0, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ffe2e8f0, #ffffffff, #ffe2e8f0, #ff181b22, #ff1e222b, #ff0b0d11, #ff296e94, #ffe2e8f0, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #ffe2e8f0, #80e2e8f0\n";
+    const std::string earlier_light =
+        "[ColorScheme]\n"
+        "active_colors=#ff111827, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff111827, #ffffffff, #ff111827, #ffffffff, #fff5f7fa, #ffb6becb, #ff0284c7, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff111827, #ffffffff, #ff111827, #80111827\n"
+        "disabled_colors=#ff9ca3af, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff9ca3af, #ffffffff, #ff9ca3af, #fff5f7fa, #fff5f7fa, #ffb6becb, #ff93c5fd, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff9ca3af, #ffffffff, #ff9ca3af, #809ca3af\n"
+        "inactive_colors=#ff1f2937, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff1f2937, #ffffffff, #ff1f2937, #ffffffff, #fff5f7fa, #ffb6becb, #ff38bdf8, #ff0b111a, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff1f2937, #ffffffff, #ff1f2937, #801f2937\n";
+    write_all(dark_scheme, earlier_dark);
+    write_all(light_scheme, earlier_light);
+    sync_system_portal_theme(true);
+    require(read_all(dark_scheme) == current_dark, "earlier shipped TinexusDark.conf should upgrade to current");
+    require(read_all(light_scheme) == current_light, "earlier shipped TinexusLight.conf should upgrade to current");
+
     // Case 3: User-edited TinexusDark.conf & TinexusLight.conf -> preserved verbatim
     const std::string custom_dark = "[ColorScheme]\n# my dark tweak\nactive_colors=#ff000000\n";
     const std::string custom_light = "[ColorScheme]\n# my light tweak\nactive_colors=#ffffffff\n";
