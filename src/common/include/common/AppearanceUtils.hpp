@@ -447,6 +447,249 @@ inline AppearanceState load_appearance_settings() {
     return st;
 }
 
+enum class Gtk3CssMigrationResult {
+    None,
+    DeletedExactMatch,
+    BackedUp,
+    SkippedBackupExists,
+    Error
+};
+
+inline bool is_known_tinexus_gtk3_css(std::string_view content) {
+    // Exact contents of every Tinexus-shipped data/gtk/gtk-3.0/*.css blob
+    // (bfd2743: gtk.css/gtk-dark.css, 4f323f2: gtk-light.css).
+    static constexpr std::string_view kKnownDark = R"txcss(/* Tinexus OS — GTK3 CSD Window Controls
+ * Matches src/comp/window/decoration_assets.cpp & src/common/qml/WindowControls.qml
+ * Order (left -> right): Maximize (#FACC15), Minimize (#4ADE80), Close (#F87171)
+ * Dimensions: 24x20 logical box, 4px gap (margin: 0 2px), backdrop opacity: 0.48
+ */
+
+headerbar button.titlebutton,
+.titlebar button.titlebutton {
+    min-width: 24px;
+    min-height: 20px;
+    padding: 0;
+    margin: 0 2px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 24px 20px;
+    color: transparent;
+    transition: opacity 160ms ease-out;
+}
+
+headerbar button.titlebutton:hover,
+.titlebar button.titlebutton:hover,
+headerbar button.titlebutton:active,
+.titlebar button.titlebutton:active,
+headerbar button.titlebutton:focus,
+.titlebar button.titlebutton:focus,
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop {
+    border: none;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+}
+
+headerbar button.titlebutton image,
+.titlebar button.titlebutton image {
+    opacity: 0;
+    -gtk-icon-shadow: none;
+}
+
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop {
+    opacity: 0.48;
+}
+
+/* Maximize / Restore — Warm Yellow rect -> hollow square on hover */
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize {
+    background-image: url("assets/maximize.svg");
+}
+headerbar button.titlebutton.maximize:hover,
+.titlebar button.titlebutton.maximize:hover {
+    background-image: url("assets/maximize-hover.svg");
+}
+headerbar button.titlebutton.maximize:active,
+.titlebar button.titlebutton.maximize:active {
+    background-image: url("assets/maximize-active.svg");
+}
+
+/* Minimize — Warm Green downward triangle -> minus bar on hover */
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize {
+    background-image: url("assets/minimize.svg");
+}
+headerbar button.titlebutton.minimize:hover,
+.titlebar button.titlebutton.minimize:hover {
+    background-image: url("assets/minimize-hover.svg");
+}
+headerbar button.titlebutton.minimize:active,
+.titlebar button.titlebutton.minimize:active {
+    background-image: url("assets/minimize-active.svg");
+}
+
+/* Close — Warm Red solid circle -> crisp X on hover */
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close {
+    background-image: url("assets/close.svg");
+}
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover {
+    background-image: url("assets/close-hover.svg");
+}
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active {
+    background-image: url("assets/close-active.svg");
+}
+)txcss";
+    static constexpr std::string_view kKnownLight = R"txcss(/* Tinexus OS — GTK3 CSD Window Controls (Daylight / Light Mode)
+ * Matches src/comp/window/decoration_manager.cpp & src/common/qml/WindowControls.qml
+ * Order (left -> right): Maximize (#D97706), Minimize (#15803D), Close (#DC2626)
+ * Dimensions: 24x20 logical box, 4px gap (margin: 0 2px), backdrop opacity: 0.48
+ */
+
+headerbar button.titlebutton,
+.titlebar button.titlebutton {
+    min-width: 24px;
+    min-height: 20px;
+    padding: 0;
+    margin: 0 2px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 24px 20px;
+    color: transparent;
+    transition: opacity 160ms ease-out;
+}
+
+headerbar button.titlebutton:hover,
+.titlebar button.titlebutton:hover,
+headerbar button.titlebutton:active,
+.titlebar button.titlebutton:active,
+headerbar button.titlebutton:focus,
+.titlebar button.titlebutton:focus,
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop {
+    border: none;
+    box-shadow: none;
+    outline: none;
+    background-color: transparent;
+}
+
+headerbar button.titlebutton image,
+.titlebar button.titlebutton image {
+    opacity: 0;
+    -gtk-icon-shadow: none;
+}
+
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop {
+    opacity: 0.48;
+}
+
+/* Maximize / Restore — Daylight Amber rect -> hollow square on hover */
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize {
+    background-image: url("assets/maximize-light.svg");
+}
+headerbar button.titlebutton.maximize:hover,
+.titlebar button.titlebutton.maximize:hover {
+    background-image: url("assets/maximize-hover-light.svg");
+}
+headerbar button.titlebutton.maximize:active,
+.titlebar button.titlebutton.maximize:active {
+    background-image: url("assets/maximize-active-light.svg");
+}
+
+/* Minimize — Daylight Green downward triangle -> minus bar on hover */
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize {
+    background-image: url("assets/minimize-light.svg");
+}
+headerbar button.titlebutton.minimize:hover,
+.titlebar button.titlebutton.minimize:hover {
+    background-image: url("assets/minimize-hover-light.svg");
+}
+headerbar button.titlebutton.minimize:active,
+.titlebar button.titlebutton.minimize:active {
+    background-image: url("assets/minimize-active-light.svg");
+}
+
+/* Close — Daylight Red solid circle -> crisp X on hover */
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close {
+    background-image: url("assets/close-light.svg");
+}
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover {
+    background-image: url("assets/close-hover-light.svg");
+}
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active {
+    background-image: url("assets/close-active-light.svg");
+}
+)txcss";
+    return content == kKnownDark || content == kKnownLight;
+}
+
+inline Gtk3CssMigrationResult migrate_legacy_gtk3_user_css(const std::filesystem::path& css) {
+    std::error_code ec;
+    const auto st = std::filesystem::symlink_status(css, ec);
+    if ((!ec && st.type() == std::filesystem::file_type::not_found) ||
+        ec == std::errc::no_such_file_or_directory) {
+        return Gtk3CssMigrationResult::None;
+    }
+    if (ec) {
+        return Gtk3CssMigrationResult::Error;
+    }
+
+    constexpr std::uintmax_t kMaxKnownCssBytes = 65536;
+    if (std::filesystem::is_regular_file(st)) {
+        std::error_code sz_ec;
+        const auto sz = std::filesystem::file_size(css, sz_ec);
+        if (!sz_ec && sz <= kMaxKnownCssBytes) {
+            std::ifstream in(css, std::ios::binary);
+            if (in.is_open()) {
+                std::string content;
+                content.resize(static_cast<size_t>(sz));
+                in.read(content.data(), static_cast<std::streamsize>(sz));
+                if (in.good() || in.eof()) {
+                    content.resize(static_cast<size_t>(in.gcount()));
+                    if (is_known_tinexus_gtk3_css(content)) {
+                        std::filesystem::remove(css, ec);
+                        return ec ? Gtk3CssMigrationResult::Error
+                                  : Gtk3CssMigrationResult::DeletedExactMatch;
+                    }
+                }
+            }
+        }
+    }
+
+    const std::filesystem::path backup = css.parent_path() / "gtk.css.tinexus-backup";
+    std::error_code bkp_ec;
+    const auto bkp_st = std::filesystem::symlink_status(backup, bkp_ec);
+    const bool backup_missing =
+        (!bkp_ec && bkp_st.type() == std::filesystem::file_type::not_found) ||
+        (bkp_ec == std::errc::no_such_file_or_directory);
+    if (!backup_missing) {
+        // Never overwrite an existing gtk.css.tinexus-backup (leave both untouched).
+        return Gtk3CssMigrationResult::SkippedBackupExists;
+    }
+    std::filesystem::rename(css, backup, ec);
+    return ec ? Gtk3CssMigrationResult::Error : Gtk3CssMigrationResult::BackedUp;
+}
+
 // Synchronize XDG Desktop Portal (color-scheme via GSettings) & GTK3/GTK4 settings atomically
 // without invoking a shell, so Firefox and third-party GTK/Qt applications flip Dark <-> Light live.
 inline void sync_system_portal_theme(bool dark_mode) {
@@ -513,15 +756,9 @@ inline void sync_system_portal_theme(bool dark_mode) {
         }
         const std::filesystem::path css = dir / "gtk.css";
         if (std::string_view(gtk_dir) == "gtk-3.0" && has_tinexus_gtk3_themes) {
-            // Remove only Tinexus-generated user gtk.css so GTK3 theme switching (Tinexus-Dark <->
-            // Tinexus-Light) reloads window-control SVGs live in running Chrome/Chromium/GTK3 apps.
-            std::ifstream check(css);
-            std::string first_line;
-            if (check.is_open() && std::getline(check, first_line) &&
-                first_line.rfind("/* Tinexus OS — GTK3 CSD Window Controls", 0) == 0) {
-                check.close();
-                std::filesystem::remove(css, ec);
-            }
+            // Delete user gtk.css only if its whole content exactly matches a Tinexus-shipped
+            // version; otherwise rename to gtk.css.tinexus-backup (never overwriting an existing backup).
+            (void)migrate_legacy_gtk3_user_css(css);
             continue;
         }
         // Fallback for GTK4 (and GTK3 when Tinexus themes are not installed): swap user gtk.css atomically.

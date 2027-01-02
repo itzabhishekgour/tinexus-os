@@ -1832,6 +1832,18 @@ if(Python3_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki052_rootfs_shim.py)
     add_test(NAME unit_test_apt_suite_required
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_apt_suite_required.py)
+    add_executable(unit_test_gtk3_css_migration
+        unit/test_gtk3_css_migration.cpp
+    )
+    target_link_libraries(unit_test_gtk3_css_migration PRIVATE
+        tinexus_common
+        tinexus_warnings
+        tinexus_sanitizers
+    )
+    target_compile_definitions(unit_test_gtk3_css_migration PRIVATE
+        TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    add_test(NAME unit_test_gtk3_css_migration COMMAND unit_test_gtk3_css_migration)
     add_test(NAME unit_test_calamares_branding
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_calamares_branding.py)
     set_tests_properties(unit_test_calamares_branding PROPERTIES SKIP_RETURN_CODE 77)
