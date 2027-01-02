@@ -842,11 +842,15 @@ EOF_SYSFF
     fi
     success "Verified libtinexus_common.so.0 is present in rootfs."
 
-    # Strict check: Confirm ldconfig cache inside rootfs resolves libtinexus_common.so.0
+    # Strict check: Confirm ldconfig cache inside rootfs resolves libtinexus_common.so.0.
+    # Capture output first so grep -q cannot close the pipe early and trigger SIGPIPE (141) under pipefail.
     info "Verifying ld.so.cache registration in rootfs chroot..."
-    chroot "$ROOTFS_DIR" env -i \
+    local ldconfig_cache_out
+    ldconfig_cache_out="$(chroot "$ROOTFS_DIR" env -i \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        ldconfig -p | grep -q "libtinexus_common.so.0" || fatal "CRITICAL ERROR: libtinexus_common.so.0 missing from ldconfig cache!"
+        ldconfig -p)" || fatal "CRITICAL ERROR: ldconfig -p failed inside rootfs chroot!"
+    grep -F "libtinexus_common.so.0" <<< "$ldconfig_cache_out" >/dev/null \
+        || fatal "CRITICAL ERROR: libtinexus_common.so.0 missing from ldconfig cache!"
     success "Verified libtinexus_common.so.0 is registered in ld.so.cache."
 
     # Strict check: Verify Qt6 Wayland layer-shell plugin is installed
