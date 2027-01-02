@@ -690,7 +690,8 @@ done
 cp -f /mnt/rootfs/usr/lib/grub/i386-pc/boot_hybrid.img "$GRUB_STAGING/boot_hybrid.img"
 
 ESP_IMG="$GRUB_STAGING/esp.img"
-dd if=/dev/zero of=/mnt/rootfs/tmp/esp_update.img bs=1M count=32 status=none
+# Keep ESP at 16 MiB (32768 x 512-byte sectors) so El Torito's 16-bit Ldsiz never overflows to 0 (KI-054).
+dd if=/dev/zero of=/mnt/rootfs/tmp/esp_update.img bs=1M count=16 status=none
 chroot /mnt/rootfs /usr/sbin/mkfs.vfat -n "TINEXUS_EFI" /tmp/esp_update.img >/dev/null
 mv -f /mnt/rootfs/tmp/esp_update.img "$ESP_IMG"
 mkdir -p "$GRUB_STAGING/esp_mnt"
