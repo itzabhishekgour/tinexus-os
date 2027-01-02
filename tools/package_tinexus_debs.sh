@@ -355,12 +355,19 @@ if [ "$1" = "configure" ] || [ "$1" = "triggered" ]; then
        && grep -Fq 'exec /usr/bin/bwrap.real "$@"' /usr/bin/bwrap; then
         dpkg-divert --local --no-rename --remove /usr/bin/bwrap && mv -f /usr/bin/bwrap.real /usr/bin/bwrap
     fi
-    # Ensure /etc/os-release stays branded as Tinexus across base-files upgrades
+    # Ensure /etc/os-release and /etc/lsb-release stay branded as Tinexus across base-files upgrades,
+    # using relative symlinks so host-side os-prober resolves the mounted target partition (KI-063, KI-101).
     if [ -f /usr/lib/tinexus-os-release ] && command -v dpkg-divert >/dev/null 2>&1; then
         if ! dpkg-divert --list /etc/os-release 2>/dev/null | grep -Fq 'to /etc/os-release.distrib'; then
             dpkg-divert --local --rename --divert /etc/os-release.distrib --add /etc/os-release
         fi
-        ln -sf /usr/lib/tinexus-os-release /etc/os-release
+        ln -sf ../usr/lib/tinexus-os-release /etc/os-release
+    fi
+    if [ -f /usr/lib/tinexus-lsb-release ] && command -v dpkg-divert >/dev/null 2>&1; then
+        if ! dpkg-divert --list /etc/lsb-release 2>/dev/null | grep -Fq 'to /etc/lsb-release.distrib'; then
+            dpkg-divert --local --rename --divert /etc/lsb-release.distrib --add /etc/lsb-release
+        fi
+        ln -sf ../usr/lib/tinexus-lsb-release /etc/lsb-release
     fi
     # Ensure QML_XHR_ALLOW_FILE_READ=1 reaches ONLY sddm-greeter-qt6 regardless of
     # whether SDDM forwards GreeterEnvironment on Wayland (also runs on dpkg trigger
@@ -412,19 +419,25 @@ cat << 'EOF_POSTRM' > "$CORE_DIR/DEBIAN/postrm"
 #!/bin/sh
 set -e
 FIRST_TINEXUS_OS_RELEASE_VER="0.1.0+20261226.652.gbaa5352"
+FIRST_TINEXUS_LSB_RELEASE_VER="0.1.0+20270102.1129"
 FIRST_SDDM_PKG_VER="0.1.0+20261226.658"
 LAST_NO_SDDM_WRAPPER_VER="0.1.0+20261228.822.g51d330b"
 restore_os_release=0
+restore_lsb_release=0
 restore_sddm_greeter=0
 preserve_sddm_fallback=0
 case "$1" in
     remove|purge)
         restore_os_release=1
+        restore_lsb_release=1
         restore_sddm_greeter=1
         ;;
     upgrade)
         if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$FIRST_TINEXUS_OS_RELEASE_VER"; then
             restore_os_release=1
+        fi
+        if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$FIRST_TINEXUS_LSB_RELEASE_VER"; then
+            restore_lsb_release=1
         fi
         if [ -n "${2:-}" ] && dpkg --compare-versions "$2" le "$LAST_NO_SDDM_WRAPPER_VER"; then
             restore_sddm_greeter=1
@@ -470,6 +483,13 @@ if [ "$restore_os_release" -eq 1 ]; then
         ln -sf ../usr/lib/os-release /etc/os-release
     fi
 fi
+if [ "$restore_lsb_release" -eq 1 ]; then
+    if command -v dpkg-divert >/dev/null 2>&1 \
+       && dpkg-divert --list /etc/lsb-release 2>/dev/null | grep -Fq 'to /etc/lsb-release.distrib'; then
+        rm -f /etc/lsb-release
+        dpkg-divert --local --rename --remove /etc/lsb-release
+    fi
+fi
 if [ "$restore_sddm_greeter" -eq 1 ]; then
     if command -v dpkg-divert >/dev/null 2>&1 \
        && dpkg-divert --list /usr/bin/sddm-greeter-qt6 2>/dev/null | grep -Fq 'to /usr/bin/sddm-greeter-qt6.distrib'; then
@@ -496,6 +516,14 @@ if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
         -e "s|^PRETTY_NAME=\"[^\"]*\"|PRETTY_NAME=\"Tinexus OS ${DEFAULT_VERSION} (Aura)\"|" \
         "$PROJECT_DIR/data/branding/tinexus-os-release" > "$CORE_DIR/usr/lib/tinexus-os-release"
     chmod 0644 "$CORE_DIR/usr/lib/tinexus-os-release"
+fi
+if [ -f "$PROJECT_DIR/data/branding/tinexus-lsb-release" ]; then
+    mkdir -p "$CORE_DIR/usr/lib"
+    sed -E \
+        -e "s|^DISTRIB_RELEASE=.*|DISTRIB_RELEASE=${DEFAULT_VERSION}|" \
+        -e "s|^DISTRIB_DESCRIPTION=.*|DISTRIB_DESCRIPTION=\"Tinexus OS ${DEFAULT_VERSION} (Aura)\"|" \
+        "$PROJECT_DIR/data/branding/tinexus-lsb-release" > "$CORE_DIR/usr/lib/tinexus-lsb-release"
+    chmod 0644 "$CORE_DIR/usr/lib/tinexus-lsb-release"
 fi
 
 # Stage SDDM Wayland greeter defaults (system conf.d, NOT an /etc conffile) and theme

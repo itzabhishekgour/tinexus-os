@@ -913,7 +913,8 @@ EOF_SYSFF
     echo "tinexus ALL=(ALL) NOPASSWD:ALL" > "$ROOTFS_DIR/etc/sudoers.d/tinexus-live"
     chmod 0440 "$ROOTFS_DIR/etc/sudoers.d/tinexus-live"
 
-    # System identification & Hostname (separate from base-files' /usr/lib/os-release)
+    # System identification & Hostname (separate from base-files' /usr/lib/os-release and /etc/lsb-release)
+    # Relative symlinks keep host-side os-prober resolving the mounted target partition (KI-063, KI-101).
     if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
         mkdir -p "$ROOTFS_DIR/usr/lib"
         cp -f "$PROJECT_DIR/data/branding/tinexus-os-release" "$ROOTFS_DIR/usr/lib/tinexus-os-release"
@@ -923,7 +924,19 @@ EOF_SYSFF
                 if ! dpkg-divert --list /etc/os-release 2>/dev/null | grep -Fq "to /etc/os-release.distrib"; then
                     dpkg-divert --local --rename --divert /etc/os-release.distrib --add /etc/os-release
                 fi
-                ln -sf /usr/lib/tinexus-os-release /etc/os-release
+                ln -sf ../usr/lib/tinexus-os-release /etc/os-release
+            '
+    fi
+    if [ -f "$PROJECT_DIR/data/branding/tinexus-lsb-release" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/lib"
+        cp -f "$PROJECT_DIR/data/branding/tinexus-lsb-release" "$ROOTFS_DIR/usr/lib/tinexus-lsb-release"
+        chmod 0644 "$ROOTFS_DIR/usr/lib/tinexus-lsb-release"
+        chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            /bin/sh -c '
+                if ! dpkg-divert --list /etc/lsb-release 2>/dev/null | grep -Fq "to /etc/lsb-release.distrib"; then
+                    dpkg-divert --local --rename --divert /etc/lsb-release.distrib --add /etc/lsb-release
+                fi
+                ln -sf ../usr/lib/tinexus-lsb-release /etc/lsb-release
             '
     fi
 

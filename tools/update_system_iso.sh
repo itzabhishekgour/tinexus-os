@@ -285,7 +285,7 @@ for uhome in /mnt/rootfs/root /mnt/rootfs/home/tinexus; do
 done
 [ -d /mnt/rootfs/home/tinexus ] && chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 
-# Sync branding (/usr/lib/tinexus-os-release + diverted /etc/os-release), /etc/tinexus-release, Calamares grubcfg, and compositor unit
+# Sync branding (/usr/lib/tinexus-{os,lsb}-release + diverted /etc/{os,lsb}-release), /etc/tinexus-release, Calamares grubcfg, and compositor unit
 if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
     mkdir -p /mnt/rootfs/usr/lib
     tr -d '\r' < "$PROJECT_DIR/data/branding/tinexus-os-release" > /mnt/rootfs/usr/lib/tinexus-os-release
@@ -295,7 +295,19 @@ if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
             if ! dpkg-divert --list /etc/os-release 2>/dev/null | grep -Fq "to /etc/os-release.distrib"; then
                 dpkg-divert --local --rename --divert /etc/os-release.distrib --add /etc/os-release
             fi
-            ln -sf /usr/lib/tinexus-os-release /etc/os-release
+            ln -sf ../usr/lib/tinexus-os-release /etc/os-release
+        '
+fi
+if [ -f "$PROJECT_DIR/data/branding/tinexus-lsb-release" ]; then
+    mkdir -p /mnt/rootfs/usr/lib
+    tr -d '\r' < "$PROJECT_DIR/data/branding/tinexus-lsb-release" > /mnt/rootfs/usr/lib/tinexus-lsb-release
+    chmod 0644 /mnt/rootfs/usr/lib/tinexus-lsb-release
+    chroot /mnt/rootfs env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        /bin/sh -c '
+            if ! dpkg-divert --list /etc/lsb-release 2>/dev/null | grep -Fq "to /etc/lsb-release.distrib"; then
+                dpkg-divert --local --rename --divert /etc/lsb-release.distrib --add /etc/lsb-release
+            fi
+            ln -sf ../usr/lib/tinexus-lsb-release /etc/lsb-release
         '
 fi
 

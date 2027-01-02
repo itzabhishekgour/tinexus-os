@@ -27,8 +27,8 @@ def main() -> int:
         script = (repo / "tools" / script_name).read_text(encoding="utf-8")
         if "dpkg-divert --local --rename --divert /etc/os-release.distrib --add /etc/os-release" not in script:
             errors.append(f"{script_name} missing /etc/os-release dpkg-divert setup")
-        if "ln -sf /usr/lib/tinexus-os-release /etc/os-release" not in script:
-            errors.append(f"{script_name} missing /etc/os-release symlink to /usr/lib/tinexus-os-release")
+        if "ln -sf ../usr/lib/tinexus-os-release /etc/os-release" not in script:
+            errors.append(f"{script_name} missing relative /etc/os-release symlink to ../usr/lib/tinexus-os-release")
 
     # Isolated dpkg-divert simulation (never touches host /etc or /var/lib/dpkg)
     if shutil.which("dpkg-divert"):

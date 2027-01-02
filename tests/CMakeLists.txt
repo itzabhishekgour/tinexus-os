@@ -1925,6 +1925,8 @@ if(Python3_FOUND)
     set_tests_properties(unit_test_calamares_branding PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME unit_test_ki094_udev_probe
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki094_udev_probe.py)
+    add_test(NAME unit_test_ki101_lsb_os_release
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki101_lsb_os_release.py)
     set_tests_properties(integration_test_comp_focus_popups PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
         SKIP_RETURN_CODE 77
