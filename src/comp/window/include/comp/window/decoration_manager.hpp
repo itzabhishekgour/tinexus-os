@@ -137,8 +137,11 @@ public:
     void set_theme(const DecorationTheme& theme);
     void load_theme(const std::string& path = "");
 
-    // Policy check: true for native Tinexus apps or CSD-preferring external apps (Firefox, Chromium)
+    // Policy check: true for native first-party Tinexus apps (always CSD).
     static bool is_native_csd_app(const char* app_id) noexcept;
+    // Policy check: true for external browsers that default to CSD unless they
+    // explicitly request SERVER_SIDE via zxdg_toplevel_decoration_v1.
+    static bool is_default_csd_browser(const char* app_id) noexcept;
 
     // Decoration negotiation queries
     [[nodiscard]] bool client_wants_csd(struct wlr_xdg_toplevel* toplevel) const;

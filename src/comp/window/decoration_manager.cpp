@@ -863,25 +863,24 @@ bool TinexusDecorationManager::is_native_csd_app(const char* app_id) noexcept {
     }
     std::string_view id(app_id);
 
-    // 1. Native Tinexus shell and UI components (Qt6 / txui client-side decoration)
-    if (id.starts_with("tinexus-") ||
-        id.starts_with(tinexus::common::dbus::app_id::Prefix) ||
-        id.starts_with("txui-") ||
-        id == "lock" ||
-        id == "launcher") {
-        return true;
-    }
+    // Native Tinexus shell and UI components (Qt6 client-side decoration)
+    return id.starts_with("tinexus-") ||
+           id.starts_with(tinexus::common::dbus::app_id::Prefix) ||
+           id.starts_with("txui-") ||
+           id == "lock" ||
+           id == "launcher";
+}
 
-    // 2. Known external apps that reliably self-decorate (CSD) under Wayland
-    if (id == "firefox" ||
-        id == "org.mozilla.firefox" ||
-        id == "chromium" ||
-        id == "chromium-browser" ||
-        id == "google-chrome") {
-        return true;
+bool TinexusDecorationManager::is_default_csd_browser(const char* app_id) noexcept {
+    if (!app_id || *app_id == '\0') {
+        return false;
     }
-
-    return false;
+    std::string_view id(app_id);
+    return id == "firefox" ||
+           id == "org.mozilla.firefox" ||
+           id == "chromium" ||
+           id == "chromium-browser" ||
+           id == "google-chrome";
 }
 
 bool TinexusDecorationManager::client_wants_csd(struct wlr_xdg_toplevel* toplevel) const {
@@ -1259,6 +1258,14 @@ enum wlr_xdg_toplevel_decoration_v1_mode TinexusDecorationManager::resolve_decor
         return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
     }
     if (decoration->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE) {
+        return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+    }
+    if (decoration->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) {
+        return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+    }
+    if (is_default_csd_browser(app_id)) {
+        // Browsers default to CSD when expressing no preference, but explicit
+        // SERVER_SIDE requests (system title bar enabled) are honored above.
         return WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
     }
     // Never pass WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE (asserted in wlroots 0.19)

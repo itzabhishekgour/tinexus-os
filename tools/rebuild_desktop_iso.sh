@@ -158,84 +158,9 @@ else
     warn "Firefox binary not found in rootfs, proceeding with desktop build."
 fi
 
-# ── 7. Configure Firefox Profile with Single-Frame Tinexus SSD & Dark Theme ────
-info "Configuring Firefox Wayland profile and Tinexus single-frame SSD userChrome..."
-FF_PROFILE="/mnt/rootfs/etc/skel/.mozilla/firefox/tinexus.default"
-mkdir -p "$FF_PROFILE/chrome"
-
-cat > "$FF_PROFILE/user.js" << 'EOF_USERJS'
-user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
-user_pref("gfx.webrender.enabled", true);
-user_pref("media.ffmpeg.vaapi.enabled", true);
-user_pref("browser.uidensity", 1);
-user_pref("browser.theme.toolbar-theme", 2);
-user_pref("browser.theme.content-theme", 2);
-user_pref("extensions.activeThemeID", "default-theme@mozilla.org");
-user_pref("browser.tabs.inTitlebar", 1);
-user_pref("browser.tabs.drawInTitlebar", true);
-user_pref("datareporting.healthreport.uploadEnabled", false);
-user_pref("datareporting.policy.dataSubmissionEnabled", false);
-EOF_USERJS
-
-cat > "$FF_PROFILE/chrome/userChrome.css" << 'EOF_CHROME'
-@namespace url("http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul");
-
-/* When running under Tinexus Compositor SSD (Server-Side Decorations),
-   hide Firefox's internal CSD window control buttons so exactly ONE outer frame remains. */
-.titlebar-buttonbox-container,
-.titlebar-buttonbox,
-.titlebar-button {
-    display: none !important;
-}
-
-#TabsToolbar {
-    margin-left: 0 !important;
-    padding-left: 0 !important;
-}
-#TabsToolbar .tabbrowser-tab { min-height: 28px !important; }
-#navigator-toolbox { padding-top: 0 !important; }
-EOF_CHROME
-
-cat > "/mnt/rootfs/etc/skel/.mozilla/firefox/profiles.ini" << 'EOF_PROFILES'
-[Profile0]
-Name=tinexus
-IsRelative=1
-Path=tinexus.default
-Default=1
-
-[General]
-StartWithLastProfile=1
-Version=2
-EOF_PROFILES
-
-cat > "/mnt/rootfs/etc/skel/.mozilla/firefox/installs.ini" << 'EOF_INSTALLS'
-[Install]
-Default=tinexus.default
-Locked=1
-EOF_INSTALLS
-
-# System-wide Firefox preferences (follow XDG portal color-scheme dynamically)
-mkdir -p /mnt/rootfs/etc/firefox /mnt/rootfs/usr/lib/firefox/browser/defaults/preferences
-cat > /mnt/rootfs/etc/firefox/firefox.js << 'EOF_SYSFF'
-pref("browser.theme.toolbar-theme", 2);
-pref("browser.theme.content-theme", 2);
-pref("extensions.activeThemeID", "default-theme@mozilla.org");
-pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
-EOF_SYSFF
-cp -f /mnt/rootfs/etc/firefox/firefox.js /mnt/rootfs/usr/lib/firefox/browser/defaults/preferences/syspref.js 2>/dev/null || true
-
-# Stage into /root/.mozilla and /home/*/.mozilla for live session
-mkdir -p /mnt/rootfs/root/.mozilla
-cp -r /mnt/rootfs/etc/skel/.mozilla/* /mnt/rootfs/root/.mozilla/ 2>/dev/null || true
-if [ -d /mnt/rootfs/home/tinexus ]; then
-    mkdir -p /mnt/rootfs/home/tinexus/.mozilla
-    cp -r /mnt/rootfs/etc/skel/.mozilla/* /mnt/rootfs/home/tinexus/.mozilla/ 2>/dev/null || true
-    chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.mozilla 2>/dev/null || true
-fi
-
-# Firefox 162+ connects to native Wayland automatically when WAYLAND_DISPLAY is set;
-# do not overwrite /usr/share/applications/firefox.desktop (owned by firefox).
-success "Firefox profile and dark theme staged."
+# Keep Firefox unmodified (no /etc/skel/.mozilla profile, no userChrome.css, no syspref).
+# Native Firefox 162+ uses Wayland, follows portal color-scheme, and inherits
+# maximize/minimize/close from 99_tinexus.gschema.override automatically.
 
 # ── Configure Foot Terminal (Dark Theme & JellyFluid/Wayland Aesthetics) ─────
 info "Configuring Foot terminal dark palette and decorations..."

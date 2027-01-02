@@ -1231,7 +1231,8 @@ inline void sync_system_portal_theme(bool dark_mode) {
     spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "color-scheme", color_scheme);
     spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme);
     spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme_name);
-    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.wm.preferences", "button-layout", decoration_layout);
+    // Do NOT force org.gnome.desktop.wm.preferences button-layout here; the system default
+    // comes from 99_tinexus.gschema.override so user-chosen layouts are never overwritten.
 
     // Synchronize qt5ct color scheme & config atomically so Qt5 apps (e.g. VLC) follow Dark <-> Light mode
     // without overwriting user-edited schemes, unowned keys, comments, or other sections.

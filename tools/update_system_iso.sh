@@ -618,21 +618,6 @@ chooser_type=dmenu
 chooser_cmd=/usr/bin/tinexus-screencast-chooser
 EOF_PORTAL_WLR
 chmod 0644 /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr/config
-# Allow Firefox to follow live XDG Portal color-scheme (Dark <-> Light)
-mkdir -p /mnt/rootfs/etc/firefox /mnt/rootfs/usr/lib/firefox/browser/defaults/preferences
-cat > /mnt/rootfs/etc/firefox/firefox.js << 'EOF_SYSFF'
-pref("browser.theme.toolbar-theme", 2);
-pref("browser.theme.content-theme", 2);
-pref("extensions.activeThemeID", "default-theme@mozilla.org");
-pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
-EOF_SYSFF
-cp -f /mnt/rootfs/etc/firefox/firefox.js /mnt/rootfs/usr/lib/firefox/browser/defaults/preferences/syspref.js 2>/dev/null || true
-for ff_userjs in /mnt/rootfs/etc/skel/.mozilla/firefox/tinexus.default/user.js /mnt/rootfs/root/.mozilla/firefox/tinexus.default/user.js /mnt/rootfs/home/tinexus/.mozilla/firefox/tinexus.default/user.js; do
-    if [ -f "$ff_userjs" ]; then
-        sed -i '/ui\.systemUsesDarkTheme/d;/browser\.in-content\.dark-mode/d' "$ff_userjs" 2>/dev/null || true
-        sed -i 's/user_pref("browser\.theme\.toolbar-theme", 0);/user_pref("browser.theme.toolbar-theme", 2);/g;s/user_pref("browser\.theme\.content-theme", 0);/user_pref("browser.theme.content-theme", 2);/g;s/firefox-compact-dark@mozilla\.org/default-theme@mozilla.org/g' "$ff_userjs" 2>/dev/null || true
-    fi
-done
 if [ -d "$PROJECT_DIR"/data/grub/themes/tinexus ]; then
     rm -rf /mnt/rootfs/boot/grub/themes/tinexus
     mkdir -p /mnt/rootfs/boot/grub/themes/tinexus

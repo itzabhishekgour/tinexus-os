@@ -854,13 +854,6 @@ if [ -f "$PROJECT_DIR/data/portals/org.freedesktop.impl.portal.desktop.tinexus.s
     cp -f "$PROJECT_DIR/data/portals/org.freedesktop.impl.portal.desktop.tinexus.service" "$DESK_DIR/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.tinexus.service"
     chmod 0644 "$DESK_DIR/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.tinexus.service"
 fi
-# Never ship /etc/firefox/policies/policies.json directly in the package (avoids
-# dpkg conflict/overwrite if distro, another package, or admin owns it).
-# Ship a template under /usr/share/tinexus/portals/ and install in postinst only if absent.
-if [ -f "$PROJECT_DIR/data/portals/firefox-policies.json" ]; then
-    cp -f "$PROJECT_DIR/data/portals/firefox-policies.json" "$DESK_DIR/usr/share/tinexus/portals/firefox-policies.json"
-    chmod 0644 "$DESK_DIR/usr/share/tinexus/portals/firefox-policies.json"
-fi
 if [ -f "$PROJECT_DIR/data/portals/chromium-portal.json" ]; then
     cp -f "$PROJECT_DIR/data/portals/chromium-portal.json" "$DESK_DIR/etc/chromium/policies/recommended/tinexus-portal.json"
     chmod 0644 "$DESK_DIR/etc/chromium/policies/recommended/tinexus-portal.json"
@@ -915,6 +908,15 @@ if [ -f "$PROJECT_DIR/data/browser-policies/tinexus.json" ]; then
         cp -f "$PROJECT_DIR/data/browser-policies/tinexus.json" "$pol_dir/tinexus.json"
         chmod 0644 "$pol_dir/tinexus.json"
     done
+fi
+
+# Stage system gsettings override so new users / fresh browser profiles always get
+# maximize,minimize,close instead of Ubuntu's default 'appmenu:close'.
+if [ -f "$PROJECT_DIR/data/glib-2.0/schemas/99_tinexus.gschema.override" ]; then
+    mkdir -p "$DESK_DIR/usr/share/glib-2.0/schemas"
+    cp -f "$PROJECT_DIR/data/glib-2.0/schemas/99_tinexus.gschema.override" \
+          "$DESK_DIR/usr/share/glib-2.0/schemas/99_tinexus.gschema.override"
+    chmod 0644 "$DESK_DIR/usr/share/glib-2.0/schemas/99_tinexus.gschema.override"
 fi
 
 # Copy desktop shell QML components
@@ -1118,20 +1120,8 @@ if [ "$1" = "configure" ]; then
     if command -v fc-cache >/dev/null 2>&1; then
         fc-cache -f /usr/share/fonts/truetype/inter >/dev/null 2>&1 || true
     fi
-    # Install Firefox default portal policy ONLY if no policies.json already exists.
-    # Never overwrite or replace a distro, package, or admin-supplied policies.json.
-    FF_POLICY="/etc/firefox/policies/policies.json"
-    FF_TMPL="/usr/share/tinexus/portals/firefox-policies.json"
-    FF_MARKER="/var/lib/tinexus/created-firefox-policies"
-    if [ -f "$FF_TMPL" ]; then
-        if [ -e "$FF_POLICY" ] || [ -L "$FF_POLICY" ]; then
-            echo "tinexus-desktop: preserving existing $FF_POLICY"
-        else
-            mkdir -p /etc/firefox/policies /var/lib/tinexus
-            cp -p "$FF_TMPL" "$FF_POLICY"
-            chmod 0644 "$FF_POLICY"
-            touch "$FF_MARKER"
-        fi
+    if command -v glib-compile-schemas >/dev/null 2>&1 && [ -d /usr/share/glib-2.0/schemas ]; then
+        glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
     fi
 fi
 exit 0
@@ -1142,15 +1132,8 @@ cat > "$DESK_DIR/DEBIAN/postrm" << 'EOF_POSTRM'
 #!/bin/sh
 set -e
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
-    FF_POLICY="/etc/firefox/policies/policies.json"
-    FF_TMPL="/usr/share/tinexus/portals/firefox-policies.json"
-    FF_MARKER="/var/lib/tinexus/created-firefox-policies"
-    # Remove policies.json only if we created it and it has not been modified.
-    if [ -f "$FF_MARKER" ]; then
-        if [ -f "$FF_POLICY" ] && [ -f "$FF_TMPL" ] && cmp -s "$FF_POLICY" "$FF_TMPL"; then
-            rm -f "$FF_POLICY"
-        fi
-        rm -f "$FF_MARKER"
+    if command -v glib-compile-schemas >/dev/null 2>&1 && [ -d /usr/share/glib-2.0/schemas ]; then
+        glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
     fi
 fi
 exit 0

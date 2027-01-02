@@ -221,19 +221,24 @@ void WlrootsBackend::ensure_decoration_mode(ToplevelWrapper* wrapper) {
         const char* app_id = toplevel->app_id;
 
         bool is_native = TinexusDecorationManager::is_native_csd_app(app_id);
+        bool is_browser_csd_default = TinexusDecorationManager::is_default_csd_browser(app_id);
         bool client_wants_csd = TinexusDecorationManager::instance().client_wants_csd(toplevel);
         bool client_wants_ssd = TinexusDecorationManager::instance().client_wants_ssd(toplevel);
 
         bool should_have_ssd = false;
-        // 1. Native Tinexus apps & CSD-preferring apps (Firefox, Chromium) or clients
-        //    that explicitly negotiated CLIENT_SIDE must NEVER have an SSD frame.
+        // 1. Native Tinexus apps or clients that explicitly negotiated CLIENT_SIDE
+        //    must NEVER have an SSD frame.
         if (is_native || client_wants_csd) {
             should_have_ssd = false;
         } else if (client_wants_ssd) {
-            // 2. Client explicitly requested SERVER_SIDE via zxdg_decoration_manager_v1
+            // 2. Client (including browsers with system title bar enabled) explicitly
+            //    requested SERVER_SIDE via zxdg_decoration_manager_v1.
             should_have_ssd = true;
+        } else if (is_browser_csd_default) {
+            // 3. External browsers expressing no preference draw their own CSD tab bar.
+            should_have_ssd = false;
         } else {
-            // 3. Client genuinely advertised no preference at all or lacks decoration protocol (e.g. foot, mpv) -> attach SSD
+            // 4. Client genuinely advertised no preference at all or lacks decoration protocol (e.g. foot, mpv) -> attach SSD
             should_have_ssd = true;
         }
 

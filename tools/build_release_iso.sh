@@ -487,66 +487,9 @@ EOF_PIN
             ffmpeg libavcodec-extra gstreamer1.0-libav intel-media-va-driver \
             shim-signed grub-efi-amd64-signed </dev/null || true
 
-    # ── Firefox: Stage Wayland profile & Tinexus single-frame userChrome ────
-    # Firefox profile lands in /etc/skel/.mozilla so every user inherits it
-    info "Staging Firefox Wayland profile and Tinexus-themed userChrome.css..."
-    local FF_PROFILE="$ROOTFS_DIR/etc/skel/.mozilla/firefox/tinexus.default"
-    mkdir -p "$FF_PROFILE/chrome"
-
-    # user.js — enable userChrome.css and configure Wayland environment
-    cat > "$FF_PROFILE/user.js" << 'EOF_USERJS'
-// Tinexus Firefox Profile — auto-applied on first launch
-// Enable custom UI CSS
-user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
-// Prefer Wayland (EGL) rendering
-user_pref("gfx.webrender.enabled", true);
-user_pref("media.ffmpeg.vaapi.enabled", true);
-// Compact mode & live XDG Portal light/dark theme integration
-user_pref("browser.uidensity", 1);
-user_pref("browser.theme.toolbar-theme", 2);
-user_pref("browser.theme.content-theme", 2);
-user_pref("extensions.activeThemeID", "default-theme@mozilla.org");
-user_pref("browser.tabs.inTitlebar", 1);
-user_pref("browser.tabs.drawInTitlebar", true);
-// Disable telemetry
-user_pref("datareporting.healthreport.uploadEnabled", false);
-user_pref("datareporting.policy.dataSubmissionEnabled", false);
-EOF_USERJS
-
-    # userChrome.css — Tinexus CSD window controls (Maximize, Minimize, Close) with SVG assets
-    mkdir -p "$FF_PROFILE/chrome/assets"
-    if [ -f "$PROJECT_DIR/data/firefox/userChrome.css" ]; then
-        cp -f "$PROJECT_DIR/data/firefox/userChrome.css" "$FF_PROFILE/chrome/userChrome.css"
-        chmod 0644 "$FF_PROFILE/chrome/userChrome.css"
-    fi
-    if [ -d "$PROJECT_DIR/data/gtk/assets" ]; then
-        cp -f "$PROJECT_DIR/data/gtk/assets/"*.svg "$FF_PROFILE/chrome/assets/"
-        chmod 0644 "$FF_PROFILE/chrome/assets/"*.svg
-    fi
-
-    # profiles.ini — tell Firefox to use this profile by default
-    cat > "$ROOTFS_DIR/etc/skel/.mozilla/firefox/profiles.ini" << 'EOF_PROFILES'
-[Profile0]
-Name=tinexus
-IsRelative=1
-Path=tinexus.default
-Default=1
-
-[General]
-StartWithLastProfile=1
-Version=2
-EOF_PROFILES
-
-    # installs.ini — point default install to this profile
-    cat > "$ROOTFS_DIR/etc/skel/.mozilla/firefox/installs.ini" << 'EOF_INSTALLS'
-[Install]
-Default=tinexus.default
-Locked=1
-EOF_INSTALLS
-
-    # Firefox 162+ connects to native Wayland automatically when WAYLAND_DISPLAY is set;
-    # do not overwrite /usr/share/applications/firefox.desktop (owned by firefox).
-    success "Firefox Wayland profile and Tinexus userChrome.css staged into /etc/skel."
+    # Keep Firefox unmodified (no /etc/skel/.mozilla profile, no userChrome.css, no syspref).
+    # Native Firefox 162+ uses Wayland, follows portal color-scheme, uses FileChooser portal,
+    # and inherits maximize/minimize/close from 99_tinexus.gschema.override automatically.
 
     # Pre-cache VLC and common test packages in apt cache
     info "Pre-caching all VLC deb packages inside rootfs apt archive cache..."
@@ -751,14 +694,13 @@ EOF_PORTAL_WLR
         chmod 0644 "$ROOTFS_DIR/usr/share/polkit-1/actions/io.tinexus.users.policy"
     fi
     rm -f "$ROOTFS_DIR/usr/bin/lxpolkit" "$ROOTFS_DIR/etc/xdg/autostart/lxpolkit.desktop" 2>/dev/null || true
-    mkdir -p "$ROOTFS_DIR/etc/firefox" "$ROOTFS_DIR/usr/lib/firefox/browser/defaults/preferences"
-    cat > "$ROOTFS_DIR/etc/firefox/firefox.js" << 'EOF_SYSFF'
-pref("browser.theme.toolbar-theme", 2);
-pref("browser.theme.content-theme", 2);
-pref("extensions.activeThemeID", "default-theme@mozilla.org");
-pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
-EOF_SYSFF
-    cp -f "$ROOTFS_DIR/etc/firefox/firefox.js" "$ROOTFS_DIR/usr/lib/firefox/browser/defaults/preferences/syspref.js" 2>/dev/null || true
+    if [ -f "$PROJECT_DIR/data/glib-2.0/schemas/99_tinexus.gschema.override" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/share/glib-2.0/schemas"
+        cp -f "$PROJECT_DIR/data/glib-2.0/schemas/99_tinexus.gschema.override" "$ROOTFS_DIR/usr/share/glib-2.0/schemas/99_tinexus.gschema.override"
+        chmod 0644 "$ROOTFS_DIR/usr/share/glib-2.0/schemas/99_tinexus.gschema.override"
+        chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
+    fi
 
     # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches inside rootfs
     info "Running ldconfig and cache refreshes inside rootfs chroot..."
