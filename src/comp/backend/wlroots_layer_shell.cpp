@@ -303,9 +303,13 @@ void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void
                               static_cast<int>(w->last_layer));
                 }
             }
-            if (w->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
-                w->layer_surface->current.keyboard_interactive ==
-                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
+            const bool is_overlay_exclusive =
+                (w->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+                 w->layer_surface->current.keyboard_interactive ==
+                     ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+            if (!is_overlay_exclusive) {
+                w->overlay_exclusive_downgraded = false;
+            } else {
                 pid_t client_pid = -1;
                 if (w->layer_surface->surface && w->layer_surface->surface->resource) {
                     if (struct wl_client* cl = wl_resource_get_client(w->layer_surface->surface->resource)) {
@@ -313,11 +317,20 @@ void WlrootsBackend::handle_new_layer_surface(struct wl_listener* listener, void
                     }
                 }
                 if (!WlrootsBackend::is_trusted_overlay_exclusive_client(client_pid)) {
-                    log::warn("[LayerShell] Downgrading OVERLAY exclusive keyboard focus to on-demand for '{}' (pid={})",
-                              w->layer_surface->wl_namespace ? w->layer_surface->wl_namespace : "unnamed",
-                              client_pid);
+                    if (!w->overlay_exclusive_downgraded) {
+                        log::warn("[LayerShell] Downgrading OVERLAY exclusive keyboard focus to on-demand for '{}' (pid={})",
+                                  w->layer_surface->wl_namespace ? w->layer_surface->wl_namespace : "unnamed",
+                                  client_pid);
+                        w->overlay_exclusive_downgraded = true;
+                    }
+                    // Downgrade both current and pending so subsequent buffer commits do not
+                    // replay EXCLUSIVE keyboard interactivity inside wlroots (KI-104).
                     w->layer_surface->current.keyboard_interactive =
                         ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+                    w->layer_surface->pending.keyboard_interactive =
+                        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+                } else {
+                    w->overlay_exclusive_downgraded = false;
                 }
             }
             if (w->layer_surface->initial_commit || w->layer_surface->current.committed != 0) {

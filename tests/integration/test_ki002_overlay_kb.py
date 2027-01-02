@@ -105,9 +105,30 @@ int main(int argc, char **argv) {
     memset(mem, 0x80, size);
     struct wl_shm_pool *pool = wl_shm_create_pool(g_shm, fd, size);
     struct wl_buffer *buf = wl_shm_pool_create_buffer(pool, 0, 240, 200, stride, WL_SHM_FORMAT_ARGB8888);
-    wl_surface_attach(surf, buf, 0, 0);
-    wl_surface_damage(surf, 0, 0, 240, 200);
-    wl_surface_commit(surf);
+    int frames = (argc >= 3) ? atoi(argv[2]) : 1;
+    int rerequest = (argc >= 4) ? atoi(argv[3]) : 0;
+    for (int f = 0; f < frames; ++f) {
+        wl_surface_attach(surf, buf, 0, 0);
+        wl_surface_damage(surf, 0, 0, 240, 200);
+        wl_surface_commit(surf);
+        wl_display_roundtrip(dpy);
+        usleep(10000);
+    }
+    if (rerequest) {
+        zwlr_layer_surface_v1_set_keyboard_interactivity(
+            ls, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+        wl_surface_attach(surf, buf, 0, 0);
+        wl_surface_commit(surf);
+        wl_display_roundtrip(dpy);
+        zwlr_layer_surface_v1_set_keyboard_interactivity(
+            ls, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+        for (int f = 0; f < 4; ++f) {
+            wl_surface_attach(surf, buf, 0, 0);
+            wl_surface_commit(surf);
+            wl_display_roundtrip(dpy);
+            usleep(10000);
+        }
+    }
 
     for (int i = 0; i < 6; ++i) {
         wl_display_roundtrip(dpy);
@@ -189,8 +210,10 @@ def main() -> int:
             cenv = dict(env, WAYLAND_DISPLAY="wayland-0")
 
             # 1. Untrusted client must be downgraded to ON_DEMAND (must NOT get exclusive focus)
+            # Send 8 buffer commits + one ON_DEMAND -> EXCLUSIVE transition (4 commits)
+            # to verify KI-104: downgrade happens/logs strictly on transition (2x, not 13x).
             r_untrusted = subprocess.run(
-                [str(cli_base), "evil-overlay"], env=cenv, capture_output=True, text=True, timeout=5, check=True
+                [str(cli_base), "evil-overlay", "8", "1"], env=cenv, capture_output=True, text=True, timeout=5, check=True
             )
             got_untrusted = r_untrusted.stdout.strip()
             if got_untrusted != "GOT_KB=0":
@@ -208,8 +231,12 @@ def main() -> int:
                     return 1
 
         log_txt = comp_log.read_text(encoding="utf-8", errors="replace")
-        if "Downgrading OVERLAY exclusive keyboard focus to on-demand" not in log_txt:
-            print("FAIL: expected downgrade warning log for untrusted OVERLAY client", file=sys.stderr)
+        evil_downgrades = log_txt.count("Downgrading OVERLAY exclusive keyboard focus to on-demand for 'evil-overlay'")
+        if evil_downgrades != 2:
+            print(
+                f"FAIL: expected exactly 2 downgrade logs for 'evil-overlay' (initial + re-request transition), got {evil_downgrades}",
+                file=sys.stderr,
+            )
             return 1
         for exe_name, _, _ in trusted_unlocked:
             if f"for '{exe_name}'" in log_txt:

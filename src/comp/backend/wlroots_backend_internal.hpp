@@ -840,6 +840,7 @@ private:
         uint32_t surface_id{0};
         int32_t last_exclusive_zone{-999};
         enum zwlr_layer_shell_v1_layer last_layer{ZWLR_LAYER_SHELL_V1_LAYER_TOP};
+        bool overlay_exclusive_downgraded{false};
     };
 
     static void set_layer_surface_output(LayerSurfaceWrapper* w, struct wlr_output* out) noexcept;
