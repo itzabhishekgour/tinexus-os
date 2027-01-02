@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "serviced/logind_mimic.hpp"
+#include "serviced/dbus_auth.hpp"
 #include "common/logger.hpp"
 #include <unistd.h>
 #include <sys/reboot.h>
@@ -117,6 +118,10 @@ int LogindMimic::method_poweroff(sd_bus_message* m, void* userdata, sd_bus_error
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid interactive flag");
     }
 
+    if (!authorize_dbus_caller(m, true, "org.freedesktop.login1.power-off", interactive != 0)) {
+        return 1;
+    }
+
     tinexus::log::warn("LogindMimic: PowerOff requested via D-Bus");
     sd_bus_reply_method_return(m, "");
     
@@ -133,6 +138,10 @@ int LogindMimic::method_reboot(sd_bus_message* m, void* userdata, sd_bus_error* 
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid interactive flag");
     }
 
+    if (!authorize_dbus_caller(m, true, "org.freedesktop.login1.reboot", interactive != 0)) {
+        return 1;
+    }
+
     tinexus::log::warn("LogindMimic: Reboot requested via D-Bus");
     sd_bus_reply_method_return(m, "");
 
@@ -147,6 +156,10 @@ int LogindMimic::method_suspend(sd_bus_message* m, void* userdata, sd_bus_error*
     int r = sd_bus_message_read(m, "b", &interactive);
     if (r < 0) {
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid interactive flag");
+    }
+
+    if (!authorize_dbus_caller(m, true, "org.freedesktop.login1.suspend", interactive != 0)) {
+        return 1;
     }
 
     tinexus::log::info("LogindMimic: Suspend requested via D-Bus");
@@ -170,6 +183,10 @@ int LogindMimic::method_terminate_session(sd_bus_message* m, void* userdata, sd_
     int r = sd_bus_message_read(m, "s", &session_id);
     if (r < 0) {
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid session ID string");
+    }
+
+    if (!authorize_dbus_caller(m, true, "org.freedesktop.login1.manage", false)) {
+        return 1;
     }
 
     tinexus::log::info("LogindMimic: TerminateSession requested for '{}'", session_id);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "serviced/power_profile_service.hpp"
+#include "serviced/dbus_auth.hpp"
 #include "common/DBusNames.hpp"
 #include "common/logger.hpp"
 
@@ -227,7 +228,7 @@ bool PowerProfileService::start() {
             tinexus::common::dbus::path::Supervisor,
             tinexus::common::dbus::interface::Supervisor,
             supervisor_vtable,
-            nullptr);
+            const_cast<BusAuthContext*>(is_system ? &kSystemBusAuthCtx : &kSessionBusAuthCtx));
         if (r < 0) {
             log::warn("PowerProfileService: vtable failed on {} bus: {}", is_system ? "system" : "session", strerror(-r));
             return;
@@ -283,7 +284,13 @@ void PowerProfileService::process_pending() {
     pump(m_sess_bus);
 }
 
-int PowerProfileService::method_set_power_profile(sd_bus_message* m, void*, sd_bus_error*) {
+int PowerProfileService::method_set_power_profile(sd_bus_message* m, void* userdata, sd_bus_error*) {
+    if (!authorize_dbus_caller(m,
+                               is_system_bus_userdata(userdata),
+                               "org.freedesktop.UPower.PowerProfiles.switch-profile",
+                               false)) {
+        return 1;
+    }
     const char* mode = nullptr;
     int r = sd_bus_message_read(m, "s", &mode);
     if (r < 0 || !mode) {
@@ -303,7 +310,14 @@ int PowerProfileService::method_set_power_profile(sd_bus_message* m, void*, sd_b
     return sd_bus_reply_method_return(m, "bs", ok ? 1 : 0, backend.c_str());
 }
 
-int PowerProfileService::method_get_power_profile(sd_bus_message* m, void*, sd_bus_error*) {
+int PowerProfileService::method_get_power_profile(sd_bus_message* m, void* userdata, sd_bus_error*) {
+    if (!authorize_dbus_caller(m,
+                               is_system_bus_userdata(userdata),
+                               "org.freedesktop.UPower.PowerProfiles.read-profile",
+                               false,
+                               /*allow_same_uid_without_polkit=*/true)) {
+        return 1;
+    }
     std::string active;
     if (ppd_get_profile(active) && !active.empty()) {
         g_last_applied_mode = active;

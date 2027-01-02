@@ -1865,6 +1865,26 @@ if(Python3_FOUND)
         tinexus_sanitizers
     )
     add_test(NAME unit_test_qt5ct_portal_sync COMMAND unit_test_qt5ct_portal_sync)
+    find_program(DBUS_RUN_SESSION_BIN dbus-run-session)
+    if(DBUS_RUN_SESSION_BIN)
+        add_executable(unit_test_ki051_dbus_auth
+            unit/test_ki051_dbus_auth.cpp
+            ${CMAKE_SOURCE_DIR}/src/serviced/logind_mimic.cpp
+            ${CMAKE_SOURCE_DIR}/src/serviced/power_profile_service.cpp
+        )
+        target_include_directories(unit_test_ki051_dbus_auth PRIVATE
+            ${CMAKE_SOURCE_DIR}/src/serviced/include
+        )
+        target_link_libraries(unit_test_ki051_dbus_auth PRIVATE
+            tinexus_common
+            tinexus_warnings
+            tinexus_sanitizers
+            systemd
+        )
+        add_test(NAME unit_test_ki051_dbus_auth
+                 COMMAND ${DBUS_RUN_SESSION_BIN} -- $<TARGET_FILE:unit_test_ki051_dbus_auth>)
+        set_tests_properties(unit_test_ki051_dbus_auth PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
     add_test(NAME unit_test_calamares_branding
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_calamares_branding.py)
     set_tests_properties(unit_test_calamares_branding PROPERTIES SKIP_RETURN_CODE 77)
