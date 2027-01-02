@@ -1699,6 +1699,10 @@ if(Python3_FOUND)
     )
     add_test(NAME unit_test_ki082_portal_activation
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki082_portal_activation.py)
+    set_tests_properties(unit_test_ki082_portal_activation PROPERTIES
+        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+        SKIP_RETURN_CODE 77
+    )
     add_executable(unit_test_ki095_output_telemetry
         unit/test_ki095_output_telemetry.cpp
     )
