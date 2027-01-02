@@ -1699,6 +1699,18 @@ if(Python3_FOUND)
     )
     add_test(NAME unit_test_ki082_portal_activation
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki082_portal_activation.py)
+    add_executable(unit_test_ki095_output_telemetry
+        unit/test_ki095_output_telemetry.cpp
+    )
+    target_include_directories(unit_test_ki095_output_telemetry PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/common/include
+    )
+    target_link_libraries(unit_test_ki095_output_telemetry PRIVATE
+        tinexus_common
+        tinexus_warnings
+        tinexus_sanitizers
+    )
+    add_test(NAME unit_test_ki095_output_telemetry COMMAND unit_test_ki095_output_telemetry)
     add_test(NAME integration_test_comp_session_lock
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_comp_session_lock.py)
     set_tests_properties(integration_test_comp_session_lock PROPERTIES

@@ -9,10 +9,13 @@
 #include "DesktopMenuOverlay.hpp"
 #include "FileIconProvider.hpp"
 #include "FilesBridge.hpp"
+#include <common/OutputTelemetry.hpp>
+#include <common/RuntimePaths.hpp>
 #include <common/logger.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QFileSystemWatcher>
 #include <QtCore/QPointer>
 #include <QtCore/QUrl>
 #include <QtGui/QGuiApplication>
@@ -146,6 +149,7 @@ int main(int argc, char* argv[]) {
     std::vector<QPointer<QQuickWindow>> secondaryWindows;
     QQmlComponent secondaryComp(&engine, QUrl::fromLocalFile(qmlPath));
     auto syncScreens = [&]() {
+        const auto mirrored = tinexus::common::read_mirrored_outputs();
         const QList<QScreen*> screens = QGuiApplication::screens();
         QScreen* curPrimary = QGuiApplication::primaryScreen();
         if (primaryWin && curPrimary && primaryWin->screen() != curPrimary) {
@@ -153,19 +157,21 @@ int main(int argc, char* argv[]) {
             primaryWin->setGeometry(curPrimary->geometry());
             primaryWin->setProperty("screenName", curPrimary->name());
         }
-        // Close windows whose screens disappeared.
+        // Close windows whose screens disappeared, became primary, or are mirrored.
         for (auto it = secondaryWindows.begin(); it != secondaryWindows.end(); ) {
             QQuickWindow* w = it->data();
-            if (!w || !w->screen() || !screens.contains(w->screen()) || w->screen() == curPrimary) {
+            const bool isMirrored = w && w->screen() && mirrored.contains(w->screen()->name().toStdString());
+            if (!w || !w->screen() || !screens.contains(w->screen()) || w->screen() == curPrimary || isMirrored) {
                 if (w) w->deleteLater();
                 it = secondaryWindows.erase(it);
             } else {
                 ++it;
             }
         }
-        // Spawn a menu-only desktop surface on every non-primary screen.
+        // Spawn a menu-only desktop surface on every non-primary, non-mirrored screen.
         for (QScreen* sc : screens) {
             if (!sc || sc == curPrimary) continue;
+            if (mirrored.contains(sc->name().toStdString())) continue;
             bool exists = false;
             for (const auto& wp : secondaryWindows) {
                 QQuickWindow* w = wp.data();
@@ -184,11 +190,22 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    const QString outputsPath = QString::fromStdString(tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs");
+    QFileSystemWatcher outputsWatcher;
     if (!qEnvironmentVariableIsSet("TINEXUS_DESKTOP_QML")) {
         syncScreens();
         QObject::connect(&app, &QGuiApplication::screenAdded, &app, [&]() { syncScreens(); });
         QObject::connect(&app, &QGuiApplication::screenRemoved, &app, [&]() { syncScreens(); });
         QObject::connect(&app, &QGuiApplication::primaryScreenChanged, &app, [&]() { syncScreens(); });
+        if (QFileInfo::exists(outputsPath)) {
+            outputsWatcher.addPath(outputsPath);
+        }
+        QObject::connect(&outputsWatcher, &QFileSystemWatcher::fileChanged, &app, [&]() {
+            if (QFileInfo::exists(outputsPath) && !outputsWatcher.files().contains(outputsPath)) {
+                outputsWatcher.addPath(outputsPath);
+            }
+            syncScreens();
+        });
     }
 
     return app.exec();

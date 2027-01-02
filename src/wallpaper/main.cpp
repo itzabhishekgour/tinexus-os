@@ -15,9 +15,11 @@
 #include "wallpaper/solar_schedule.hpp"
 #include "wallpaper/shm_surface.hpp"
 #include <common/AppearanceUtils.hpp>
+#include <common/OutputTelemetry.hpp>
 #include <common/logger.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/DBusNames.hpp>
+#include <sys/inotify.h>
 #include "wallpaper/wallpaper_dbus.hpp"
 
 #include <wlr-layer-shell-unstable-v1-client-protocol.h>
@@ -94,6 +96,7 @@ struct OutputSurface {
     std::vector<uint32_t> fade_blend;
 
     // Active wallpaper state
+    std::string            connector_name;
     std::string            active_path;
     wallpaper::FitMode     fit_mode    = wallpaper::FitMode::Fill;
     std::string            pending_path;
@@ -315,8 +318,30 @@ static void output_scale(void* data, struct wl_output*, int32_t factor) {
     }
 }
 
-static void output_done(void*, struct wl_output*) {}
-static void output_name(void*, struct wl_output*, const char*) {}
+static void create_output_surface(wl_output* output);
+static void destroy_output_surface(OutputSurface& out);
+static void sync_mirrored_output_surfaces();
+
+static void output_done(void* data, struct wl_output* output) {
+    auto* out = static_cast<OutputSurface*>(data);
+    if (!out || !g_layer_shell || !g_compositor || !g_shm) return;
+    if (!out->layer_surf) {
+        if (!out->connector_name.empty()) {
+            const auto mirrored = tinexus::common::read_mirrored_outputs();
+            if (mirrored.contains(out->connector_name)) {
+                log::info("[wallpaper] Skipping layer surface for mirrored output '{}'", out->connector_name);
+                return;
+            }
+        }
+        create_output_surface(output);
+    }
+}
+static void output_name(void* data, struct wl_output*, const char* name) {
+    auto* out = static_cast<OutputSurface*>(data);
+    if (out && name) {
+        out->connector_name = name;
+    }
+}
 static void output_description(void*, struct wl_output*, const char*) {}
 
 static const struct wl_output_listener output_listener = {
@@ -327,11 +352,6 @@ static const struct wl_output_listener output_listener = {
     .name        = output_name,
     .description = output_description,
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Forward declarations
-// ─────────────────────────────────────────────────────────────────────────────
-static void create_output_surface(wl_output* output);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Registry listeners
@@ -376,8 +396,6 @@ static void registry_handle_global(void*, struct wl_registry* reg,
 
         wl_output_add_listener(output, &output_listener, &out);
         log::info("[wallpaper] wl_output announced (name={})", name);
-
-        if (g_layer_shell && g_compositor && g_shm) create_output_surface(output);
     }
 }
 
@@ -467,11 +485,33 @@ static const struct wl_registry_listener registry_listener = {
 // ─────────────────────────────────────────────────────────────────────────────
 // create_output_surface — allocates two SHM buffers and a layer surface
 // ─────────────────────────────────────────────────────────────────────────────
+static void destroy_output_surface(OutputSurface& out) {
+    if (out.layer_surf) { zwlr_layer_surface_v1_destroy(out.layer_surf); out.layer_surf = nullptr; }
+    if (out.frac_scale) { wp_fractional_scale_v1_destroy(out.frac_scale); out.frac_scale = nullptr; }
+    if (out.viewport)   { wp_viewport_destroy(out.viewport); out.viewport = nullptr; }
+    out.buf_a.reset();
+    out.buf_b.reset();
+    out.current_pixels.clear();
+    out.fade_prev.clear();
+    out.fade_next.clear();
+    out.fade_blend.clear();
+    out.fade_frame = 0;
+    out.fade_total = 0;
+    out.configured = false;
+}
+
 static void create_output_surface(wl_output* output) {
     auto it = g_outputs.find(output);
-    if (it == g_outputs.end() || !g_shm || !g_compositor) return;
+    if (it == g_outputs.end() || !g_shm || !g_compositor || !g_layer_shell) return;
     OutputSurface& out = it->second;
     if (out.layer_surf) return; // Already created
+    if (!out.connector_name.empty()) {
+        const auto mirrored = tinexus::common::read_mirrored_outputs();
+        if (mirrored.contains(out.connector_name)) {
+            log::info("[wallpaper] Skipping layer surface for mirrored output '{}'", out.connector_name);
+            return;
+        }
+    }
 
     out.buf_a = wallpaper::ShmRenderTarget::create(g_shm, g_compositor, 1, 1);
     out.buf_b = wallpaper::ShmRenderTarget::create(g_shm, g_compositor, 1, 1);
@@ -498,6 +538,23 @@ static void create_output_surface(wl_output* output) {
     zwlr_layer_surface_v1_set_exclusive_zone(out.layer_surf, -1);
     wl_surface_commit(surf_a);
     log::info("[wallpaper] Layer surface created for output");
+}
+
+static void sync_mirrored_output_surfaces() {
+    const auto mirrored = tinexus::common::read_mirrored_outputs();
+    for (auto& [output, out] : g_outputs) {
+        if (out.connector_name.empty()) continue;
+        if (mirrored.contains(out.connector_name)) {
+            if (out.layer_surf) {
+                log::info("[wallpaper] Destroying layer surface for mirrored output '{}'", out.connector_name);
+                destroy_output_surface(out);
+            }
+        } else if (!out.layer_surf) {
+            log::info("[wallpaper] Recreating layer surface for un-mirrored output '{}'", out.connector_name);
+            create_output_surface(output);
+        }
+    }
+    if (g_display) wl_display_flush(g_display);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -810,10 +867,12 @@ int main() {
 
     wl_display_roundtrip(g_display); // receive configure events
 
-    // Wait up to 1 second for all outputs to configure
+    // Wait up to 1 second for all non-mirrored outputs to configure
     for (int tries = 100; tries > 0; --tries) {
         bool all_ok = true;
-        for (const auto& [_, o] : g_outputs) if (!o.configured) { all_ok = false; break; }
+        for (const auto& [_, o] : g_outputs) {
+            if (o.layer_surf && !o.configured) { all_ok = false; break; }
+        }
         if (all_ok) break;
         if (wl_display_dispatch(g_display) < 0) {
             log::error("[wallpaper] Wayland connection lost during initial configure (errno={}: {})",
@@ -1010,6 +1069,15 @@ int main() {
     //   [2] cross-fade timerfd (armed only during active fades)
     //   [3] solar schedule timerfd (CLOCK_REALTIME)
     // ─────────────────────────────────────────────────────────────────────────
+    // Watch compositor outputs telemetry so Mirror <-> Extend toggles drop/restore surfaces live.
+    const std::string runtime_dir = tinexus::common::RuntimePaths::get_runtime_dir();
+    const int outputs_inotify_fd = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    int outputs_wd = -1;
+    if (outputs_inotify_fd >= 0) {
+        outputs_wd = ::inotify_add_watch(
+            outputs_inotify_fd, runtime_dir.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
+    }
+
     while (g_running) {
         if (g_reload_requested) {
             g_reload_requested = 0;
@@ -1037,7 +1105,7 @@ int main() {
 
         const int bus_fd = wallpaper::WallpaperDBus::instance().fd();
 
-        struct pollfd fds[6];
+        struct pollfd fds[7];
         int nfds = 0;
         fds[nfds++] = { .fd = wayland_fd, .events = POLLIN, .revents = 0 };
         if (bus_fd >= 0) {
@@ -1052,6 +1120,8 @@ int main() {
             fds[nfds++] = { .fd = g_solar_timer.fd(), .events = POLLIN, .revents = 0 };
         if (g_worker_eventfd >= 0)
             fds[nfds++] = { .fd = g_worker_eventfd, .events = POLLIN, .revents = 0 };
+        if (outputs_inotify_fd >= 0 && outputs_wd >= 0)
+            fds[nfds++] = { .fd = outputs_inotify_fd, .events = POLLIN, .revents = 0 };
 
         int ret = ::poll(fds, static_cast<nfds_t>(nfds), -1);
 
@@ -1166,10 +1236,35 @@ int main() {
                 }
             }
         }
+        // Outputs telemetry change (Mirror <-> Extend live toggle)
+        if (outputs_inotify_fd >= 0 && outputs_wd >= 0) {
+            for (int i = 0; i < nfds; ++i) {
+                if (fds[i].fd == outputs_inotify_fd && (fds[i].revents & POLLIN)) {
+                    alignas(struct inotify_event) char ibuf[4096];
+                    bool saw_outputs = false;
+                    while (true) {
+                        const ssize_t n = ::read(outputs_inotify_fd, ibuf, sizeof(ibuf));
+                        if (n <= 0) break;
+                        for (ssize_t off = 0; off < n; ) {
+                            const auto* ev = reinterpret_cast<const struct inotify_event*>(ibuf + off);
+                            if (ev->len > 0 && std::strcmp(ev->name, "outputs") == 0) {
+                                saw_outputs = true;
+                            }
+                            off += static_cast<ssize_t>(sizeof(struct inotify_event) + ev->len);
+                        }
+                    }
+                    if (saw_outputs) {
+                        sync_mirrored_output_surfaces();
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     // ── Clean shutdown ──
     log::info("[wallpaper] Shutting down...");
+    if (outputs_inotify_fd >= 0) ::close(outputs_inotify_fd);
     g_running.store(false, std::memory_order_release);
     g_worker_cv.notify_all();
     if (worker_thread.joinable()) worker_thread.join();

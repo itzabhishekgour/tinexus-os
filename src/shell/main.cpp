@@ -7,6 +7,7 @@
 #include "TinexusIconProvider.hpp"
 #include "WindowThumbnailProvider.hpp"
 #include <common/logger.hpp>
+#include <common/OutputTelemetry.hpp>
 #include <common/SingleInstance.hpp>
 #include <common/DBusNames.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
@@ -792,6 +793,7 @@ int main(int argc, char* argv[]) {
 #endif
         }
 
+        const auto mirrored = tinexus::common::read_mirrored_outputs();
         const QList<QScreen*> screens = QGuiApplication::screens();
         // Remove destroyed/disconnected screens
         for (auto it = screenExtras->begin(); it != screenExtras->end();) {
@@ -810,6 +812,7 @@ int main(int argc, char* argv[]) {
             if (!scr) continue;
             ScreenExtras& ex = (*screenExtras)[scr];
             const bool isPrimary = (scr == prim);
+            const bool isMirrored = !isPrimary && mirrored.contains(scr->name().toStdString());
 
             // Identify badge on every screen (click-through)
             if (!ex.identify && QFileInfo::exists(identifyPath)) {
@@ -847,7 +850,7 @@ int main(int argc, char* argv[]) {
                 ex.identify->setProperty("isPrimary", badgePrim);
             }
 
-            if (isPrimary) {
+            if (isPrimary || isMirrored) {
                 if (ex.topBar) { ex.topBar->deleteLater(); ex.topBar = nullptr; }
                 if (ex.overview) { ex.overview->deleteLater(); ex.overview = nullptr; }
                 continue;
