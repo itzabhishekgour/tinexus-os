@@ -210,6 +210,7 @@ TinexusOutput::TinexusOutput(struct wlr_output* output, struct wlr_allocator* al
 }
 
 TinexusOutput::~TinexusOutput() {
+    cancel_eacces_retry_timer();
     if (m_mirror_source) {
         m_mirror_source->remove_mirror_dependent();
         m_mirror_source = nullptr;
@@ -314,17 +315,85 @@ void TinexusOutput::mark_overlay_dirty(bool schedule_frame) {
     }
 }
 
+void TinexusOutput::cancel_eacces_retry_timer() noexcept {
+    if (m_eacces_retry_timer) {
+        wl_event_source_remove(m_eacces_retry_timer);
+        m_eacces_retry_timer = nullptr;
+    }
+}
+
+void TinexusOutput::clear_eacces_pause_state(bool log_recovery) noexcept {
+    cancel_eacces_retry_timer();
+    const bool was_retrying = (m_commit_paused_eacces || m_eacces_retry_count > 0 || m_eacces_retry_exhausted_logged);
+    m_commit_paused_eacces = false;
+    m_eacces_retry_count = 0;
+    m_eacces_retry_exhausted_logged = false;
+    if (log_recovery && was_retrying) {
+        log::info("OutputManager: Recovered output commits on '{}' after transient DRM EACCES/EPERM",
+                  (m_output && m_output->name) ? m_output->name : "unknown");
+    }
+}
+
+int TinexusOutput::handle_eacces_retry_timer(void* data) {
+    auto* self = static_cast<TinexusOutput*>(data);
+    if (!self) return 0;
+    self->m_eacces_retry_timer = nullptr;
+    if (!self->m_output || !self->m_output->enabled) {
+        return 0;
+    }
+    if (self->m_delegate && !self->m_delegate->is_session_active()) {
+        // Real VT switch already paused the session; wait for resume_after_session_reactivation().
+        return 0;
+    }
+    // Allow exactly one bounded probe commit. If it fails with EACCES/EPERM again,
+    // pause_commits_if_drm_master_lost() re-arms the next backoff step.
+    self->m_commit_paused_eacces = false;
+    self->m_overlay_dirty = true;
+    wlr_output_schedule_frame(self->m_output);
+    return 0;
+}
+
 bool TinexusOutput::pause_commits_if_drm_master_lost(int err) noexcept {
     if (err != EACCES && err != EPERM) {
         return false;
     }
-    if (!m_commit_paused_eacces) {
-        m_commit_paused_eacces = true;
-        m_overlay_dirty = true;
-        log::warn("OutputManager: Pausing output commits on '{}' after DRM master loss (errno={} {}) until session reactivates",
+    static constexpr int kBackoffMs[] = {250, 500, 1000, 2000, 2000, 2000};
+    constexpr uint8_t kMaxRetries = sizeof(kBackoffMs) / sizeof(kBackoffMs[0]);
+
+    const bool first_pause = (!m_commit_paused_eacces && m_eacces_retry_count == 0);
+    m_commit_paused_eacces = true;
+    m_overlay_dirty = true;
+
+    if (first_pause) {
+        log::warn("OutputManager: Pausing output commits on '{}' after DRM master loss (errno={} {}) with bounded retry",
                   (m_output && m_output->name) ? m_output->name : "unknown",
                   err,
                   std::strerror(err));
+    }
+
+    if (m_delegate && !m_delegate->is_session_active()) {
+        cancel_eacces_retry_timer();
+        return true;
+    }
+
+    if (m_eacces_retry_count >= kMaxRetries) {
+        cancel_eacces_retry_timer();
+        if (!m_eacces_retry_exhausted_logged) {
+            m_eacces_retry_exhausted_logged = true;
+            log::warn("OutputManager: Bounded DRM retry exhausted on '{}' after {} probes; staying paused until session reactivates",
+                      (m_output && m_output->name) ? m_output->name : "unknown",
+                      static_cast<unsigned>(m_eacces_retry_count));
+        }
+        return true;
+    }
+
+    if (m_output && m_output->event_loop && !m_eacces_retry_timer) {
+        const int delay_ms = kBackoffMs[m_eacces_retry_count++];
+        m_eacces_retry_timer = wl_event_loop_add_timer(
+            m_output->event_loop, handle_eacces_retry_timer, this);
+        if (m_eacces_retry_timer) {
+            wl_event_source_timer_update(m_eacces_retry_timer, delay_ms);
+        }
     }
     return true;
 }
@@ -594,7 +663,7 @@ void TinexusOutput::invalidate_backdrop_cache() {
 
 void TinexusOutput::resume_after_session_reactivation() {
     if (!m_output) return;
-    m_commit_paused_eacces = false;
+    clear_eacces_pause_state(false);
 
     // Discard stale swapchain buffers before re-committing after suspend / VT switch
     release_backdrop_resources();
@@ -1065,6 +1134,7 @@ void TinexusOutput::frame() {
                     wlr_output_state_finish(&out_state);
                     wlr_buffer_unlock(dst_buf);
                     if (ok) {
+                        clear_eacces_pause_state(true);
                         struct timespec now{};
                         clock_gettime(CLOCK_MONOTONIC, &now);
                         wlr_scene_output_send_frame_done(bd_scene_out, &now);
@@ -1128,6 +1198,7 @@ void TinexusOutput::frame() {
                 wlr_output_state_finish(&out_state);
                 wlr_buffer_unlock(dst_buf);
                 if (ok) {
+                    clear_eacces_pause_state(true);
                     struct timespec now{};
                     clock_gettime(CLOCK_MONOTONIC, &now);
                     wlr_scene_output_send_frame_done(bd_scene_out, &now);
@@ -1226,6 +1297,7 @@ void TinexusOutput::frame() {
                 }
                 log::error("OutputManager: Failed to commit scene output for '{}'", m_output->name);
             } else {
+                clear_eacces_pause_state(true);
                 static bool first_commit_logged = false;
                 if (!first_commit_logged) {
                     log::info("OutputManager: First successful scene output commit on '{}'", m_output->name);
@@ -1461,6 +1533,7 @@ void TinexusOutput::frame() {
                 errno = 0;
                 if (wlr_output_commit_state(m_output, &out_state)) {
                     committed = true;
+                    clear_eacces_pause_state(true);
                 } else {
                     commit_errno = errno;
                     if (!pause_commits_if_drm_master_lost(commit_errno)) {
@@ -1500,9 +1573,12 @@ void TinexusOutput::frame() {
                 wlr_output_schedule_frame(m_output);
             } else if (!m_output->frame_pending) {
                 errno = 0;
-                if (!wlr_scene_output_commit(bd_scene_out, nullptr) &&
-                    pause_commits_if_drm_master_lost(errno)) {
-                    return;
+                if (!wlr_scene_output_commit(bd_scene_out, nullptr)) {
+                    if (pause_commits_if_drm_master_lost(errno)) {
+                        return;
+                    }
+                } else {
+                    clear_eacces_pause_state(true);
                 }
                 wlr_scene_output_send_frame_done(bd_scene_out, &now);
                 if (ov_scene_out) {
@@ -1545,12 +1621,15 @@ void TinexusOutput::handle_request_state(struct wl_listener* listener, void* dat
     errno = 0;
     if (!wlr_output_commit_state(self->m_output, event->state)) {
         self->pause_commits_if_drm_master_lost(errno);
+    } else {
+        self->clear_eacces_pause_state(true);
     }
 }
 
 void TinexusOutput::handle_destroy(struct wl_listener* listener, void* data) {
     (void)data;
     TinexusOutput* self = wl_container_of(listener, self, m_destroy_listener);
+    self->cancel_eacces_retry_timer();
     const std::string out_name = (self->m_output && self->m_output->name) ? self->m_output->name : "";
     log::info("OutputManager: Output '{}' destroyed", out_name.empty() ? "unknown" : out_name);
 
