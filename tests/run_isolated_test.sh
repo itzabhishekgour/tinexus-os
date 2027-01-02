@@ -9,8 +9,22 @@ if [ "$#" -lt 1 ]; then
     exit 2
 fi
 
+# Keep LD_PRELOAD out of helper coreutils (e.g. Rust mktemp triggers LSan under global libasan preload).
+# Prefer TINEXUS_TEST_LD_PRELOAD so wrapper shells (bash) are not preloaded either.
+ORIG_LD_PRELOAD_SET=0
+ORIG_LD_PRELOAD=""
+if [ "${TINEXUS_TEST_LD_PRELOAD+x}" = "x" ]; then
+    ORIG_LD_PRELOAD_SET=1
+    ORIG_LD_PRELOAD="$TINEXUS_TEST_LD_PRELOAD"
+elif [ "${LD_PRELOAD+x}" = "x" ]; then
+    ORIG_LD_PRELOAD_SET=1
+    ORIG_LD_PRELOAD="$LD_PRELOAD"
+fi
+unset LD_PRELOAD
+
 SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/tinexus-test-XXXXXX")"
 cleanup() {
+    unset LD_PRELOAD
     rm -rf "$SANDBOX"
 }
 trap cleanup EXIT
@@ -43,5 +57,9 @@ export PULSE_SERVER="unix:$SANDBOX/runtime/no-pulse"
 
 # Run without exec so the EXIT trap always deletes the sandbox directory.
 rc=0
-"$@" || rc=$?
+if [ "$ORIG_LD_PRELOAD_SET" -eq 1 ]; then
+    LD_PRELOAD="$ORIG_LD_PRELOAD" "$@" || rc=$?
+else
+    "$@" || rc=$?
+fi
 exit "$rc"

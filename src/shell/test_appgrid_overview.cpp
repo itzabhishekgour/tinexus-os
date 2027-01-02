@@ -4,6 +4,7 @@
 // SAFETY: Uses a temporary XDG_CONFIG_HOME only; never modifies real user settings.
 
 #include "ShellBridge.hpp"
+#include "TinexusIconProvider.hpp"
 
 #include <common/AppGridOrderStore.hpp>
 
@@ -166,10 +167,13 @@ int main(int argc, char** argv) {
 
     // 2. QML compile + launch-on-workspace stays in Overview + drag-on-app visual state
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("icon"), new tinexus::shell::TinexusIconProvider());
     QQmlComponent mockComp(&engine);
     mockComp.setData(R"(
         import QtQuick
         QtObject {
+            signal flyoutStateChanged()
+            signal appGridGestureStep(int delta)
             property bool darkMode: true
             property int accentIndex: 0
             property bool compositorBlurActive: false

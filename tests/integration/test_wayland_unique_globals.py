@@ -84,7 +84,7 @@ def main():
         "XDG_STATE_HOME": os.path.join(home, ".local", "state"),
         "XDG_CACHE_HOME": os.path.join(home, ".cache"),
         "WLR_BACKENDS": "headless",
-        "WLR_RENDERER": "gles2",
+        "WLR_RENDERER": os.environ.get("WLR_RENDERER", "pixman"),
         "WLR_HEADLESS_OUTPUTS": "1",
         "WLR_LIBINPUT_NO_DEVICES": "1",
         "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={os.path.join(rt, 'no-such-system-bus')}",

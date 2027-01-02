@@ -134,12 +134,22 @@ static void test_terminal_non_bmp_and_alt_key() {
     // 3. Verify Alt+<key> writes ESC + key bytes into PTY end-to-end
     tinexus::terminal::TerminalBridge altBridge;
     altBridge.startShell(QStringLiteral("/bin/sh"));
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-    altBridge.sendInput(QStringLiteral("stty raw -echo; head -c 2 | od -An -tx1\n"));
-    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    // Wait for the shell to be ready and enter raw mode before sending Alt+b.
+    altBridge.sendInput(QStringLiteral("printf 'TNX_%s\\n' 'RDY'; stty raw -echo; head -c 2 | od -An -tx1\n"));
+    bool shellReady = false;
+    for (int i = 0; i < 80; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        QCoreApplication::processEvents();
+        if (altBridge.getSelectedText(0, 0, 6, 60).contains(QStringLiteral("TNX_RDY"))) {
+            shellReady = true;
+            break;
+        }
+    }
+    CHECK(shellReady, "Shell must emit readiness sentinel before Alt+b test");
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
     altBridge.sendKey(Qt::Key_B, Qt::AltModifier, QStringLiteral("b"));
     QString hexScreen;
-    for (int i = 0; i < 30; ++i) {
+    for (int i = 0; i < 60; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
         QCoreApplication::processEvents();
         hexScreen = altBridge.getSelectedText(0, 0, 6, 60);
