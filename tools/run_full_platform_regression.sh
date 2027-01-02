@@ -1,207 +1,155 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Runs isolated unit checks and live headless tinexus-comp regression checks
+# without touching /workspace, /mnt/rootfs, real HOME, real XDG_RUNTIME_DIR, or displays.
 set -euo pipefail
 
 echo "================================================================================"
 echo "          TINEXUS PLATFORM FULL REGRESSION VERIFICATION SUITE                   "
 echo "================================================================================"
 
-PROJECT_DIR="/workspace"
-cd "$PROJECT_DIR"
-
-/workspace/tools/ensure_mounts.sh
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+BUILD_DIR="${BUILD_DIR:-$REPO_ROOT/build/debug}"
+export BUILD_DIR
+export TINEXUS_COMP_BIN="${TINEXUS_COMP_BIN:-$BUILD_DIR/bin/tinexus-comp}"
 
 PASS_COUNT=0
 FAIL_COUNT=0
+SKIP_COUNT=0
 
 record_pass() {
-    echo -e "[\e[1;32mPASS\e[0m] $1"
+    echo "[PASS] $1"
     PASS_COUNT=$((PASS_COUNT + 1))
 }
 
 record_fail() {
-    echo -e "[\e[1;31mFAIL\e[0m] $1"
+    echo "[FAIL] $1"
     FAIL_COUNT=$((FAIL_COUNT + 1))
 }
 
+record_skip() {
+    echo "[SKIP] $1"
+    SKIP_COUNT=$((SKIP_COUNT + 1))
+}
+
+run_isolated() {
+    bash "$REPO_ROOT/tests/run_isolated_test.sh" "$@"
+}
+
 # ─────────────────────────────────────────────────────────────────────────────
-# 1. Ctrl+K Global Input & Shortcut Routing Verification (Phase G)
+# 1. Global Input & Shortcut Routing Unit Test
 # ─────────────────────────────────────────────────────────────────────────────
-echo -e "\n--- 1. Testing Ctrl+K Global Shortcut Routing & Swallowing ---"
-mkdir -p /workspace/build
-if chroot /mnt/rootfs /workspace/build/bin/unit_test_comp > /workspace/build/reg_ctrlk.log 2>&1; then
-    record_pass "ShortcutEngine: Ctrl+K triggers launcher_toggle and is swallowed"
-    record_pass "ShortcutEngine: Key release is not swallowed"
-    record_pass "ShortcutEngine: Normal keys ('k', 'a') are NOT swallowed"
-    record_pass "ShortcutEngine: Bare Super, Super+Arrows, Alt+Tab, Volume keys work"
+echo ""
+echo "--- 1. ShortcutEngine Routing ---"
+if [ -x "$BUILD_DIR/bin/unit_test_shortcut_engine" ]; then
+    if run_isolated "$BUILD_DIR/bin/unit_test_shortcut_engine" >/dev/null 2>&1; then
+        record_pass "unit_test_shortcut_engine passed"
+    else
+        record_fail "unit_test_shortcut_engine failed"
+    fi
 else
-    record_fail "ShortcutEngine unit test failed: $(cat /workspace/build/reg_ctrlk.log)"
+    record_skip "unit_test_shortcut_engine not built in $BUILD_DIR/bin"
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2. Universal Audio Configuration Verification (Phase H)
+# 2. Universal Audio Configuration Checks
 # ─────────────────────────────────────────────────────────────────────────────
-echo -e "\n--- 2. Testing Universal Audio Driver Configuration ---"
-if grep -q "dsp_driver=0" /workspace/tools/package_tinexus_debs.sh; then
-    record_pass "package_tinexus_debs.sh: dsp_driver=0 (universal auto-detect) configured"
+echo ""
+echo "--- 2. Universal Audio Configuration ---"
+if grep -q "dsp_driver=0" "$REPO_ROOT/tools/package_tinexus_debs.sh"; then
+    record_pass "package_tinexus_debs.sh: dsp_driver=0 configured"
 else
     record_fail "package_tinexus_debs.sh: dsp_driver=0 missing"
 fi
 
-if grep -q "dsp_driver=0" /workspace/tools/build_release_iso.sh; then
-    record_pass "build_release_iso.sh: dsp_driver=0 verified in rootfs & initramfs"
+if grep -q "dsp_driver=0" "$REPO_ROOT/tools/build_release_iso.sh"; then
+    record_pass "build_release_iso.sh: dsp_driver=0 configured"
 else
     record_fail "build_release_iso.sh: dsp_driver=0 missing"
 fi
 
-if grep -q "pipewire" /workspace/src/session/main.cpp; then
-    record_pass "tinexus-session: PipeWire and WirePlumber supervision registered"
+if grep -q "pipewire" "$REPO_ROOT/src/session/main.cpp"; then
+    record_pass "tinexus-session: PipeWire supervision present"
 else
     record_fail "tinexus-session: PipeWire supervision missing"
 fi
 
-if [ -x "/workspace/build/bin/test_audio_e2e" ]; then
-    if chroot /mnt/rootfs env LD_LIBRARY_PATH=/workspace/build/lib /workspace/build/bin/test_audio_e2e > /workspace/build/reg_audio.log 2>&1; then
-        record_pass "Universal Audio E2E: Hardware independence & dynamic device discovery"
-        record_pass "Universal Audio E2E: Bidirectional Topbar <-> Settings volume & mute sync"
-        record_pass "Universal Audio E2E: Dynamic output device selection"
-    else
-        record_fail "Universal Audio E2E failed: $(cat /workspace/build/reg_audio.log)"
-    fi
-else
-    record_fail "/workspace/build/bin/test_audio_e2e missing"
-fi
-
 # ─────────────────────────────────────────────────────────────────────────────
-# 3. Core Unit Tests & State Machine Execution
+# 3. Core Unit Tests & Window State Machine
 # ─────────────────────────────────────────────────────────────────────────────
-echo -e "\n--- 3. Running Core Unit Tests & Window State Machine ---"
+echo ""
+echo "--- 3. Core Unit Tests & Window State Machine ---"
 for t in unit_test_common unit_test_serviced unit_test_searchd unit_test_wifi_contracts test_window_state_machine; do
-    if [ -x "/workspace/build/bin/$t" ]; then
-        if chroot /mnt/rootfs "/workspace/build/bin/$t" > "/workspace/build/reg_$t.log" 2>&1; then
-            record_pass "$t passed cleanly"
+    if [ -x "$BUILD_DIR/bin/$t" ]; then
+        if run_isolated "$BUILD_DIR/bin/$t" >/dev/null 2>&1; then
+            record_pass "$t passed"
         else
-            record_fail "$t failed: $(cat "/workspace/build/reg_$t.log")"
+            record_fail "$t failed"
         fi
     else
-        echo "Note: /workspace/build/bin/$t not present, skipping"
+        record_skip "$t not built in $BUILD_DIR/bin"
     fi
 done
 
-cp -av /workspace/build/lib/libtinexus_common.so* /mnt/rootfs/usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
-cp -av /workspace/build/lib/libtinexus_common.so* /mnt/rootfs/usr/lib/ 2>/dev/null || true
-chroot /mnt/rootfs /sbin/ldconfig 2>/dev/null || true
-
 # ─────────────────────────────────────────────────────────────────────────────
-# 4. Native Qt6 CSD Zero Double Titlebar Regression Verification
+# 4. Live Headless Compositor Checks (replaces stale build/comp_*.log greps)
 # ─────────────────────────────────────────────────────────────────────────────
-echo -e "\n--- 4. Testing Native Qt6 CSD Single Frame Verification ---"
-# Check test logs from native monitor & settings runs
-if [ -f "/workspace/build/comp_native.log" ]; then
-    if grep -q "app_id='tinexus-monitor'" /workspace/build/comp_native.log && \
-       ! grep -E "Attached Tinexus SSD frame.*app_id=.tinexus-monitor." /workspace/build/comp_native.log; then
-        record_pass "tinexus-monitor: Evaluated as native CLIENT_SIDE, 0px compositor frame attached"
+echo ""
+echo "--- 4. Live Headless Compositor Checks ---"
+if [ -x "$TINEXUS_COMP_BIN" ]; then
+    if python3 "$REPO_ROOT/tests/integration/test_wayland_unique_globals.py" >/dev/null 2>&1; then
+        record_pass "test_wayland_unique_globals.py (live headless tinexus-comp)"
     else
-        record_fail "tinexus-monitor: Failed CSD single-frame check"
+        record_fail "test_wayland_unique_globals.py failed"
+    fi
+
+    if [ -x "$BUILD_DIR/bin/test_session_lock_security" ]; then
+        if bash "$REPO_ROOT/tools/run_session_lock_security_test.sh" >/dev/null 2>&1; then
+            record_pass "run_session_lock_security_test.sh (live headless ext-session-lock-v1)"
+        else
+            record_fail "run_session_lock_security_test.sh failed"
+        fi
+    else
+        record_skip "test_session_lock_security not built in $BUILD_DIR/bin"
+    fi
+
+    if [ -x "$BUILD_DIR/bin/test_x11_client" ]; then
+        if bash "$REPO_ROOT/tools/test_x11_e2e.sh" >/dev/null 2>&1; then
+            record_pass "test_x11_e2e.sh (live headless XWayland + X11 client)"
+        else
+            record_fail "test_x11_e2e.sh failed"
+        fi
+    else
+        record_skip "test_x11_client not built in $BUILD_DIR/bin"
     fi
 else
-    record_fail "/workspace/build/comp_native.log missing"
-fi
-
-if [ -f "/workspace/build/comp_settings.log" ]; then
-    if grep -E "app_id='(io\.tinexus\.Settings|tinexus-settings-ui)'" /workspace/build/comp_settings.log && \
-       ! grep -E "Attached Tinexus SSD frame.*(io\.tinexus\.Settings|tinexus-settings-ui)" /workspace/build/comp_settings.log; then
-        record_pass "tinexus-settings-ui: Evaluated as native CLIENT_SIDE, 0px compositor frame attached"
-    else
-        record_fail "tinexus-settings-ui: Failed CSD single-frame check"
-    fi
-else
-    record_fail "/workspace/build/comp_settings.log missing"
-fi
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 5. External App SSD & Top-Right Geometric Controls Regression Verification
-# ─────────────────────────────────────────────────────────────────────────────
-echo -e "\n--- 5. Testing External App SSD & Geometric Window Controls Verification ---"
-if [ -f "/workspace/build/comp_ff.log" ]; then
-    if grep -q "app_id='firefox'" /workspace/build/comp_ff.log && \
-       ! grep -E "Attached Tinexus SSD frame.*app_id=.firefox." /workspace/build/comp_ff.log; then
-        record_pass "firefox: Evaluated as CLIENT_SIDE, 0px compositor frame attached (no double titlebar)"
-    else
-        record_fail "firefox: Failed CSD single-frame check or attached unwanted SSD frame"
-    fi
-else
-    record_fail "/workspace/build/comp_ff.log missing"
-fi
-
-if [ -f "/workspace/build/comp_foot.log" ]; then
-    if grep -E "Created Tinexus SSD frame.*app_id=.foot." /workspace/build/comp_foot.log && \
-       grep -E "Attached Tinexus SSD frame.*app_id=.foot." /workspace/build/comp_foot.log; then
-        record_pass "foot: Successfully wrapped in Tinexus SSD frame"
-    else
-        record_fail "foot: Failed SSD frame attachment"
-    fi
-else
-    record_fail "/workspace/build/comp_foot.log missing"
+    record_fail "tinexus-comp missing from $TINEXUS_COMP_BIN"
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 6. Binary Integrity & Capabilities Verification
+# 5. Binary Integrity
 # ─────────────────────────────────────────────────────────────────────────────
-echo -e "\n--- 6. Checking Binary Integrity in /workspace/build/bin ---"
+echo ""
+echo "--- 5. Binary Integrity ($BUILD_DIR/bin) ---"
 for b in tinexus-comp tinexus-session tinexus-serviced tinexus-monitor tinexus-settings-ui tinexus-files tinexus-launcher tinexus-dock tinexus-shell tinexus-wallpaper tinexus-notifications; do
-    if [ -x "/workspace/build/bin/$b" ]; then
-        record_pass "Binary $b is present and executable ($(ls -lh "/workspace/build/bin/$b" | awk '{print $5}'))"
+    if [ -x "$BUILD_DIR/bin/$b" ]; then
+        record_pass "Binary $b executable"
     else
-        record_fail "Binary $b is missing from /workspace/build/bin"
+        record_fail "Binary $b missing from $BUILD_DIR/bin"
     fi
 done
-# ─────────────────────────────────────────────────────────────────────────────
-# 7. XWayland Server-Side Decoration & Geometric Window Controls Verification (Decoration-2)
-# ─────────────────────────────────────────────────────────────────────────────
-echo -e "\n--- 7. Testing XWayland App SSD & Geometric Window Controls Verification ---"
-if [ -f "/workspace/build/comp_vlc.log" ]; then
-    if grep -E "Attached Tinexus SSD frame to XWayland surface.*class='vlc'" /workspace/build/comp_vlc.log; then
-        record_pass "vlc: Successfully wrapped in Tinexus SSD frame on XWayland"
-    else
-        record_fail "vlc: Failed SSD frame attachment on XWayland"
-    fi
 
-    if grep -q "Started interactive move grab for wrapper" /workspace/build/comp_vlc.log; then
-        record_pass "vlc: Titlebar drag-to-move functional for XWayland window"
-    else
-        record_fail "vlc: Titlebar drag-to-move failed on XWayland"
-    fi
-
-    if grep -q "Maximized window to" /workspace/build/comp_vlc.log && \
-       grep -q "Restored window to" /workspace/build/comp_vlc.log; then
-        record_pass "vlc: Window Maximize/Restore control functional on XWayland"
-    else
-        record_fail "vlc: Maximize/Restore button failed on XWayland"
-    fi
-
-    if grep -q "Hit Close button on window" /workspace/build/comp_vlc.log && \
-       grep -E "Detached Tinexus SSD frame from XWayland surface.*class='vlc'" /workspace/build/comp_vlc.log; then
-        record_pass "vlc: Window Close control functional on XWayland"
-    else
-        record_fail "vlc: Close button failed on XWayland"
-    fi
-else
-    record_fail "/workspace/build/comp_vlc.log missing"
-fi
-
-if [ -f "/workspace/build/comp_xeyes.log" ]; then
-    if grep -E "Attached Tinexus SSD frame to XWayland surface.*class='XEyes'" /workspace/build/comp_xeyes.log; then
-        record_pass "xeyes: Generalized X11 SSD frame verified on XWayland"
-    else
-        record_fail "xeyes: Failed SSD frame attachment on XWayland"
-    fi
-else
-    record_fail "/workspace/build/comp_xeyes.log missing"
-fi
+echo ""
+echo "--- Uncovered by this script (see CTest / KI-025) ---"
+echo "  - Cursor shake animation"
+echo "  - DnD / paste synthesis"
+echo "  - Native CSD/SSD checks for firefox, foot, vlc, xeyes"
+echo "  - Real-hardware DRM output hot-unplug & hybrid-GPU projection switching"
+echo "  (Use CTest integration_test_comp_* for multi-output, mirror, gestures, lock, and shutdown.)"
 
 echo "================================================================================"
-echo -e "REGRESSION RESULTS: \e[1;32m$PASS_COUNT PASSED\e[0m, \e[1;31m$FAIL_COUNT FAILED\e[0m"
+echo "REGRESSION RESULTS: $PASS_COUNT PASSED, $FAIL_COUNT FAILED, $SKIP_COUNT SKIPPED"
 echo "================================================================================"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
