@@ -60,6 +60,14 @@ warn()    { echo -e "\e[1;33m[WARN]\e[0m $1"; }
 error()   { echo -e "\e[1;31m[ERROR]\e[0m $1"; }
 fatal()   { echo -e "\e[1;31m[FATAL]\e[0m $1"; exit 1; }
 
+if [ -z "${TINEXUS_APT_SUITE:-}" ]; then
+    fatal "TINEXUS_APT_SUITE must be explicitly set to 'stable' or 'testing' (no default)."
+fi
+case "$TINEXUS_APT_SUITE" in
+    stable|testing) ;;
+    *) fatal "TINEXUS_APT_SUITE must be 'stable' or 'testing' (got: $TINEXUS_APT_SUITE)" ;;
+esac
+
 # ── Cleanup ───────────────────────────────────────────────────────────────────
 unmount_src_bind() {
     if [ -n "${SRC_BIND_MNT:-}" ] && mountpoint -q "$SRC_BIND_MNT"; then
@@ -549,7 +557,7 @@ EOF_INSTALLS
         TINEXUS_DEB_VERSION="$TINEXUS_BASE_VERSION"
     fi
     VERSION="$TINEXUS_DEB_VERSION" STRICT_PACKAGING=1 BUILD_FIRST=0 BIN_DIR="$RELEASE_BIN_DIR" LIB_DIR="$RELEASE_LIB_DIR" \
-        TINEXUS_APT_SUITE="${TINEXUS_APT_SUITE:-stable}" \
+        TINEXUS_APT_SUITE="$TINEXUS_APT_SUITE" \
         bash "$PROJECT_DIR/tools/package_tinexus_debs.sh" "$PROJECT_DIR/build/debs"
 
     # Stage debs into chroot /tmp/debs and install cleanly via dpkg (no --force-overwrite)
@@ -1139,9 +1147,9 @@ EOF_LIVE_DOCK
         cp -f "$PROJECT_DIR/data/systemd/10-quiet-console.conf" "$ROOTFS_DIR/etc/systemd/system.conf.d/10-quiet-console.conf"
     fi
     if [ -f "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" ]; then
-        mkdir -p "$ROOTFS_DIR/etc/systemd/coredump.conf.d"
-        cp -f "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" "$ROOTFS_DIR/etc/systemd/coredump.conf.d/90-tinexus.conf"
-        chmod 0644 "$ROOTFS_DIR/etc/systemd/coredump.conf.d/90-tinexus.conf"
+        mkdir -p "$ROOTFS_DIR/usr/lib/systemd/coredump.conf.d"
+        cp -f "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" "$ROOTFS_DIR/usr/lib/systemd/coredump.conf.d/90-tinexus.conf"
+        chmod 0644 "$ROOTFS_DIR/usr/lib/systemd/coredump.conf.d/90-tinexus.conf"
     fi
     # SDDM config (/usr/lib/sddm/sddm.conf.d/10-tinexus.conf) and theme
     # (/usr/share/sddm/themes/tinexus/) are installed solely by tinexus-core*.deb.

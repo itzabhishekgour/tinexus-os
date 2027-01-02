@@ -539,9 +539,9 @@ if [ -f "$PROJECT_DIR"/data/systemd/10-quiet-console.conf ]; then
     chmod 0644 /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
 fi
 if [ -f "$PROJECT_DIR"/data/systemd/coredump.conf.d/90-tinexus.conf ]; then
-    mkdir -p /mnt/rootfs/etc/systemd/coredump.conf.d
-    tr -d '\r' < "$PROJECT_DIR"/data/systemd/coredump.conf.d/90-tinexus.conf > /mnt/rootfs/etc/systemd/coredump.conf.d/90-tinexus.conf
-    chmod 0644 /mnt/rootfs/etc/systemd/coredump.conf.d/90-tinexus.conf
+    mkdir -p /mnt/rootfs/usr/lib/systemd/coredump.conf.d
+    tr -d '\r' < "$PROJECT_DIR"/data/systemd/coredump.conf.d/90-tinexus.conf > /mnt/rootfs/usr/lib/systemd/coredump.conf.d/90-tinexus.conf
+    chmod 0644 /mnt/rootfs/usr/lib/systemd/coredump.conf.d/90-tinexus.conf
 fi
 if [ -f /mnt/rootfs/etc/environment ]; then
     sed -i '/^GLYCIN_NO_SANDBOX=/d' /mnt/rootfs/etc/environment 2>/dev/null || true

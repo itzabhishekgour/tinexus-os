@@ -1830,6 +1830,8 @@ if(Python3_FOUND)
     )
     add_test(NAME unit_test_ki052_rootfs_shim
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_ki052_rootfs_shim.py)
+    add_test(NAME unit_test_apt_suite_required
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_apt_suite_required.py)
     add_test(NAME unit_test_calamares_branding
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_calamares_branding.py)
     set_tests_properties(unit_test_calamares_branding PROPERTIES SKIP_RETURN_CODE 77)

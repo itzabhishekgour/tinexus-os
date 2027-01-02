@@ -39,6 +39,14 @@ info()    { echo -e "\e[1;34m[INFO]\e[0m $1"; }
 success() { echo -e "\e[1;32m[SUCCESS]\e[0m $1"; }
 fatal()   { echo -e "\e[1;31m[FATAL]\e[0m $1"; exit 1; }
 
+if [ -z "${TINEXUS_APT_SUITE:-}" ]; then
+    fatal "TINEXUS_APT_SUITE must be explicitly set to 'stable' or 'testing' (no default)."
+fi
+case "$TINEXUS_APT_SUITE" in
+    stable|testing) ;;
+    *) fatal "TINEXUS_APT_SUITE must be 'stable' or 'testing' (got: $TINEXUS_APT_SUITE)" ;;
+esac
+
 # ── Pre-Packaging Build Step ──────────────────────────────────────────────────
 # Build BUILD_DIR first so stale binaries are never packaged, aborting on any error.
 BUILD_FIRST="${BUILD_FIRST:-1}"
@@ -552,9 +560,9 @@ cp -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" "$CORE_DIR/etc/sysctl.d/
 chmod 0644 "$CORE_DIR/etc/sysctl.d/99-tinexus-userns.conf"
 
 if [ -f "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" ]; then
-    mkdir -p "$CORE_DIR/etc/systemd/coredump.conf.d"
-    tr -d '\r' < "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" > "$CORE_DIR/etc/systemd/coredump.conf.d/90-tinexus.conf"
-    chmod 0644 "$CORE_DIR/etc/systemd/coredump.conf.d/90-tinexus.conf"
+    mkdir -p "$CORE_DIR/usr/lib/systemd/coredump.conf.d"
+    tr -d '\r' < "$PROJECT_DIR/data/systemd/coredump.conf.d/90-tinexus.conf" > "$CORE_DIR/usr/lib/systemd/coredump.conf.d/90-tinexus.conf"
+    chmod 0644 "$CORE_DIR/usr/lib/systemd/coredump.conf.d/90-tinexus.conf"
 fi
 
 cat > "$CORE_DIR/DEBIAN/conffiles" << 'EOF_CONF'
@@ -563,7 +571,6 @@ cat > "$CORE_DIR/DEBIAN/conffiles" << 'EOF_CONF'
 /etc/dbus-1/system.d/tinexus-logind.conf
 /etc/apt/preferences.d/tinexus-no-snap
 /etc/sysctl.d/99-tinexus-userns.conf
-/etc/systemd/coredump.conf.d/90-tinexus.conf
 EOF_CONF
 
 stage_deb_copyright "tinexus-core" "$CORE_DIR"
@@ -1331,11 +1338,6 @@ if [ -f "$KEYRING_FILE" ] && [ -f "$APT_SOURCES_FILE" ]; then
             fatal "REFUSING to package $KEYRING_FILE: UID looks like a test/throwaway key ($kr_uids). Use your real release key."
         fi
     fi
-    TINEXUS_APT_SUITE="${TINEXUS_APT_SUITE:-stable}"
-    case "$TINEXUS_APT_SUITE" in
-        stable|testing) ;;
-        *) fatal "TINEXUS_APT_SUITE must be 'stable' or 'testing' (got: $TINEXUS_APT_SUITE)" ;;
-    esac
     info "Building tinexus-archive-keyring_${VERSION}_all.deb (suite: ${TINEXUS_APT_SUITE})..."
     KR_DIR="$WORK_DIR/tinexus-archive-keyring"
     mkdir -p "$KR_DIR/DEBIAN" "$KR_DIR/usr/share/keyrings" "$KR_DIR/etc/apt/sources.list.d"
