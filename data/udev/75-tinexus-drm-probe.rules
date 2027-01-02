@@ -2,4 +2,6 @@
 # Re-run tinexus-hardware-probe whenever a new DRM KMS card node finishes
 # registering so late-initializing PCI GPUs are reflected in /run/tinexus/hardware.env
 # without blocking boot or using sleeps.
-ACTION=="add", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", RUN+="/usr/bin/tinexus-hardware-probe"
+# Guard with TEST== so early initramfs (before rootfs mounts) skips cleanly
+# without logging missing-callout warnings (KI-094).
+ACTION=="add", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", TEST=="/usr/bin/tinexus-hardware-probe", RUN+="/usr/bin/tinexus-hardware-probe"
